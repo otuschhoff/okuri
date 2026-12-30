@@ -3,6 +3,7 @@ package carrierbridge
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -48,7 +49,12 @@ type SOAPAdapter struct {
 func NewSOAPAdapter(opts SOAPAdapterOptions) *SOAPAdapter {
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: defaultSOAPTimeout}
+		client = &http.Client{
+			Timeout: defaultSOAPTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			},
+		}
 	}
 	ns := strings.TrimSpace(opts.Namespace)
 	if ns == "" {

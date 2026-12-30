@@ -3,6 +3,7 @@ package carrierbridge
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -70,7 +71,12 @@ type restClient struct {
 func newRESTClient(opts NativeProviderOptions) *restClient {
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: defaultRESTTimeout}
+		client = &http.Client{
+			Timeout: defaultRESTTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			},
+		}
 	}
 	nowFn := opts.Now
 	if nowFn == nil {

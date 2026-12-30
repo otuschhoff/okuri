@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -133,7 +134,12 @@ type OIDCHandler struct {
 func NewOIDCHandler(opts OIDCOptions, sessions *SessionStore) *OIDCHandler {
 	client := opts.HTTPClient
 	if client == nil {
-		client = &http.Client{Timeout: oidcHTTPTimeout}
+		client = &http.Client{
+			Timeout: oidcHTTPTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			},
+		}
 	}
 	nowFn := opts.Now
 	if nowFn == nil {
