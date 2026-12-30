@@ -3,6 +3,7 @@ module github.com/otuschhoff/okuri
 go 1.27.1
 
 require (
+	github.com/google/uuid v1.6.0
 	github.com/microsoft/go-mssqldb v1.8.2
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/sync v0.25.0
@@ -14,7 +15,6 @@ require (
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/golang-sql/civil v0.0.0-20220223132316-b832511892a9 // indirect
 	github.com/golang-sql/sqlexp v0.1.0 // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
