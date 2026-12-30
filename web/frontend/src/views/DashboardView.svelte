@@ -18,11 +18,11 @@
     error = '';
     try {
       const [cResp, evResp] = await Promise.all([
-        apiRequest<{ items: Consignment[] }>('/api/consignments?limit=50'),
-        apiRequest<{ items: CarrierEvent[] }>('/api/carrier/events?limit=20')
+        apiRequest<Consignment[]>('/api/consignments?limit=50'),
+        apiRequest<CarrierEvent[]>('/api/carrier/events?limit=20')
       ]);
-      consignments = cResp.items ?? [];
-      carrierEvents = evResp.items ?? [];
+      consignments = cResp ?? [];
+      carrierEvents = evResp ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load dashboard';
     } finally {
@@ -34,9 +34,10 @@
     void load();
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/events');
-    es.onmessage = (ev) => {
-      sseMessages = [ev.data, ...sseMessages].slice(0, 10);
-    };
+    es.addEventListener('carrier', (ev) => {
+      const data = (ev as MessageEvent<string>).data;
+      sseMessages = [data, ...sseMessages].slice(0, 10);
+    });
     return () => es.close();
   });
 </script>

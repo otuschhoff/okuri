@@ -119,6 +119,10 @@ func buildVerifyReportTable(report migrate.VerifyReport) guimodel.Payload {
 			statusCell,
 		})
 	}
+	summaryCell := tblx.Cell{Text: "MISMATCH", Tone: tblx.ToneCritical}
+	if report.AllMatched {
+		summaryCell = tblx.Cell{Text: "ALL MATCHED", Tone: tblx.ToneSuccess}
+	}
 	return guimodel.PayloadFor(tblx.Table{
 		Title: "Migration Verification Report",
 		Columns: []tblx.Column{
@@ -132,16 +136,9 @@ func buildVerifyReportTable(report migrate.VerifyReport) guimodel.Payload {
 			"Total",
 			report.TotalSourceRows,
 			report.TotalTargetRows,
-			boolStatusCell(report.AllMatched),
+			summaryCell,
 		},
 	})
-}
-
-func boolStatusCell(ok bool) tblx.Cell {
-	if ok {
-		return tblx.Cell{Text: "ALL MATCHED", Tone: tblx.ToneSuccess}
-	}
-	return tblx.Cell{Text: "MISMATCH", Tone: tblx.ToneCritical}
 }
 
 func buildJobsTable(statuses []jobs.JobStatus) guimodel.Payload {

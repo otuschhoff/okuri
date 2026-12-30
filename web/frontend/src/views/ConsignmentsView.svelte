@@ -12,6 +12,7 @@
   let error = $state('');
 
   let company = $state('01');
+  let consignmentNumber = $state(1001);
   let destCountry = $state('DE');
 
   let activeConsignment = $state<Consignment | null>(null);
@@ -49,8 +50,8 @@
     loading = true;
     error = '';
     try {
-      const resp = await apiRequest<{ items: Consignment[] }>('/api/consignments?limit=100');
-      items = resp.items ?? [];
+      const resp = await apiRequest<Consignment[]>('/api/consignments?limit=100');
+      items = resp ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load consignments';
     } finally {
@@ -65,9 +66,13 @@
         method: 'POST',
         body: JSON.stringify({
           company,
+          consignment_number: Number(consignmentNumber),
+          consignment_date: new Date().toISOString(),
+          state: 'O',
           destination_country: destCountry.toUpperCase()
         })
       });
+      consignmentNumber = Number(consignmentNumber) + 1;
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Create failed';
@@ -77,8 +82,11 @@
   async function inspect(c: Consignment): Promise<void> {
     activeConsignment = c;
     try {
-      const resp = await apiRequest<{ items: ConsignmentLog[] }>(`/api/consignments/${c.id}/logs`);
-      activeLogs = resp.items ?? [];
+      const resp = await apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(
+        `/api/consignments/${c.id}`
+      );
+      activeConsignment = resp.consignment ?? c;
+      activeLogs = resp.logs ?? [];
     } catch {
       activeLogs = [];
     }
@@ -89,7 +97,10 @@
     try {
       await apiRequest(`/api/consignments/${id}/transition`, {
         method: 'POST',
-        body: JSON.stringify({ target_state: targetState, info: `UI transition to ${targetState}` })
+        body: JSON.stringify({
+          next_state: targetState,
+          reason: `UI transition to ${targetState}`
+        })
       });
       await load();
       if (activeConsignment && activeConsignment.id === id) {
@@ -115,7 +126,22 @@
       </p>
     </div>
     <div class="flex items-center gap-2">
+      <a
+        href="/api/consignments/export.xlsx"
+        class="rounded-md border px-2.5 py-1.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        Export XLSX
+      </a>
+      <a
+        href="/api/consignments/export.csv"
+        class="rounded-md border px-2.5 py-1.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        Export CSV
+      </a>
       <input type="text" bind:value={company} placeholder="Company" class="w-20" />
+      <input type="number" min="1" bind:value={consignmentNumber} placeholder="Number" class="w-24" />
       <input type="text" bind:value={destCountry} placeholder="ISO2" maxlength={2} class="w-16 uppercase" />
       <button
         type="button"
@@ -175,7 +201,7 @@
                   Inspect
                 </button>
                 <a
-                  href={`/api/consignments/${c.id}/reports/shipping_list.pdf`}
+                  href={`/api/consignments/${c.id}/pdf/shipping_list`}
                   target="_blank"
                   rel="noreferrer"
                   class="rounded border px-2 py-0.5 text-xs"

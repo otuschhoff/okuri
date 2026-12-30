@@ -1,19 +1,23 @@
 <script lang="ts">
   import { apiRequest } from '../lib/api';
 
-  let consignmentId = $state('1');
+  let ownerGUID = $state('');
   let packingUnits = $state<Record<string, unknown>[]>([]);
   let error = $state('');
   let loading = $state(false);
 
   async function loadPacking(): Promise<void> {
+    if (!ownerGUID.trim()) {
+      error = 'Enter a consignment Owner GUID';
+      return;
+    }
     loading = true;
     error = '';
     try {
-      const resp = await apiRequest<{ items: Record<string, unknown>[] }>(
-        `/api/consignments/${encodeURIComponent(consignmentId)}/packing`
+      const resp = await apiRequest<Record<string, unknown>[]>(
+        `/api/packing/${encodeURIComponent(ownerGUID.trim())}`
       );
-      packingUnits = resp.items ?? [];
+      packingUnits = resp ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load packing units';
       packingUnits = [];
@@ -27,12 +31,12 @@
   <div>
     <h1 class="text-xl font-bold">Packing &amp; Handling Units</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Inspect nested handling unit trees (dPacking) and serial-number assignments.
+      Inspect nested handling unit trees (dPacking) and serial-number assignments by owner GUID.
     </p>
   </div>
 
   <div class="flex items-center gap-2">
-    <input type="number" bind:value={consignmentId} min="1" class="w-36" placeholder="Consignment ID" />
+    <input type="text" bind:value={ownerGUID} class="w-80 font-mono" placeholder="Consignment Owner GUID" />
     <button
       type="button"
       onclick={loadPacking}

@@ -13,17 +13,21 @@ import (
 const (
 	defaultMaxSSEClients   = 128
 	defaultSSEClientBuffer = 32
+	defaultEventHistoryCap = 128
+	sseFrameOverhead       = 24
 	sseHeartbeatInterval   = 25 * time.Second
 )
 
 // SSEHub implements [carrierbridge.EventSink] and fans out carrier job updates
 // to connected browser clients over Server-Sent Events without ever blocking producers.
+// It also retains a bounded ring buffer of recent events for initial dashboard hydration.
 type SSEHub struct {
 	maxClients int
 	bufSize    int
 
 	mu      sync.Mutex
 	clients map[chan []byte]struct{}
+	history []carrierbridge.CarrierEvent
 	dropped int64
 }
 
@@ -39,23 +43,31 @@ func NewSSEHub(maxClients, bufSize int) *SSEHub {
 		maxClients: maxClients,
 		bufSize:    bufSize,
 		clients:    make(map[chan []byte]struct{}),
+		history:    make([]carrierbridge.CarrierEvent, 0, defaultEventHistoryCap),
 	}
 }
 
-// Publish serializes ev and dispatches it non-blockingly to all connected SSE clients.
-// Slow clients whose buffers are full have events dropped rather than blocking workers.
+// Publish serializes ev, records it in the bounded history ring, and dispatches it
+// non-blockingly to all connected SSE clients. Slow clients whose buffers are full
+// have events dropped rather than blocking workers.
 func (h *SSEHub) Publish(ev carrierbridge.CarrierEvent) {
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return
 	}
-	frame := make([]byte, 0, len(payload)+24)
+	frame := make([]byte, 0, len(payload)+sseFrameOverhead)
 	frame = append(frame, "event: carrier\ndata: "...)
 	frame = append(frame, payload...)
 	frame = append(frame, '\n', '\n')
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if len(h.history) >= defaultEventHistoryCap {
+		copy(h.history, h.history[1:])
+		h.history[len(h.history)-1] = ev
+	} else {
+		h.history = append(h.history, ev)
+	}
 	for ch := range h.clients {
 		select {
 		case ch <- frame:
@@ -63,6 +75,21 @@ func (h *SSEHub) Publish(ev carrierbridge.CarrierEvent) {
 			h.dropped++
 		}
 	}
+}
+
+// RecentEvents returns up to limit most recent carrier events, newest first.
+func (h *SSEHub) RecentEvents(limit int) []carrierbridge.CarrierEvent {
+	if limit <= 0 || limit > defaultEventHistoryCap {
+		limit = defaultEventHistoryCap
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := min(limit, len(h.history))
+	out := make([]carrierbridge.CarrierEvent, n)
+	for i := range n {
+		out[i] = h.history[len(h.history)-1-i]
+	}
+	return out
 }
 
 // Subscribe registers a bounded subscriber channel (returns nil, false when at capacity).
@@ -107,6 +134,11 @@ func (h *SSEHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer h.Unsubscribe(ch)
+
+	// Clear the server's per-request WriteTimeout for this long-lived SSE stream
+	// while keeping WriteTimeout active on all regular REST endpoints.
+	rc := http.NewResponseController(w)
+	_ = rc.SetWriteDeadline(time.Time{})
 
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")

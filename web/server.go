@@ -30,9 +30,11 @@ import (
 )
 
 const (
-	defaultReadinessTimeout = 3 * time.Second
-	maxJSONDecodeBytes      = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
-	jsonKeyStatus           = "status"
+	defaultReadinessTimeout  = 3 * time.Second
+	defaultReadHeaderTimeout = 5 * time.Second
+	defaultMaxHeaderBytes    = 1 << 20 // 1 MiB
+	maxJSONDecodeBytes       = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
+	jsonKeyStatus            = "status"
 
 	headerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
 )
@@ -117,11 +119,13 @@ func (s *Server) IsReadOnly() bool {
 func (s *Server) ListenAndServe(ctx context.Context) error {
 	cfg := s.deps.Config.Server
 	srv := &http.Server{
-		Addr:         cfg.ListenAddr,
-		Handler:      s.handler,
-		ReadTimeout:  cfg.ReadTimeout,
-		WriteTimeout: cfg.WriteTimeout,
-		IdleTimeout:  cfg.IdleTimeout,
+		Addr:              cfg.ListenAddr,
+		Handler:           s.handler,
+		ReadHeaderTimeout: defaultReadHeaderTimeout,
+		ReadTimeout:       cfg.ReadTimeout,
+		WriteTimeout:      cfg.WriteTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
+		MaxHeaderBytes:    defaultMaxHeaderBytes,
 	}
 
 	errCh := make(chan error, 1)

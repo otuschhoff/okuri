@@ -26,7 +26,7 @@ auth:
     tenant_id: "00000000-0000-0000-0000-000000000000"
     client_id: "okuri-web-client"
     client_secret_env: "OKURI_OIDC_CLIENT_SECRET"
-    redirect_url: "https://okuri.example.internal/auth/oidc/callback"
+    redirect_url: "https://okuri.example.internal/auth/callback"
     admin_groups: ["dispatch-admins"]
     operator_groups: ["dispatch-operators"]
     viewer_groups: ["dispatch-viewers"]

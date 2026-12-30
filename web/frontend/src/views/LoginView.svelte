@@ -49,14 +49,14 @@
 
     <div class="space-y-3">
       <a
-        href="/auth/oidc/login"
+        href="/auth/login"
         class="block w-full rounded-lg px-4 py-2.5 text-center text-sm font-semibold text-white"
         style="background: var(--accent-strong);"
       >
         Sign in with Entra ID (OIDC)
       </a>
       <a
-        href="/auth/spnego"
+        href="/auth/negotiate"
         class="block w-full rounded-lg border px-4 py-2.5 text-center text-sm font-semibold"
         style="border-color: var(--border-color); background: var(--bg-card); color: var(--text-main);"
       >

@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -12,9 +13,16 @@ import (
 )
 
 func (s *Server) registerCarrierRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/carrier/events", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCarrierEvents)))
 	mux.Handle("POST /api/carrier/labels", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleSubmitLabelJob)))
 	mux.Handle("POST /api/carrier/daily-closing", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleSubmitClosingJob)))
 	mux.Handle("GET /api/carrier/pdf", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDownloadCarrierPDF)))
+}
+
+func (s *Server) handleListCarrierEvents(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	events := s.deps.SSE.RecentEvents(limit)
+	writeJSON(w, http.StatusOK, events)
 }
 
 func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {

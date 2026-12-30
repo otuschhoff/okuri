@@ -12,8 +12,8 @@
 
   async function loadEvents(): Promise<void> {
     try {
-      const resp = await apiRequest<{ items: CarrierEvent[] }>('/api/carrier/events?limit=50');
-      events = resp.items ?? [];
+      const resp = await apiRequest<CarrierEvent[]>('/api/carrier/events?limit=50');
+      events = resp ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load carrier events';
     }
@@ -23,7 +23,7 @@
     error = '';
     statusMsg = '';
     try {
-      const resp = await apiRequest<{ job_id: string }>('/api/carrier/ship', {
+      const resp = await apiRequest<{ job_id: string }>('/api/carrier/labels', {
         method: 'POST',
         body: JSON.stringify({
           carrier,
