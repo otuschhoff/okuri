@@ -1,0 +1,162 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+formatters:
+  enable:
+    - gofumpt
+    - gci
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(github.com/otuschhoff/okuri)
+
+linters:
+  default: none
+  enable:
+    # Correctness, Errors & Type Safety
+    - govet
+    - staticcheck
+    - errcheck
+    - errchkjson
+    - errorlint
+    - wrapcheck
+    - exhaustive
+    - gochecksumtype
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - forcetypeassert
+    - bodyclose
+    - rowserrcheck
+    - sqlclosecheck
+    - copyloopvar
+    - durationcheck
+
+    # Context Control & Concurrency
+    - contextcheck
+    - containedctx
+    - fatcontext
+    - noctx
+
+    # Readability, Simplicity, Deduplication & Local Reasoning
+    - gocognit
+    - nestif
+    - dupl
+    - goconst
+    - mnd
+    - godoclint
+    - godot
+    - gochecknoglobals
+    - gochecknoinits
+    - nonamedreturns
+    - nakedret
+    - interfacebloat
+    - ireturn
+    - revive
+    - gocritic
+    - modernize
+    - intrange
+    - exptostd
+    - usestdlibvars
+
+    # Allocations, Performance, Security & Hygiene
+    - prealloc
+    - perfsprint
+    - mirror
+    - makezero
+    - sloglint
+    - unqueryvet
+    - depguard
+    - gomoddirectives
+    - forbidigo
+    - gosec
+    - unused
+    - ineffassign
+    - unparam
+    - unconvert
+    - nolintlint
+
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - godoclint
+          - goconst
+          - mnd
+          - dupl
+
+  settings:
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+
+    gocognit:
+      min-complexity: 20
+
+    nestif:
+      min-complexity: 4
+
+    dupl:
+      threshold: 100
+
+    goconst:
+      min-len: 3
+      min-occurrences: 3
+
+    mnd:
+      ignored-functions:
+        - 'strconv\..*'
+        - 'time\..*'
+        - 'strings\.Repeat'
+        - 'make'
+        - 'os\.OpenFile'
+        - 'os\.MkdirAll'
+        - 'os\.WriteFile'
+        - 'os\.Chmod'
+
+    sloglint:
+      no-mixed-args: true
+      kv-only: true
+      context: scope
+
+    godoclint:
+      default: all
+      options:
+        max-len:
+          length: 120
+
+    godot:
+      scope: declarations
+
+    interfacebloat:
+      max: 5
+
+    exhaustive:
+      default-signifies-exhaustive: false
+
+    gochecksumtype:
+      default-signifies-exhaustive: false
+
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+
+    forbidigo:
+      forbid:
+        - pattern: '^fmt\.Print.*$'
+          msg: "Use structured logging (log/slog) or explicit io.Writer instead of fmt.Print"
+        - pattern: '^http\.DefaultClient$'
+          msg: "Construct an http.Client with explicit timeouts"
+
+    depguard:
+      rules:
+        main:
+          deny:
+            - pkg: "io/ioutil"
+              desc: "Deprecated; use io and os packages"

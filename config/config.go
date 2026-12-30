@@ -1,0 +1,468 @@
+// Package config loads and validates okuri's YAML configuration for storage,
+// Entra ID OIDC / Kerberos SPNEGO authentication, carrier bridging, and HTTP serving.
+package config
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// Error is a constant sentinel error type compatible with gochecknoglobals.
+type Error string
+
+// Error implements the error interface.
+func (e Error) Error() string {
+	return string(e)
+}
+
+const (
+	// ErrInvalidConfig indicates the loaded configuration failed validation.
+	ErrInvalidConfig Error = "invalid configuration"
+	// ErrInsecureConfig indicates a security invariant (such as TLS or auth) was violated.
+	ErrInsecureConfig Error = "insecure configuration"
+)
+
+// StorageMode selects the active database backend and online migration behavior.
+type StorageMode string
+
+const (
+	// StorageModeMSSQL serves all traffic directly from SQL Server via Kerberos/GSSAPI + TLS.
+	StorageModeMSSQL StorageMode = "mssql"
+	// StorageModeMSSQLSync serves traffic from SQL Server while running online sync to local SQLite.
+	StorageModeMSSQLSync StorageMode = "mssql+sync"
+	// StorageModeSQLite serves all traffic purely from local pure-Go SQLite.
+	StorageModeSQLite StorageMode = "sqlite"
+)
+
+// CarrierMode selects the carrier-bridge backend.
+type CarrierMode string
+
+const (
+	// CarrierModeDisabled disables outbound carrier label submission.
+	CarrierModeDisabled CarrierMode = ""
+	// CarrierModeSOAP uses the Mode A SOAP 1.1 workflow-executor adapter.
+	CarrierModeSOAP CarrierMode = "soap"
+	// CarrierModeNative uses Mode B direct carrier REST providers (DHL, FedEx, UPS).
+	CarrierModeNative CarrierMode = "native"
+)
+
+// Default operational limits and timeouts (named constants — zero magic numbers).
+const (
+	DefaultListenAddr      = "127.0.0.1:8080"
+	DefaultReadTimeout     = 15 * time.Second
+	DefaultWriteTimeout    = 30 * time.Second
+	DefaultIdleTimeout     = 120 * time.Second
+	DefaultShutdownTimeout = 20 * time.Second
+	DefaultMaxBodyBytes    = 4 << 20 // 4 MiB
+
+	DefaultMSSQLPort        = 1433
+	DefaultMaxOpenConns     = 20
+	DefaultMaxIdleConns     = 5
+	DefaultConnMaxLifetime  = 30 * time.Minute
+	DefaultConnMaxIdleTime  = 5 * time.Minute
+	DefaultSQLiteReadConns  = 4
+	DefaultSQLiteBusyTime   = 5 * time.Second
+	DefaultSessionIdleTTL   = 30 * time.Minute
+	DefaultSessionAbsTTL    = 8 * time.Hour
+	DefaultMaxSessions      = 1000
+	DefaultCarrierTimeout   = 30 * time.Second
+	DefaultCarrierWorkers   = 4
+	DefaultCarrierQueueSize = 64
+
+	minTCPPort = 1
+	maxTCPPort = 65535
+)
+
+// Config is the root okuri configuration structure.
+type Config struct {
+	Server        ServerConfig        `yaml:"server"`
+	Storage       StorageConfig       `yaml:"storage"`
+	Auth          AuthConfig          `yaml:"auth"`
+	CarrierBridge CarrierBridgeConfig `yaml:"carrier_bridge"`
+	Logging       LoggingConfig       `yaml:"logging"`
+}
+
+// ServerConfig controls HTTP listener binding, timeouts, and request limits.
+type ServerConfig struct {
+	ListenAddr      string        `yaml:"listen_addr"`
+	ReadTimeout     time.Duration `yaml:"read_timeout"`
+	WriteTimeout    time.Duration `yaml:"write_timeout"`
+	IdleTimeout     time.Duration `yaml:"idle_timeout"`
+	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
+	MaxBodyBytes    int64         `yaml:"max_body_bytes"`
+	DevMode         bool          `yaml:"dev_mode"`
+}
+
+// StorageConfig selects the storage mode and configures MSSQL and/or pure-Go SQLite.
+type StorageConfig struct {
+	Mode   StorageMode  `yaml:"mode"`
+	MSSQL  MSSQLConfig  `yaml:"mssql"`
+	SQLite SQLiteConfig `yaml:"sqlite"`
+}
+
+// MSSQLConfig configures Kerberos/GSSAPI + mandatory TLS SQL Server connectivity.
+// SQL passwords are intentionally omitted by design.
+type MSSQLConfig struct {
+	Host                   string        `yaml:"host"`
+	Port                   int           `yaml:"port"`
+	Database               string        `yaml:"database"`
+	Encrypt                bool          `yaml:"encrypt"`
+	TrustServerCertificate bool          `yaml:"trust_server_certificate"`
+	UseSSPI                bool          `yaml:"use_sspi"`
+	KeytabPath             string        `yaml:"keytab_path"`
+	Principal              string        `yaml:"principal"`
+	Realm                  string        `yaml:"realm"`
+	Krb5ConfPath           string        `yaml:"krb5_conf_path"`
+	MaxOpenConns           int           `yaml:"max_open_conns"`
+	MaxIdleConns           int           `yaml:"max_idle_conns"`
+	ConnMaxLifetime        time.Duration `yaml:"conn_max_lifetime"`
+	ConnMaxIdleTime        time.Duration `yaml:"conn_max_idle_time"`
+}
+
+// SQLiteConfig configures the local pure-Go SQLite backend.
+type SQLiteConfig struct {
+	Path         string        `yaml:"path"`
+	BackupDir    string        `yaml:"backup_dir"`
+	MaxReadConns int           `yaml:"max_read_conns"`
+	BusyTimeout  time.Duration `yaml:"busy_timeout"`
+}
+
+// AuthConfig configures user/admin authentication (Entra ID OIDC and/or Kerberos SPNEGO only).
+type AuthConfig struct {
+	OIDC           OIDCConfig    `yaml:"oidc"`
+	SPNEGO         SPNEGOConfig  `yaml:"spnego"`
+	SessionIdleTTL time.Duration `yaml:"session_idle_ttl"`
+	SessionAbsTTL  time.Duration `yaml:"session_abs_ttl"`
+	MaxSessions    int           `yaml:"max_sessions"`
+}
+
+// OIDCConfig configures Microsoft Entra ID OIDC (Authorization Code + PKCE).
+type OIDCConfig struct {
+	Enabled         bool     `yaml:"enabled"`
+	TenantID        string   `yaml:"tenant_id"`
+	ClientID        string   `yaml:"client_id"`
+	ClientSecretEnv string   `yaml:"client_secret_env"`
+	RedirectURL     string   `yaml:"redirect_url"`
+	ViewerGroups    []string `yaml:"viewer_groups"`
+	OperatorGroups  []string `yaml:"operator_groups"`
+	AdminGroups     []string `yaml:"admin_groups"`
+}
+
+// SPNEGOConfig configures Kerberos HTTP Negotiate (GSSAPI/SPNEGO) authentication.
+type SPNEGOConfig struct {
+	Enabled          bool     `yaml:"enabled"`
+	KeytabPath       string   `yaml:"keytab_path"`
+	ServicePrincipal string   `yaml:"service_principal"`
+	Krb5ConfPath     string   `yaml:"krb5_conf_path"`
+	ViewerGroups     []string `yaml:"viewer_groups"`
+	OperatorGroups   []string `yaml:"operator_groups"`
+	AdminGroups      []string `yaml:"admin_groups"`
+}
+
+// CarrierBridgeConfig configures Mode A (SOAP 1.1) or Mode B (native REST) carrier integration.
+type CarrierBridgeConfig struct {
+	Mode          CarrierMode   `yaml:"mode"`
+	Workers       int           `yaml:"workers"`
+	QueueSize     int           `yaml:"queue_size"`
+	Timeout       time.Duration `yaml:"timeout"`
+	SOAPEndpoint  string        `yaml:"soap_endpoint"`
+	ArchiveDir    string        `yaml:"archive_dir"`
+	PDFRootDir    string        `yaml:"pdf_root_dir"`
+	EnabledNative []string      `yaml:"enabled_native"`
+}
+
+// LoggingConfig configures structured slog output.
+type LoggingConfig struct {
+	Level  string `yaml:"level"`
+	Format string `yaml:"format"`
+}
+
+// Load reads and validates a YAML configuration file from path.
+func Load(path string) (Config, error) {
+	// #nosec G304 -- config path is explicitly supplied by the operator via CLI flag.
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	return ParseYAML(data)
+}
+
+// ParseYAML decodes YAML bytes with strict unknown-field rejection, applies safe defaults, and validates.
+func ParseYAML(data []byte) (Config, error) {
+	var cfg Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&cfg); err != nil {
+		if errors.Is(err, io.EOF) {
+			return Config{}, fmt.Errorf("%w: empty configuration", ErrInvalidConfig)
+		}
+		return Config{}, fmt.Errorf("%w: decode yaml: %w", ErrInvalidConfig, err)
+	}
+	cfg.applyDefaults()
+	if err := cfg.Validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c *Config) applyDefaults() {
+	c.applyServerDefaults()
+	c.applyStorageDefaults()
+	c.applyAuthAndBridgeDefaults()
+}
+
+func (c *Config) applyServerDefaults() {
+	if strings.TrimSpace(c.Server.ListenAddr) == "" {
+		c.Server.ListenAddr = DefaultListenAddr
+	}
+	if c.Server.ReadTimeout == 0 {
+		c.Server.ReadTimeout = DefaultReadTimeout
+	}
+	if c.Server.WriteTimeout == 0 {
+		c.Server.WriteTimeout = DefaultWriteTimeout
+	}
+	if c.Server.IdleTimeout == 0 {
+		c.Server.IdleTimeout = DefaultIdleTimeout
+	}
+	if c.Server.ShutdownTimeout == 0 {
+		c.Server.ShutdownTimeout = DefaultShutdownTimeout
+	}
+	if c.Server.MaxBodyBytes == 0 {
+		c.Server.MaxBodyBytes = DefaultMaxBodyBytes
+	}
+}
+
+func (c *Config) applyStorageDefaults() {
+	if c.Storage.MSSQL.Port == 0 {
+		c.Storage.MSSQL.Port = DefaultMSSQLPort
+	}
+	if c.Storage.MSSQL.MaxOpenConns == 0 {
+		c.Storage.MSSQL.MaxOpenConns = DefaultMaxOpenConns
+	}
+	if c.Storage.MSSQL.MaxIdleConns == 0 {
+		c.Storage.MSSQL.MaxIdleConns = DefaultMaxIdleConns
+	}
+	if c.Storage.MSSQL.ConnMaxLifetime == 0 {
+		c.Storage.MSSQL.ConnMaxLifetime = DefaultConnMaxLifetime
+	}
+	if c.Storage.MSSQL.ConnMaxIdleTime == 0 {
+		c.Storage.MSSQL.ConnMaxIdleTime = DefaultConnMaxIdleTime
+	}
+	if c.Storage.SQLite.MaxReadConns == 0 {
+		c.Storage.SQLite.MaxReadConns = DefaultSQLiteReadConns
+	}
+	if c.Storage.SQLite.BusyTimeout == 0 {
+		c.Storage.SQLite.BusyTimeout = DefaultSQLiteBusyTime
+	}
+}
+
+func (c *Config) applyAuthAndBridgeDefaults() {
+	if c.Auth.SessionIdleTTL == 0 {
+		c.Auth.SessionIdleTTL = DefaultSessionIdleTTL
+	}
+	if c.Auth.SessionAbsTTL == 0 {
+		c.Auth.SessionAbsTTL = DefaultSessionAbsTTL
+	}
+	if c.Auth.MaxSessions == 0 {
+		c.Auth.MaxSessions = DefaultMaxSessions
+	}
+	if c.CarrierBridge.Workers == 0 {
+		c.CarrierBridge.Workers = DefaultCarrierWorkers
+	}
+	if c.CarrierBridge.QueueSize == 0 {
+		c.CarrierBridge.QueueSize = DefaultCarrierQueueSize
+	}
+	if c.CarrierBridge.Timeout == 0 {
+		c.CarrierBridge.Timeout = DefaultCarrierTimeout
+	}
+	if strings.TrimSpace(c.Logging.Level) == "" {
+		c.Logging.Level = "info"
+	}
+	if strings.TrimSpace(c.Logging.Format) == "" {
+		c.Logging.Format = "json"
+	}
+}
+
+// Validate enforces all operational and security invariants on c.
+func (c Config) Validate() error {
+	if err := c.validateServer(); err != nil {
+		return err
+	}
+	if err := c.validateStorage(); err != nil {
+		return err
+	}
+	if err := c.validateAuth(); err != nil {
+		return err
+	}
+	if err := c.validateCarrierBridge(); err != nil {
+		return err
+	}
+	return c.validateLogging()
+}
+
+func (c Config) validateServer() error {
+	if c.Server.ReadTimeout <= 0 || c.Server.WriteTimeout <= 0 ||
+		c.Server.IdleTimeout <= 0 || c.Server.ShutdownTimeout <= 0 {
+		return fmt.Errorf("%w: server timeouts must be positive", ErrInvalidConfig)
+	}
+	if c.Server.MaxBodyBytes <= 0 {
+		return fmt.Errorf("%w: server.max_body_bytes must be positive", ErrInvalidConfig)
+	}
+	return nil
+}
+
+func (c Config) validateStorage() error {
+	switch c.Storage.Mode {
+	case StorageModeMSSQL:
+		return c.validateMSSQL()
+	case StorageModeMSSQLSync:
+		if err := c.validateMSSQL(); err != nil {
+			return err
+		}
+		return c.validateSQLite()
+	case StorageModeSQLite:
+		return c.validateSQLite()
+	default:
+		return fmt.Errorf("%w: unsupported storage.mode %q", ErrInvalidConfig, c.Storage.Mode)
+	}
+}
+
+func (c Config) validateMSSQL() error {
+	m := c.Storage.MSSQL
+	if strings.TrimSpace(m.Host) == "" {
+		return fmt.Errorf("%w: storage.mssql.host is required", ErrInvalidConfig)
+	}
+	if m.Port < minTCPPort || m.Port > maxTCPPort {
+		return fmt.Errorf("%w: storage.mssql.port %d out of range", ErrInvalidConfig, m.Port)
+	}
+	if strings.TrimSpace(m.Database) == "" {
+		return fmt.Errorf("%w: storage.mssql.database is required", ErrInvalidConfig)
+	}
+	if !m.Encrypt {
+		return fmt.Errorf("%w: storage.mssql.encrypt must be true (mandatory TLS)", ErrInsecureConfig)
+	}
+	if m.TrustServerCertificate && !c.Server.DevMode {
+		return fmt.Errorf(
+			"%w: storage.mssql.trust_server_certificate is forbidden outside dev_mode",
+			ErrInsecureConfig,
+		)
+	}
+	if !m.UseSSPI && (strings.TrimSpace(m.KeytabPath) == "" || strings.TrimSpace(m.Principal) == "") {
+		return fmt.Errorf(
+			"%w: storage.mssql requires either use_sspi=true or keytab_path + principal",
+			ErrInvalidConfig,
+		)
+	}
+	if m.MaxOpenConns <= 0 || m.MaxIdleConns < 0 || m.MaxIdleConns > m.MaxOpenConns {
+		return fmt.Errorf("%w: invalid storage.mssql pool bounds", ErrInvalidConfig)
+	}
+	if m.ConnMaxLifetime < 0 || m.ConnMaxIdleTime < 0 {
+		return fmt.Errorf("%w: storage.mssql connection lifetimes must not be negative", ErrInvalidConfig)
+	}
+	return nil
+}
+
+func (c Config) validateSQLite() error {
+	sq := c.Storage.SQLite
+	if strings.TrimSpace(sq.Path) == "" {
+		return fmt.Errorf("%w: storage.sqlite.path is required", ErrInvalidConfig)
+	}
+	if sq.MaxReadConns <= 0 {
+		return fmt.Errorf("%w: storage.sqlite.max_read_conns must be positive", ErrInvalidConfig)
+	}
+	if sq.BusyTimeout <= 0 {
+		return fmt.Errorf("%w: storage.sqlite.busy_timeout must be positive", ErrInvalidConfig)
+	}
+	return nil
+}
+
+func (c Config) validateAuth() error {
+	if !c.Auth.OIDC.Enabled && !c.Auth.SPNEGO.Enabled {
+		return fmt.Errorf("%w: at least one auth provider (oidc or spnego) must be enabled", ErrInsecureConfig)
+	}
+	if c.Auth.OIDC.Enabled {
+		if err := validateOIDC(c.Auth.OIDC, c.Server.DevMode); err != nil {
+			return err
+		}
+	}
+	if c.Auth.SPNEGO.Enabled {
+		if strings.TrimSpace(c.Auth.SPNEGO.KeytabPath) == "" ||
+			strings.TrimSpace(c.Auth.SPNEGO.ServicePrincipal) == "" {
+			return fmt.Errorf("%w: auth.spnego requires keytab_path and service_principal", ErrInvalidConfig)
+		}
+	}
+	if c.Auth.SessionIdleTTL <= 0 || c.Auth.SessionAbsTTL < c.Auth.SessionIdleTTL {
+		return fmt.Errorf("%w: invalid auth session TTLs", ErrInvalidConfig)
+	}
+	if c.Auth.MaxSessions <= 0 {
+		return fmt.Errorf("%w: auth.max_sessions must be positive", ErrInvalidConfig)
+	}
+	return nil
+}
+
+func validateOIDC(o OIDCConfig, devMode bool) error {
+	if strings.TrimSpace(o.TenantID) == "" || strings.TrimSpace(o.ClientID) == "" {
+		return fmt.Errorf("%w: auth.oidc requires tenant_id and client_id", ErrInvalidConfig)
+	}
+	u, err := url.Parse(strings.TrimSpace(o.RedirectURL))
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("%w: auth.oidc.redirect_url must be a valid URL", ErrInvalidConfig)
+	}
+	if u.Scheme != "https" && !devMode {
+		return fmt.Errorf("%w: auth.oidc.redirect_url must use https outside dev_mode", ErrInsecureConfig)
+	}
+	return nil
+}
+
+func (c Config) validateCarrierBridge() error {
+	cb := c.CarrierBridge
+	switch cb.Mode {
+	case CarrierModeDisabled:
+		return nil
+	case CarrierModeSOAP:
+		u, err := url.Parse(strings.TrimSpace(cb.SOAPEndpoint))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			return fmt.Errorf("%w: carrier_bridge.soap_endpoint must be a valid http(s) URL", ErrInvalidConfig)
+		}
+		if cb.Workers <= 0 || cb.QueueSize <= 0 || cb.Timeout <= 0 {
+			return fmt.Errorf("%w: carrier_bridge workers, queue_size, and timeout must be positive", ErrInvalidConfig)
+		}
+		return nil
+	case CarrierModeNative:
+		if len(cb.EnabledNative) == 0 {
+			return fmt.Errorf("%w: carrier_bridge.enabled_native must list at least one carrier", ErrInvalidConfig)
+		}
+		for _, name := range cb.EnabledNative {
+			switch strings.ToLower(strings.TrimSpace(name)) {
+			case "dhl", "fedex", "ups":
+			default:
+				return fmt.Errorf("%w: unsupported native carrier %q", ErrInvalidConfig, name)
+			}
+		}
+		return nil
+	default:
+		return fmt.Errorf("%w: unsupported carrier_bridge.mode %q", ErrInvalidConfig, cb.Mode)
+	}
+}
+
+func (c Config) validateLogging() error {
+	switch strings.ToLower(strings.TrimSpace(c.Logging.Level)) {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("%w: unsupported logging.level %q", ErrInvalidConfig, c.Logging.Level)
+	}
+	switch strings.ToLower(strings.TrimSpace(c.Logging.Format)) {
+	case "json", "text":
+	default:
+		return fmt.Errorf("%w: unsupported logging.format %q", ErrInvalidConfig, c.Logging.Format)
+	}
+	return nil
+}
