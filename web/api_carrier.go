@@ -1,0 +1,105 @@
+package web
+
+import (
+	"context"
+	"net/http"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/carrierbridge"
+)
+
+func (s *Server) registerCarrierRoutes(mux *http.ServeMux) {
+	mux.Handle("POST /api/carrier/labels", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleSubmitLabelJob)))
+	mux.Handle("POST /api/carrier/daily-closing", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleSubmitClosingJob)))
+	mux.Handle("GET /api/carrier/pdf", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDownloadCarrierPDF)))
+}
+
+func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {
+	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
+		return
+	}
+	var req carrierbridge.LabelRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if strings.TrimSpace(req.JobID) == "" {
+		req.JobID = uuid.NewString()
+	}
+
+	err := s.deps.CarrierQueue.Submit(carrierbridge.Job{
+		ID:            req.JobID,
+		Command:       carrierbridge.CmdLabelStore,
+		Carrier:       req.Carrier,
+		ConsignmentID: req.ConsignmentID,
+		Run: func(jobCtx context.Context) (string, error) {
+			resp, cErr := s.deps.CarrierProvider.CreateLabel(jobCtx, req)
+			if cErr != nil {
+				return "", cErr //nolint:wrapcheck // carrier error surfaces directly in event telemetry
+			}
+			return resp.TrackingNumber, nil
+		},
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{
+		"job_id":      req.JobID,
+		jsonKeyStatus: carrierbridge.EventStatusQueued,
+	})
+}
+
+func (s *Server) handleSubmitClosingJob(w http.ResponseWriter, r *http.Request) {
+	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
+		return
+	}
+	var req carrierbridge.ClosingRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if strings.TrimSpace(req.JobID) == "" {
+		req.JobID = uuid.NewString()
+	}
+
+	cmd := carrierbridge.CmdDailyClosingFlag
+	if req.Full {
+		cmd = carrierbridge.CmdDailyClosingFull
+	}
+	err := s.deps.CarrierQueue.Submit(carrierbridge.Job{
+		ID:      req.JobID,
+		Command: cmd,
+		Carrier: req.Carrier,
+		Run: func(jobCtx context.Context) (string, error) {
+			_, cErr := s.deps.CarrierProvider.DailyClosing(jobCtx, req)
+			return "", cErr //nolint:wrapcheck // carrier error surfaces directly in event telemetry
+		},
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]string{
+		"job_id":      req.JobID,
+		jsonKeyStatus: carrierbridge.EventStatusQueued,
+	})
+}
+
+func (s *Server) handleDownloadCarrierPDF(w http.ResponseWriter, r *http.Request) {
+	if s.deps.SOAPAdapter == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "carrier pdf root is not configured")
+		return
+	}
+	pdfBytes, err := s.deps.SOAPAdapter.ReadPDF(r.URL.Query().Get("path"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writePDF(w, "carrier-label.pdf", pdfBytes)
+}

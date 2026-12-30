@@ -1,0 +1,191 @@
+package web
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/domain"
+	"github.com/otuschhoff/okuri/store"
+)
+
+func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/addresses", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAddresses)))
+	mux.Handle("POST /api/addresses", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateAddress)))
+	mux.Handle("GET /api/parts/{company}/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetPart)))
+	mux.Handle("POST /api/parts", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreatePart)))
+	mux.Handle("GET /api/commodity-codes/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCommodityCodes)))
+	mux.Handle("POST /api/commodity-codes", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleUpsertCommodityCode)))
+	mux.Handle("GET /api/routing/resolve", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleResolveRouting)))
+	mux.Handle("POST /api/routing", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateRouting)))
+	mux.Handle("GET /api/zone-costs/resolve", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleResolveZoneCost)))
+	mux.Handle("POST /api/zone-costs", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateZoneCost)))
+}
+
+func (s *Server) handleListAddresses(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	list, err := s.deps.MasterData.ListAddresses(r.Context(), q.Get("company"), q.Get("search"), store.PageRequest{
+		Limit:  limit,
+		Offset: offset,
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateAddress(w http.ResponseWriter, r *http.Request) {
+	var a domain.Address
+	if err := s.decodeJSON(w, r, &a); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.MasterData.CreateAddress(r.Context(), nil, a, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleGetPart(w http.ResponseWriter, r *http.Request) {
+	part, err := s.deps.MasterData.GetPartByCode(r.Context(), r.PathValue("company"), r.PathValue("code"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, part)
+}
+
+func (s *Server) handleCreatePart(w http.ResponseWriter, r *http.Request) {
+	var p domain.Part
+	if err := s.decodeJSON(w, r, &p); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.MasterData.CreatePart(r.Context(), nil, p, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleListCommodityCodes(w http.ResponseWriter, r *http.Request) {
+	codes, err := s.deps.MasterData.ListCommodityCodes(r.Context(), r.PathValue("code"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, codes)
+}
+
+func (s *Server) handleUpsertCommodityCode(w http.ResponseWriter, r *http.Request) {
+	var cc domain.CommodityCode
+	if err := s.decodeJSON(w, r, &cc); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.MasterData.UpsertCommodityCode(r.Context(), nil, cc, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleResolveRouting(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	at := time.Now().UTC()
+	if rawDate := strings.TrimSpace(q.Get("date")); rawDate != "" {
+		if parsed, err := time.Parse("2006-01-02", rawDate); err == nil {
+			at = parsed
+		}
+	}
+	matched, err := s.deps.Dispatch.RoutingCache().ResolveRouting(
+		r.Context(),
+		q.Get("company"),
+		q.Get("country"),
+		q.Get("zip"),
+		at,
+	)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, matched)
+}
+
+func (s *Server) handleCreateRouting(w http.ResponseWriter, r *http.Request) {
+	var fr domain.ForwarderRouting
+	if err := s.decodeJSON(w, r, &fr); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.Dispatch.CreateForwarderRouting(r.Context(), fr, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleResolveZoneCost(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	zoneID, err := strconv.Atoi(q.Get("zone_id"))
+	if err != nil || zoneID <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid zone_id")
+		return
+	}
+	val, err := domain.ParseDecimal(defaultDecimalStr(q.Get("value")))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	dist, err := domain.ParseDecimal(defaultDecimalStr(q.Get("distance")))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	tier, total, err := s.deps.Dispatch.RoutingCache().ResolveZoneCost(
+		r.Context(),
+		zoneID,
+		q.Get("service_type"),
+		val,
+		dist,
+	)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tier":  tier,
+		"total": total,
+	})
+}
+
+func (s *Server) handleCreateZoneCost(w http.ResponseWriter, r *http.Request) {
+	var zc domain.ForwarderZoneCost
+	if err := s.decodeJSON(w, r, &zc); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.Dispatch.CreateForwarderZoneCost(r.Context(), zc, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func defaultDecimalStr(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "0"
+	}
+	return s
+}

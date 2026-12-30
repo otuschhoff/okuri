@@ -1,0 +1,374 @@
+package web
+
+import (
+	"context"
+	"encoding/hex"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/domain"
+	"github.com/otuschhoff/okuri/reports"
+	"github.com/otuschhoff/okuri/store"
+)
+
+func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListConsignments)))
+	mux.Handle("POST /api/consignments", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateConsignment)))
+	mux.Handle("GET /api/consignments/export.xlsx", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsXLSX)))
+	mux.Handle("GET /api/consignments/export.csv", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsCSV)))
+	mux.Handle("GET /api/consignments/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetConsignment)))
+	mux.Handle("POST /api/consignments/{id}/transition", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleTransitionConsignment)))
+	mux.Handle("GET /api/consignments/{id}/items", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListDocumentItems)))
+	mux.Handle("POST /api/consignments/{id}/items", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateDocumentItem)))
+	mux.Handle("GET /api/consignments/{id}/pdf/{docType}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleConsignmentPDF)))
+	mux.Handle("GET /api/items/{guid}/serials", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListSerials)))
+	mux.Handle("POST /api/items/{guid}/serials/bulk", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleBulkAddSerials)))
+	mux.Handle("GET /api/packing/{ownerGUID}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPacking)))
+	mux.Handle("POST /api/packing", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleAddPacking)))
+	mux.Handle("GET /api/packing/{packingGUID}/data", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPackingData)))
+	mux.Handle("POST /api/packing/{packingGUID}/data", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreatePackingData)))
+	mux.Handle("PUT /api/packing/data/{guid}", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleUpdatePackingData)))
+}
+
+func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	num, _ := strconv.Atoi(q.Get("number"))
+
+	f := store.ConsignmentFilter{
+		Company:            q.Get("company"),
+		State:              domain.ConsignmentState(strings.TrimSpace(q.Get("state"))),
+		DestinationCountry: q.Get("country"),
+		ConsignmentNumber:  num,
+		Page: store.PageRequest{
+			Limit:   limit,
+			Offset:  offset,
+			SortBy:  q.Get("sort_by"),
+			SortDir: q.Get("sort_dir"),
+		},
+	}
+	if from, err := time.Parse("2006-01-02", strings.TrimSpace(q.Get("date_from"))); err == nil {
+		f.DateFrom = &from
+	}
+	if to, err := time.Parse("2006-01-02", strings.TrimSpace(q.Get("date_to"))); err == nil {
+		f.DateTo = &to
+	}
+	return f
+}
+
+func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) {
+	items, err := s.deps.Consignments.ListConsignments(r.Context(), parseConsignmentFilter(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateConsignment(w http.ResponseWriter, r *http.Request) {
+	var c domain.Consignment
+	if err := s.decodeJSON(w, r, &c); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.Dispatch.CreateConsignment(r.Context(), c, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleGetConsignment(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+		return
+	}
+	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	logs, err := s.deps.Consignments.ListConsignmentLogs(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"consignment": c,
+		"logs":        logs,
+	})
+}
+
+type transitionRequest struct {
+	NextState     domain.ConsignmentState `json:"next_state"`
+	RowVersionHex string                  `json:"row_version_hex"`
+	Reason        string                  `json:"reason"`
+}
+
+func (s *Server) handleTransitionConsignment(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+		return
+	}
+	var req transitionRequest
+	if decErr := s.decodeJSON(w, r, &req); decErr != nil {
+		writeDomainError(w, decErr)
+		return
+	}
+	var expectedRV domain.RowVersion
+	if strings.TrimSpace(req.RowVersionHex) != "" {
+		rv, hexErr := hex.DecodeString(strings.TrimSpace(req.RowVersionHex))
+		if hexErr != nil {
+			writeJSONError(w, http.StatusBadRequest, "invalid row_version_hex")
+			return
+		}
+		expectedRV = rv
+	}
+	updated, err := s.deps.Dispatch.TransitionState(r.Context(), id, expectedRV, req.NextState, req.Reason, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+func (s *Server) handleListDocumentItems(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+		return
+	}
+	items, err := s.deps.Consignments.ListDocumentItems(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateDocumentItem(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+		return
+	}
+	var it domain.DocumentItem
+	if decErr := s.decodeJSON(w, r, &it); decErr != nil {
+		writeDomainError(w, decErr)
+		return
+	}
+	it.DocumentID = id
+	created, err := s.deps.Consignments.CreateDocumentItem(r.Context(), nil, it, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleListSerials(w http.ResponseWriter, r *http.Request) {
+	guid := strings.TrimSpace(r.PathValue("guid"))
+	serials, err := s.deps.Consignments.ListSerialNumbers(r.Context(), guid)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, serials)
+}
+
+type bulkSerialRequest struct {
+	Raw string `json:"raw"`
+	CIP bool   `json:"cip"`
+}
+
+func (s *Server) handleBulkAddSerials(w http.ResponseWriter, r *http.Request) {
+	guid := strings.TrimSpace(r.PathValue("guid"))
+	var req bulkSerialRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	added, err := s.deps.Dispatch.BulkAddSerialNumbers(r.Context(), guid, req.Raw, req.CIP, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, added)
+}
+
+func (s *Server) handleListPacking(w http.ResponseWriter, r *http.Request) {
+	ownerGUID := strings.TrimSpace(r.PathValue("ownerGUID"))
+	nodes, err := s.deps.Packing.ListPackingByOwner(r.Context(), ownerGUID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, nodes)
+}
+
+func (s *Server) handleAddPacking(w http.ResponseWriter, r *http.Request) {
+	var p domain.Packing
+	if err := s.decodeJSON(w, r, &p); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	created, err := s.deps.Dispatch.AddPackingNode(r.Context(), p, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleListPackingData(w http.ResponseWriter, r *http.Request) {
+	packingGUID := strings.TrimSpace(r.PathValue("packingGUID"))
+	list, err := s.deps.Packing.ListPackingData(r.Context(), packingGUID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreatePackingData(w http.ResponseWriter, r *http.Request) {
+	s.handleMutatePackingData(w, r, false)
+}
+
+func (s *Server) handleUpdatePackingData(w http.ResponseWriter, r *http.Request) {
+	s.handleMutatePackingData(w, r, true)
+}
+
+func (s *Server) handleMutatePackingData(w http.ResponseWriter, r *http.Request, isUpdate bool) {
+	var pd domain.PackingData
+	if err := s.decodeJSON(w, r, &pd); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if isUpdate {
+		pd.GUID = strings.TrimSpace(r.PathValue("guid"))
+		updated, err := s.deps.Packing.UpdatePackingDataTracking(r.Context(), nil, pd, actorFromRequest(r))
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, updated)
+		return
+	}
+	pd.PackingGUID = strings.TrimSpace(r.PathValue("packingGUID"))
+	created, err := s.deps.Packing.CreatePackingData(r.Context(), nil, pd, actorFromRequest(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleExportConsignmentsXLSX(w http.ResponseWriter, r *http.Request) {
+	s.exportConsignments(
+		w, r,
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+		"consignments.xlsx",
+		reports.ExportConsignmentsXLSX,
+	)
+}
+
+func (s *Server) handleExportConsignmentsCSV(w http.ResponseWriter, r *http.Request) {
+	s.exportConsignments(
+		w, r,
+		"text/csv; charset=utf-8",
+		"consignments.csv",
+		reports.ExportConsignmentsCSV,
+	)
+}
+
+func (s *Server) exportConsignments(
+	w http.ResponseWriter,
+	r *http.Request,
+	contentType string,
+	filename string,
+	exportFn func(ctx context.Context, list []domain.Consignment, out io.Writer) error,
+) {
+	list, err := s.deps.Consignments.ListConsignments(r.Context(), parseConsignmentFilter(r))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	if expErr := exportFn(r.Context(), list, w); expErr != nil {
+		s.deps.Logger.ErrorContext(r.Context(), "export consignments failed", "filename", filename, "error", expErr.Error())
+	}
+}
+
+func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+		return
+	}
+	docType := reports.DocumentType(strings.TrimSpace(r.PathValue("docType")))
+	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+
+	payload, err := s.buildConsignmentPDFPayload(r.Context(), c, docType)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(r.Context(), docType, payload)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writePDF(w, "consignment.pdf", pdfBytes)
+}
+
+func (s *Server) buildConsignmentPDFPayload(
+	ctx context.Context,
+	c domain.Consignment,
+	docType reports.DocumentType,
+) (map[string]any, error) {
+	switch docType {
+	case reports.DocDeliveryNote:
+		items, err := s.deps.Consignments.ListDocumentItems(ctx, c.ID)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
+		}
+		serialMap := make(map[string][]domain.DocumentItemSerialNumber, len(items))
+		for _, it := range items {
+			if sns, snErr := s.deps.Consignments.ListSerialNumbers(ctx, it.GUID); snErr == nil {
+				serialMap[it.GUID] = sns
+			}
+		}
+		return reports.BuildDeliveryNotePayload(c, domain.Address{}, items, serialMap), nil
+	case reports.DocPackingList:
+		nodes, err := s.deps.Packing.ListPackingByOwner(ctx, c.GUID)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
+		}
+		dataMap := make(map[string][]domain.PackingData, len(nodes))
+		for _, n := range nodes {
+			if pds, pdErr := s.deps.Packing.ListPackingData(ctx, n.GUID); pdErr == nil {
+				dataMap[n.GUID] = pds
+			}
+		}
+		return reports.BuildPackingListPayload(c, nodes, dataMap) //nolint:wrapcheck // reports error handled by writeDomainError
+	case reports.DocConsignmentManifest:
+		return reports.BuildConsignmentManifestPayload(c.Company, time.Now().UTC(), []domain.Consignment{c}), nil
+	case reports.DocCommercialInvoice, reports.DocPrefCalcBOM:
+		return nil, reports.ErrUnknownDocument
+	default:
+		return nil, reports.ErrUnknownDocument
+	}
+}

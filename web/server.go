@@ -1,0 +1,348 @@
+// Package web implements okuri's HTTP server, REST API endpoints, SSE live
+// event hub, panic-recovery/security/read-only-drain middleware, and embedded
+// SPA static asset serving.
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/otuschhoff/okuri/audit"
+	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/carrierbridge"
+	"github.com/otuschhoff/okuri/config"
+	"github.com/otuschhoff/okuri/db"
+	"github.com/otuschhoff/okuri/dispatch"
+	"github.com/otuschhoff/okuri/domain"
+	"github.com/otuschhoff/okuri/jobs"
+	"github.com/otuschhoff/okuri/migrate"
+	"github.com/otuschhoff/okuri/prefcalc"
+	"github.com/otuschhoff/okuri/reports"
+	"github.com/otuschhoff/okuri/store"
+)
+
+const (
+	defaultReadinessTimeout = 3 * time.Second
+	maxJSONDecodeBytes      = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
+	jsonKeyStatus           = "status"
+
+	headerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
+)
+
+// Dependencies bundles the service collaborators injected into [NewServer].
+type Dependencies struct {
+	Config          config.Config
+	DB              *db.Handle
+	Dispatch        *dispatch.Service
+	Consignments    *store.ConsignmentStore
+	Packing         *store.PackingStore
+	MasterData      *store.MasterDataStore
+	PrefCalcStore   *store.PrefCalcStore
+	PrefCalcEngine  *prefcalc.Engine
+	CarrierProvider carrierbridge.CarrierProvider
+	CarrierQueue    *carrierbridge.WorkerQueue
+	SOAPAdapter     *carrierbridge.SOAPAdapter
+	PDFRenderer     *reports.PDFRenderer
+	IPPClient       *reports.IPPClient
+	Syncer          *migrate.Syncer
+	Scheduler       *jobs.Scheduler
+	Sessions        *auth.SessionStore
+	OIDC            *auth.OIDCHandler
+	SPNEGO          *auth.SPNEGOHandler
+	SSE             *SSEHub
+	Audit           *audit.Logger
+	Logger          *slog.Logger
+}
+
+// Server serves okuri's REST API, SSE event stream, auth routes, and embedded SPA.
+// It implements [migrate.DrainController] for zero-loss online cutover.
+type Server struct {
+	deps         Dependencies
+	handler      http.Handler
+	maxBodyBytes int64
+	readOnly     atomic.Bool
+}
+
+// NewServer constructs a configured [Server] with panic recovery, security headers,
+// read-only cutover drain enforcement, and RBAC/CSRF-protected routes.
+func NewServer(deps Dependencies) *Server {
+	if deps.Logger == nil {
+		deps.Logger = slog.Default()
+	}
+	if deps.SSE == nil {
+		deps.SSE = NewSSEHub(defaultMaxSSEClients, defaultSSEClientBuffer)
+	}
+	if deps.PDFRenderer == nil {
+		deps.PDFRenderer = reports.NewPDFRenderer(reports.PDFRendererOptions{})
+	}
+	initDefaultStores(&deps)
+
+	maxBody := deps.Config.Server.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = maxJSONDecodeBytes
+	}
+
+	s := &Server{
+		deps:         deps,
+		maxBodyBytes: maxBody,
+	}
+	s.handler = s.buildHandler()
+	return s
+}
+
+// Handler returns the root [http.Handler] with all middleware applied.
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+// SetReadOnly toggles read-only drain mode (rejecting API mutations with HTTP 503).
+func (s *Server) SetReadOnly(enabled bool) {
+	s.readOnly.Store(enabled)
+}
+
+// IsReadOnly reports whether read-only drain mode is currently active.
+func (s *Server) IsReadOnly() bool {
+	return s.readOnly.Load()
+}
+
+// ListenAndServe starts the configured [http.Server] and shuts down gracefully when ctx cancels.
+func (s *Server) ListenAndServe(ctx context.Context) error {
+	cfg := s.deps.Config.Server
+	srv := &http.Server{
+		Addr:         cfg.ListenAddr,
+		Handler:      s.handler,
+		ReadTimeout:  cfg.ReadTimeout,
+		WriteTimeout: cfg.WriteTimeout,
+		IdleTimeout:  cfg.IdleTimeout,
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- err
+		}
+		close(errCh)
+	}()
+
+	select {
+	case err := <-errCh:
+		if err != nil {
+			return fmt.Errorf("http listen: %w", err)
+		}
+		return nil
+	case <-ctx.Done():
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+		defer cancel()
+		if err := srv.Shutdown(shutCtx); err != nil {
+			return fmt.Errorf("http shutdown: %w", err)
+		}
+		return nil
+	}
+}
+
+func initDefaultStores(deps *Dependencies) {
+	if deps.DB == nil {
+		return
+	}
+	if deps.Consignments == nil {
+		deps.Consignments = store.NewConsignmentStore(deps.DB)
+	}
+	if deps.Packing == nil {
+		deps.Packing = store.NewPackingStore(deps.DB)
+	}
+	if deps.MasterData == nil {
+		deps.MasterData = store.NewMasterDataStore(deps.DB)
+	}
+	if deps.PrefCalcStore == nil {
+		deps.PrefCalcStore = store.NewPrefCalcStore(deps.DB)
+	}
+	if deps.PrefCalcEngine == nil {
+		deps.PrefCalcEngine = prefcalc.NewEngine(deps.PrefCalcStore)
+	}
+	if deps.Dispatch == nil {
+		deps.Dispatch = dispatch.NewService(deps.DB, deps.Audit)
+	}
+}
+
+func (s *Server) buildHandler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Unauthenticated operational probes.
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+	mux.HandleFunc("GET /readyz", s.handleReadyz)
+
+	// Authentication routes (Entra OIDC and Kerberos SPNEGO only).
+	if s.deps.OIDC != nil {
+		mux.HandleFunc("GET /auth/login", s.deps.OIDC.HandleLogin)
+		mux.HandleFunc("GET /auth/callback", s.deps.OIDC.HandleCallback)
+	}
+	if s.deps.SPNEGO != nil {
+		mux.HandleFunc("GET /auth/negotiate", s.deps.SPNEGO.HandleNegotiate)
+	}
+	mux.Handle("POST /auth/logout", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleLogout)))
+	mux.Handle("GET /api/me", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleMe)))
+	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
+
+	// Domain REST routes.
+	s.registerConsignmentRoutes(mux)
+	s.registerMasterDataRoutes(mux)
+	s.registerCarrierRoutes(mux)
+	s.registerPrefCalcRoutes(mux)
+	s.registerMigrateRoutes(mux)
+
+	// Embedded SPA & static assets.
+	mux.Handle("/", newStaticHandler())
+
+	return s.recoverMiddleware(securityHeadersMiddleware(s.readOnlyMiddleware(mux)))
+}
+
+func (s *Server) guard(minRole auth.Role, next http.Handler) http.Handler {
+	if s.deps.Sessions == nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			writeJSONError(w, http.StatusServiceUnavailable, "authentication store not configured")
+		})
+	}
+	return auth.RequireRole(s.deps.Sessions, minRole, s.deps.SPNEGO != nil)(next)
+}
+
+func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func(ctx context.Context) {
+			if rec := recover(); rec != nil {
+				s.deps.Logger.ErrorContext(
+					ctx,
+					"http handler panic recovered",
+					"method", r.Method,
+					"path", r.URL.Path,
+					"panic", rec,
+					"stack", string(debug.Stack()),
+				)
+				writeJSONError(w, http.StatusInternalServerError, "internal server error")
+			}
+		}(r.Context())
+		next.ServeHTTP(w, r)
+	})
+}
+
+func securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", headerCSP)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.readOnly.Load() && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/migrate/") {
+			switch r.Method {
+			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
+				writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		jsonKeyStatus: "ok",
+		"read_only":   s.readOnly.Load(),
+	})
+}
+
+func (s *Server) handleReadyz(w http.ResponseWriter, r *http.Request) {
+	st := db.Ping(r.Context(), s.deps.DB, defaultReadinessTimeout)
+	code := http.StatusOK
+	if !st.Healthy {
+		code = http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, st)
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	id, ok := auth.IdentityFromContext(r.Context())
+	if !ok {
+		writeJSONError(w, http.StatusUnauthorized, auth.ErrUnauthenticated.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, id)
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	if s.deps.Sessions != nil {
+		tok := s.deps.Sessions.TokenFromRequest(r)
+		s.deps.Sessions.Delete(tok)
+		s.deps.Sessions.ClearCookie(w)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	r.Body = http.MaxBytesReader(w, r.Body, s.maxBodyBytes)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	return nil
+}
+
+func actorFromRequest(r *http.Request) string {
+	if id, ok := auth.IdentityFromContext(r.Context()); ok {
+		return id.ActorLabel()
+	}
+	return "unknown"
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+	data, err := json.Marshal(payload)
+	if err != nil {
+		http.Error(w, `{"error":"encode response failed"}`, http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(data)
+}
+
+func writeJSONError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func writePDF(w http.ResponseWriter, filename string, pdfBytes []byte) {
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
+	_, _ = w.Write(pdfBytes) //nolint:gosec // G705: binary PDF response with Content-Type: application/pdf and nosniff
+}
+
+func writeDomainError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, domain.ErrNotFound):
+		writeJSONError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, domain.ErrConflict):
+		writeJSONError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, domain.ErrValidation), errors.Is(err, domain.ErrInvalidStateTransition), errors.Is(err, domain.ErrInvalidDecimal):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, domain.ErrReadOnlyMode), errors.Is(err, carrierbridge.ErrShuttingDown):
+		writeJSONError(w, http.StatusServiceUnavailable, err.Error())
+	case errors.Is(err, carrierbridge.ErrQueueFull), errors.Is(err, carrierbridge.ErrRateLimited):
+		writeJSONError(w, http.StatusTooManyRequests, err.Error())
+	case errors.Is(err, migrate.ErrUnknownTable), errors.Is(err, carrierbridge.ErrPathEscape), errors.Is(err, reports.ErrUnknownDocument):
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+	default:
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+	}
+}
