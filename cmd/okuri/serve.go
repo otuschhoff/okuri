@@ -15,6 +15,7 @@ import (
 
 	"github.com/otuschhoff/okuri/audit"
 	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/carrierbridge"
 	"github.com/otuschhoff/okuri/config"
 	"github.com/otuschhoff/okuri/db"
 	"github.com/otuschhoff/okuri/jobs"
@@ -29,6 +30,8 @@ const (
 	maxHealthcheckDrainBytes = 4096
 	sqliteCheckpointInterval = time.Hour
 	sqliteBackupInterval     = 24 * time.Hour
+	defaultSSEClients        = 128
+	defaultSSEBuffer         = 32
 )
 
 func newServeCommand(logger *slog.Logger, cfgPath *string) *cobra.Command {
@@ -89,16 +92,24 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		syncer = migrate.NewSyncer(primary, syncTarget, migrate.DefaultBatchSize)
 	}
 
+	sseHub := web.NewSSEHub(defaultSSEClients, defaultSSEBuffer)
+	carrier := buildCarrierBridge(ctx, cfg.CarrierBridge, sseHub, logger)
+	defer carrier.stop()
+
 	srv := web.NewServer(web.Dependencies{
-		Config:      cfg,
-		DB:          primary,
-		PDFRenderer: reports.NewPDFRenderer(reports.PDFRendererOptions{}),
-		Syncer:      syncer,
-		Scheduler:   sched,
-		Sessions:    sessions,
-		OIDC:        oidcHandler,
-		Audit:       audit.NewLogger(logger),
-		Logger:      logger,
+		Config:          cfg,
+		DB:              primary,
+		CarrierProvider: carrier.provider,
+		CarrierQueue:    carrier.queue,
+		SOAPAdapter:     carrier.soap,
+		PDFRenderer:     reports.NewPDFRenderer(reports.PDFRendererOptions{}),
+		Syncer:          syncer,
+		Scheduler:       sched,
+		Sessions:        sessions,
+		OIDC:            oidcHandler,
+		SSE:             sseHub,
+		Audit:           audit.NewLogger(logger),
+		Logger:          logger,
 	})
 
 	schedCtx, cancelSched := context.WithCancel(ctx)
@@ -133,6 +144,96 @@ func registerSQLiteJobs(sched *jobs.Scheduler, primary *db.Handle, backupDir str
 		return fmt.Errorf("register backup job: %w", err)
 	}
 	return nil
+}
+
+type carrierWiring struct {
+	provider carrierbridge.CarrierProvider
+	queue    *carrierbridge.WorkerQueue
+	soap     *carrierbridge.SOAPAdapter
+	stop     func()
+}
+
+func buildCarrierBridge(
+	ctx context.Context,
+	cfg config.CarrierBridgeConfig,
+	sink carrierbridge.EventSink,
+	logger *slog.Logger,
+) carrierWiring {
+	noop := func() {}
+	if cfg.Mode == config.CarrierModeDisabled {
+		return carrierWiring{stop: noop}
+	}
+
+	httpClient := &http.Client{
+		Timeout: cfg.Timeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		},
+	}
+
+	var provider carrierbridge.CarrierProvider
+	var soapAdapter *carrierbridge.SOAPAdapter
+
+	switch cfg.Mode {
+	case config.CarrierModeSOAP:
+		soapAdapter = carrierbridge.NewSOAPAdapter(carrierbridge.SOAPAdapterOptions{
+			Endpoint:   cfg.SOAPEndpoint,
+			ArchiveDir: cfg.ArchiveDir,
+			PDFRootDir: cfg.PDFRootDir,
+			HTTPClient: httpClient,
+		})
+		provider = soapAdapter
+	case config.CarrierModeNative:
+		providers := make(map[string]carrierbridge.CarrierProvider, len(cfg.EnabledNative))
+		for _, name := range cfg.EnabledNative {
+			key := strings.ToUpper(strings.TrimSpace(name))
+			opts := nativeOptsFromEnv(key, httpClient)
+			switch key {
+			case "DHL":
+				providers[key] = carrierbridge.NewDHLProvider(opts)
+			case "FEDEX":
+				providers[key] = carrierbridge.NewFedExProvider(opts)
+			case "UPS":
+				providers[key] = carrierbridge.NewUPSProvider(opts)
+			}
+		}
+		provider = carrierbridge.NewRouter(providers)
+	case config.CarrierModeDisabled:
+		return carrierWiring{stop: noop}
+	}
+
+	queue := carrierbridge.NewWorkerQueue(carrierbridge.QueueOptions{
+		Workers:    cfg.Workers,
+		QueueSize:  cfg.QueueSize,
+		JobTimeout: cfg.Timeout,
+		Sink:       sink,
+		Logger:     logger,
+	})
+	stop := func() {
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
+		defer cancel()
+		if err := queue.Shutdown(shutCtx); err != nil && logger != nil {
+			logger.WarnContext(shutCtx, "carrier worker queue shutdown incomplete", "error", err.Error())
+		}
+	}
+	return carrierWiring{
+		provider: provider,
+		queue:    queue,
+		soap:     soapAdapter,
+		stop:     stop,
+	}
+}
+
+func nativeOptsFromEnv(carrier string, client *http.Client) carrierbridge.NativeProviderOptions {
+	prefix := "OKURI_" + carrier + "_"
+	return carrierbridge.NativeProviderOptions{
+		BaseURL:      os.Getenv(prefix + "BASE_URL"),
+		TokenURL:     os.Getenv(prefix + "TOKEN_URL"),
+		ClientID:     os.Getenv(prefix + "CLIENT_ID"),
+		ClientSecret: os.Getenv(prefix + "CLIENT_SECRET"),
+		AccountNo:    os.Getenv(prefix + "ACCOUNT_NO"),
+		HTTPClient:   client,
+	}
 }
 
 func openConfiguredStorage(ctx context.Context, cfg config.Config) (*db.Handle, *db.Handle, func(), error) {
