@@ -36,6 +36,10 @@ func (s *Server) handleListAddresses(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildAddressesTable(list))
+		return
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
@@ -80,6 +84,10 @@ func (s *Server) handleListCommodityCodes(w http.ResponseWriter, r *http.Request
 	codes, err := s.deps.MasterData.ListCommodityCodes(r.Context(), r.PathValue("code"))
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildCommodityCodesTable(codes))
 		return
 	}
 	writeJSON(w, http.StatusOK, codes)

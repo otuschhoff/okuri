@@ -1,52 +1,65 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
-  import { apiRequest, type VerifyReport } from '../lib/api';
-  import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import { apiRequest } from '../lib/api';
+  import type { GUITablePayload } from '../lib/tblx';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
-  let status = $state<Record<string, unknown> | null>(null);
-  let verifyReport = $state<VerifyReport | null>(null);
+  let verifyTable = $state<GUITablePayload | null>(null);
   let exportTable = $state('');
   let message = $state('');
   let error = $state('');
   let busy = $state(false);
 
-  async function loadStatus(): Promise<void> {
-    error = '';
-    try {
-      status = await apiRequest<Record<string, unknown>>('/api/migrate/status');
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Migration engine unavailable';
-    }
-  }
-
-  async function runAction(path: string, label: string): Promise<void> {
+  async function runSync(): Promise<void> {
     busy = true;
     error = '';
     message = '';
     try {
-      const resp = await apiRequest<Record<string, unknown>>(path, { method: 'POST' });
-      if (path.endsWith('/verify')) {
-        verifyReport = resp as unknown as VerifyReport;
-      }
-      message = `${label} completed.`;
-      await loadStatus();
+      await apiRequest('/api/migrate/sync', { method: 'POST' });
+      message = 'Incremental sync completed.';
     } catch (e) {
-      error = e instanceof Error ? e.message : `${label} failed`;
+      error = e instanceof Error ? e.message : 'Incremental sync failed';
     } finally {
       busy = false;
     }
   }
 
-  onMount(() => {
-    void loadStatus();
-  });
+  async function runVerify(): Promise<void> {
+    busy = true;
+    error = '';
+    message = '';
+    try {
+      verifyTable = await apiRequest<GUITablePayload>('/api/migrate/verify?format=tblx');
+      message = 'SHA-256 verification completed.';
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Verification failed';
+    } finally {
+      busy = false;
+    }
+  }
+
+  async function runCutover(): Promise<void> {
+    busy = true;
+    error = '';
+    message = '';
+    try {
+      await apiRequest('/api/migrate/cutover', {
+        method: 'POST',
+        body: JSON.stringify({})
+      });
+      message = 'Cutover verified and completed.';
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Cutover failed';
+    } finally {
+      busy = false;
+    }
+  }
 </script>
 
 <div class="space-y-5">
   <div>
     <h1 class="text-xl font-bold">Database Migration (MSSQL → SQLite)</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Online lossless replication of active and dormant tables, SHA-256 verification, controlled cutover, and CSV archive export.
+      Online lossless replication of active and dormant tables, SHA-256 verification, controlled cutover, and formula-safe CSV archive export.
     </p>
   </div>
 
@@ -54,7 +67,7 @@
     <button
       type="button"
       disabled={busy}
-      onclick={() => runAction('/api/migrate/sync', 'Incremental sync')}
+      onclick={runSync}
       class="rounded-md px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50"
       style="background: var(--accent-strong);"
     >
@@ -63,7 +76,7 @@
     <button
       type="button"
       disabled={busy}
-      onclick={() => runAction('/api/migrate/verify', 'SHA-256 verify')}
+      onclick={runVerify}
       class="rounded-md border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
       style="border-color: var(--border-color); background: var(--bg-card);"
     >
@@ -72,7 +85,7 @@
     <button
       type="button"
       disabled={busy}
-      onclick={() => runAction('/api/migrate/cutover', 'Cutover')}
+      onclick={runCutover}
       class="rounded-md border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
       style="border-color: var(--status-warn-fg); background: var(--status-warn-bg); color: var(--status-warn-fg);"
     >
@@ -89,7 +102,7 @@
     />
     {#if exportTable.trim()}
       <a
-        href={`/api/migrate/tables/${encodeURIComponent(exportTable.trim())}/export.csv`}
+        href={`/api/migrate/archive/${encodeURIComponent(exportTable.trim())}.csv`}
         class="rounded-md border px-3 py-1.5 text-xs font-semibold"
         style="border-color: var(--border-color); background: var(--bg-card);"
       >
@@ -109,44 +122,7 @@
     </div>
   {/if}
 
-  {#if status}
-    <div class="okuri-surface rounded-xl p-4">
-      <h2 class="mb-2 text-sm font-bold">Sync State</h2>
-      <pre class="max-h-72 overflow-auto font-mono text-xs">{JSON.stringify(status, null, 2)}</pre>
-    </div>
-  {/if}
-
-  {#if verifyReport}
-    <div class="okuri-surface rounded-xl p-4">
-      <div class="mb-3 flex items-center justify-between">
-        <h2 class="text-sm font-bold">Verification Report</h2>
-        <StatusBadge
-          label={verifyReport.all_matched ? 'ALL MATCHED' : 'MISMATCH'}
-          tone={verifyReport.all_matched ? 'ok' : 'err'}
-        />
-      </div>
-      <table class="w-full border-collapse text-left text-xs">
-        <thead>
-          <tr style="border-bottom: 1px solid var(--border-color);">
-            <th class="py-1.5">Table</th>
-            <th class="py-1.5">Source Rows</th>
-            <th class="py-1.5">Target Rows</th>
-            <th class="py-1.5">Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each verifyReport.tables as t}
-            <tr style="border-bottom: 1px solid var(--border-color);">
-              <td class="py-1.5 font-mono">{t.table_name}</td>
-              <td class="py-1.5">{t.source_rows}</td>
-              <td class="py-1.5">{t.target_rows}</td>
-              <td class="py-1.5">
-                <StatusBadge label={t.matched ? 'OK' : t.mismatch_reason || 'MISMATCH'} tone={t.matched ? 'ok' : 'err'} />
-              </td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+  {#if verifyTable}
+    <TblxTable payload={verifyTable} />
   {/if}
 </div>

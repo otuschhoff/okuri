@@ -71,6 +71,10 @@ func (s *Server) handleGetBOMRollup(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildBOMRollupTable(rollup))
+		return
+	}
 	writeJSON(w, http.StatusOK, rollup)
 }
 

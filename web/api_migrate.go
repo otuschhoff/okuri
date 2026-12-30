@@ -63,6 +63,10 @@ func (s *Server) handleMigrateVerify(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildVerifyReportTable(report))
+		return
+	}
 	writeJSON(w, http.StatusOK, report)
 }
 
@@ -125,12 +129,21 @@ func (s *Server) handleMigrateArchiveCSV(w http.ResponseWriter, r *http.Request)
 	}
 }
 
-func (s *Server) handleListJobs(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleListJobs(w http.ResponseWriter, r *http.Request) {
 	if s.deps.Scheduler == nil {
+		if wantsTblx(r) {
+			writeJSON(w, http.StatusOK, buildJobsTable(nil))
+			return
+		}
 		writeJSON(w, http.StatusOK, []any{})
 		return
 	}
-	writeJSON(w, http.StatusOK, s.deps.Scheduler.Status())
+	statuses := s.deps.Scheduler.Status()
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildJobsTable(statuses))
+		return
+	}
+	writeJSON(w, http.StatusOK, statuses)
 }
 
 func (s *Server) handleRunJobNow(w http.ResponseWriter, r *http.Request) {

@@ -1,25 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { apiRequest, type JobStatus } from '../lib/api';
-  import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import { apiRequest } from '../lib/api';
+  import type { GUITablePayload } from '../lib/tblx';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
   let health = $state<Record<string, unknown> | null>(null);
   let ready = $state<Record<string, unknown> | null>(null);
-  let jobs = $state<JobStatus[]>([]);
+  let jobsTable = $state<GUITablePayload | null>(null);
   let error = $state('');
 
   async function load(): Promise<void> {
     error = '';
     try {
-      const [h, r] = await Promise.all([
+      const [h, r, j] = await Promise.all([
         apiRequest<Record<string, unknown>>('/healthz'),
-        apiRequest<Record<string, unknown>>('/readyz')
+        apiRequest<Record<string, unknown>>('/readyz'),
+        apiRequest<GUITablePayload>('/api/jobs?format=tblx')
       ]);
       health = h;
       ready = r;
-      if (Array.isArray(r.jobs)) {
-        jobs = r.jobs as JobStatus[];
-      }
+      jobsTable = j;
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to query runtime health';
     }
@@ -35,7 +35,7 @@
     <div>
       <h1 class="text-xl font-bold">Audit &amp; Background Jobs</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Runtime liveness, readiness, SQLite WAL maintenance, and security posture.
+        Runtime liveness, readiness, SQLite WAL maintenance, and tblx job status projection.
       </p>
     </div>
     <button
@@ -65,20 +65,7 @@
     </div>
   </div>
 
-  {#if jobs.length > 0}
-    <div class="okuri-surface rounded-xl p-4">
-      <h2 class="mb-3 text-sm font-bold">Scheduled Jobs</h2>
-      <ul class="space-y-2 text-xs">
-        {#each jobs as job}
-          <li class="flex items-center justify-between rounded p-2" style="background: var(--bg-card);">
-            <div>
-              <span class="font-semibold">{job.name}</span>
-              <span class="ml-2" style="color: var(--text-muted);">runs: {job.run_count}</span>
-            </div>
-            <StatusBadge label={job.last_error ? 'ERROR' : 'OK'} tone={job.last_error ? 'err' : 'ok'} />
-          </li>
-        {/each}
-      </ul>
-    </div>
+  {#if jobsTable}
+    <TblxTable payload={jobsTable} emptyMessage="No background jobs registered." />
   {/if}
 </div>

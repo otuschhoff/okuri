@@ -2,12 +2,14 @@ package migrate
 
 import (
 	"context"
-	"encoding/csv"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"io"
 	"strings"
 	"time"
+
+	tblxexport "github.com/otuschhoff/tblx/export"
 
 	"github.com/otuschhoff/okuri/db"
 )
@@ -116,37 +118,51 @@ func ExportTableCSV(ctx context.Context, h *db.Handle, tableName string, w io.Wr
 	}
 	defer func() { _ = rows.Close() }()
 
-	cw := csv.NewWriter(w)
-	if err := cw.Write(cols); err != nil {
-		return fmt.Errorf("write csv header: %w", err)
+	var scanErr error
+	sheet := tblxexport.Sheet{
+		Name:    tableName,
+		Headers: cols,
+		Rows:    tableRowSeq(rows, len(cols), tableName, &scanErr),
 	}
 
-	raw := make([]any, len(cols))
-	ptrs := make([]any, len(cols))
-	record := make([]string, len(cols))
-	for i := range cols {
-		ptrs[i] = &raw[i]
+	if encErr := tblxexport.EncodeCSV(ctx, w, sheet, tblxexport.EncodeOptions{}); encErr != nil {
+		return fmt.Errorf("encode table %q csv: %w", tableName, encErr)
 	}
-
-	for rows.Next() {
-		if scanErr := rows.Scan(ptrs...); scanErr != nil {
-			return fmt.Errorf("scan export row %q: %w", tableName, scanErr)
-		}
-		for i, val := range raw {
-			record[i] = formatCSVCell(val)
-		}
-		if writeErr := cw.Write(record); writeErr != nil {
-			return fmt.Errorf("write csv row: %w", writeErr)
-		}
+	if scanErr != nil {
+		return scanErr
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("iterate export %q: %w", tableName, err)
-	}
-	cw.Flush()
-	if err := cw.Error(); err != nil {
-		return fmt.Errorf("flush csv: %w", err)
+	if rErr := rows.Err(); rErr != nil {
+		return fmt.Errorf("iterate export %q: %w", tableName, rErr)
 	}
 	return nil
+}
+
+func tableRowSeq(
+	rows *sql.Rows,
+	colCount int,
+	tableName string,
+	outErr *error,
+) func(yield func([]tblxexport.Value) bool) {
+	return func(yield func([]tblxexport.Value) bool) {
+		raw := make([]any, colCount)
+		ptrs := make([]any, colCount)
+		values := make([]tblxexport.Value, colCount)
+		for i := range colCount {
+			ptrs[i] = &raw[i]
+		}
+		for rows.Next() {
+			if err := rows.Scan(ptrs...); err != nil {
+				*outErr = fmt.Errorf("scan export row %q: %w", tableName, err)
+				return
+			}
+			for i, val := range raw {
+				values[i] = tblxexport.TextValue(formatCSVCell(val))
+			}
+			if !yield(values) {
+				return
+			}
+		}
+	}
 }
 
 func loadCatalogColumns(ctx context.Context, h *db.Handle, tableName string) ([]string, error) {

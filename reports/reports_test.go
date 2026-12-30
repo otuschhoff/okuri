@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/otuschhoff/csspdf"
-	"github.com/xuri/excelize/v2"
+	tblxexport "github.com/otuschhoff/tblx/export"
 
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/reports"
@@ -158,15 +158,12 @@ func TestStreamingXLSXAndCSVExports(t *testing.T) {
 	if err := reports.ExportConsignmentsXLSX(ctx, list, &xlsxBuf); err != nil {
 		t.Fatalf("ExportConsignmentsXLSX: %v", err)
 	}
-	wb, err := excelize.OpenReader(bytes.NewReader(xlsxBuf.Bytes()))
+	wb, err := tblxexport.ReadXLSXBytes(xlsxBuf.Bytes())
 	if err != nil {
-		t.Fatalf("excelize.OpenReader: %v", err)
+		t.Fatalf("ReadXLSXBytes: %v", err)
 	}
-	defer func() { _ = wb.Close() }()
-
-	rows, err := wb.GetRows("Consignments")
-	if err != nil || len(rows) != totalRows+1 || rows[0][0] != "ID" {
-		t.Fatalf("Consignments rows = (%d, %v), want %d", len(rows), err, totalRows+1)
+	if len(wb.Sheets) != 1 || wb.Sheets[0].Name != "Consignments" || len(wb.Sheets[0].Rows) != totalRows+1 {
+		t.Fatalf("Consignments sheets = %d, want 1 sheet with %d rows", len(wb.Sheets), totalRows+1)
 	}
 
 	var bomBuf bytes.Buffer
@@ -175,16 +172,24 @@ func TestStreamingXLSXAndCSVExports(t *testing.T) {
 		Groups: []domain.OriginGroup{{CommodityCode: "85423190", LineCount: 1, TotalValue: mustDec(t, "50"), SharePercent: mustDec(t, "100")}},
 	}
 	lines := []domain.BOMLine{{ID: 1, Supplier: "Sup", CommodityCode: "85423190", DemandQty: mustDec(t, "5"), UnitPrice: mustDec(t, "10"), QuantityUnit: "PCS"}}
-	if err := reports.ExportBOMRollupXLSX(ctx, rollup, lines, &bomBuf); err != nil {
-		t.Fatalf("ExportBOMRollupXLSX: %v", err)
+	if expErr := reports.ExportBOMRollupXLSX(ctx, rollup, lines, &bomBuf); expErr != nil {
+		t.Fatalf("ExportBOMRollupXLSX: %v", expErr)
+	}
+	bomWB, err := tblxexport.ReadXLSXBytes(bomBuf.Bytes())
+	if err != nil || len(bomWB.Sheets) != 2 {
+		t.Fatalf("BOM sheets = (%d, %v), want 2", len(bomWB.Sheets), err)
 	}
 
+	list[0].CustomerVATNumber = "=CMD|' /C calc'!A0"
 	var csvBuf bytes.Buffer
 	if err := reports.ExportConsignmentsCSV(ctx, list[:2], &csvBuf); err != nil {
 		t.Fatalf("ExportConsignmentsCSV: %v", err)
 	}
 	if !strings.Contains(csvBuf.String(), "ID,Company,Number") || !strings.Contains(csvBuf.String(), "1001") {
 		t.Fatalf("unexpected CSV:\n%s", csvBuf.String())
+	}
+	if strings.Contains(csvBuf.String(), ",=CMD|") {
+		t.Fatalf("CSV formula injection was not neutralized:\n%s", csvBuf.String())
 	}
 }
 

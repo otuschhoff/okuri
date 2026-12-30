@@ -1,28 +1,23 @@
 <script lang="ts">
   import { apiRequest } from '../lib/api';
+  import type { GUITablePayload } from '../lib/tblx';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
-  let partNumber = $state('');
-  let agreement = $state('EU-JP');
-  let exWorksPrice = $state('100.00');
-  let maxNonOriginPct = $state('40');
-  let result = $state<Record<string, unknown> | null>(null);
+  let partId = $state('1');
+  let company = $state('01');
+  let table = $state<GUITablePayload | null>(null);
   let error = $state('');
 
-  async function evaluate(): Promise<void> {
+  async function loadRollup(): Promise<void> {
     error = '';
-    result = null;
+    table = null;
     try {
-      result = await apiRequest<Record<string, unknown>>('/api/prefcalc/evaluate', {
-        method: 'POST',
-        body: JSON.stringify({
-          part_number: partNumber,
-          agreement,
-          ex_works_price: exWorksPrice,
-          max_non_originating_pct: maxNonOriginPct
-        })
-      });
+      const qs = new URLSearchParams({ format: 'tblx', company });
+      table = await apiRequest<GUITablePayload>(
+        `/api/prefcalc/parts/${encodeURIComponent(partId)}/rollup?${qs.toString()}`
+      );
     } catch (e) {
-      error = e instanceof Error ? e.message : 'Preference evaluation failed';
+      error = e instanceof Error ? e.message : 'Preference rollup failed';
     }
   }
 </script>
@@ -31,37 +26,43 @@
   <div>
     <h1 class="text-xl font-bold">Preference Calculation</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Fixed-point BOM origin rollup across pPart and pBOM with deterministic preference threshold evaluation.
+      Fixed-point BOM origin rollup across pPart and pBOM with tblx projection, XLSX, and PDF export.
     </p>
   </div>
 
-  <div class="okuri-surface grid grid-cols-1 gap-3 rounded-xl p-4 sm:grid-cols-5">
+  <div class="okuri-surface flex flex-wrap items-end gap-3 rounded-xl p-4">
     <div>
-      <label class="mb-1 block text-xs font-medium" for="pc-part">Part Number</label>
-      <input id="pc-part" type="text" bind:value={partNumber} placeholder="PART-001" class="w-full" />
-    </div>
-    <div>
-      <label class="mb-1 block text-xs font-medium" for="pc-agr">Agreement</label>
-      <input id="pc-agr" type="text" bind:value={agreement} class="w-full" />
+      <label class="mb-1 block text-xs font-medium" for="pc-id">Part ID</label>
+      <input id="pc-id" type="number" min="1" bind:value={partId} class="w-28" />
     </div>
     <div>
-      <label class="mb-1 block text-xs font-medium" for="pc-exw">Ex-Works Price</label>
-      <input id="pc-exw" type="text" bind:value={exWorksPrice} class="w-full" />
+      <label class="mb-1 block text-xs font-medium" for="pc-co">Company</label>
+      <input id="pc-co" type="text" bind:value={company} class="w-24" />
     </div>
-    <div>
-      <label class="mb-1 block text-xs font-medium" for="pc-pct">Max Non-Orig %</label>
-      <input id="pc-pct" type="text" bind:value={maxNonOriginPct} class="w-full" />
-    </div>
-    <div class="flex items-end">
-      <button
-        type="button"
-        onclick={evaluate}
-        class="w-full rounded-md px-4 py-1.5 text-xs font-semibold text-white"
-        style="background: var(--accent-strong);"
-      >
-        Evaluate BOM
-      </button>
-    </div>
+    <button
+      type="button"
+      onclick={loadRollup}
+      class="rounded-md px-4 py-1.5 text-xs font-semibold text-white"
+      style="background: var(--accent-strong);"
+    >
+      Compute Rollup
+    </button>
+    <a
+      href={`/api/prefcalc/parts/${encodeURIComponent(partId)}/rollup.xlsx?company=${encodeURIComponent(company)}`}
+      class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+      style="border-color: var(--border-color); background: var(--bg-card);"
+    >
+      Export XLSX
+    </a>
+    <a
+      href={`/api/prefcalc/parts/${encodeURIComponent(partId)}/rollup.pdf?company=${encodeURIComponent(company)}`}
+      target="_blank"
+      rel="noreferrer"
+      class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+      style="border-color: var(--border-color); background: var(--bg-card);"
+    >
+      Export PDF
+    </a>
   </div>
 
   {#if error}
@@ -70,9 +71,7 @@
     </div>
   {/if}
 
-  {#if result}
-    <div class="okuri-surface rounded-xl p-4">
-      <pre class="overflow-x-auto font-mono text-xs">{JSON.stringify(result, null, 2)}</pre>
-    </div>
+  {#if table}
+    <TblxTable payload={table} />
   {/if}
 </div>

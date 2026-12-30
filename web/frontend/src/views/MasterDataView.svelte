@@ -1,27 +1,26 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { apiRequest } from '../lib/api';
+  import type { GUITablePayload } from '../lib/tblx';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
-  type MasterTab = 'addresses' | 'parts' | 'commodities';
+  type MasterTab = 'addresses' | 'commodities';
   let tab = $state<MasterTab>('addresses');
   let query = $state('');
-  let rows = $state<Record<string, unknown>[]>([]);
+  let table = $state<GUITablePayload | null>(null);
   let error = $state('');
 
   async function load(): Promise<void> {
     error = '';
     const endpoint =
       tab === 'addresses'
-        ? `/api/addresses?q=${encodeURIComponent(query)}`
-        : tab === 'parts'
-          ? `/api/parts?q=${encodeURIComponent(query)}`
-          : `/api/commodity-codes?q=${encodeURIComponent(query)}`;
+        ? `/api/addresses?format=tblx&search=${encodeURIComponent(query)}`
+        : `/api/commodity-codes/${encodeURIComponent(query.trim() || '8542')}?format=tblx`;
     try {
-      const resp = await apiRequest<{ items: Record<string, unknown>[] }>(endpoint);
-      rows = resp.items ?? [];
+      table = await apiRequest<GUITablePayload>(endpoint);
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load master data';
-      rows = [];
+      table = null;
     }
   }
 
@@ -34,12 +33,12 @@
   <div>
     <h1 class="text-xl font-bold">Master Data</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Browse bAddress, bPart, and bCommodityCodeSOVA records.
+      Browse bAddress and bCommodityCodeSOVA projections rendered via tblx.
     </p>
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#each (['addresses', 'parts', 'commodities'] as MasterTab[]) as t}
+    {#each (['addresses', 'commodities'] as MasterTab[]) as t}
       <button
         type="button"
         onclick={() => {
@@ -57,7 +56,7 @@
     <input
       type="search"
       bind:value={query}
-      placeholder="Search…"
+      placeholder={tab === 'addresses' ? 'Search address…' : 'Commodity code prefix…'}
       class="ml-auto w-56"
       onkeydown={(e) => e.key === 'Enter' && load()}
     />
@@ -77,11 +76,7 @@
     </div>
   {/if}
 
-  <div class="okuri-surface rounded-xl p-4 text-xs">
-    {#if rows.length === 0}
-      <p style="color: var(--text-muted);">No records returned.</p>
-    {:else}
-      <pre class="max-h-96 overflow-auto font-mono text-xs">{JSON.stringify(rows, null, 2)}</pre>
-    {/if}
-  </div>
+  {#if table}
+    <TblxTable payload={table} />
+  {/if}
 </div>
