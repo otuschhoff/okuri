@@ -1,0 +1,24 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Frontend
+web/frontend/node_modules/
+web/frontend/dist/
+web/frontend/.vite/
+
+# Local secrets & configs
+*.keytab
+*.pfx
+*.pem
+local/
+.env
+.env.*
+
+# IDE / OS
+.vscode/
+.DS_Store
