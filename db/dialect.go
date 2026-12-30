@@ -5,7 +5,7 @@ package db
 
 import (
 	"encoding/binary"
-	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/otuschhoff/okuri/domain"
@@ -21,28 +21,36 @@ const (
 	DialectSQLite Dialect = "sqlite"
 )
 
+// Valid reports whether d is a supported SQL [Dialect].
+func (d Dialect) Valid() bool {
+	return d == DialectMSSQL || d == DialectSQLite
+}
+
 // Placeholder returns the 1-based positional parameter placeholder for d
 // ("@p1" for SQL Server, "?1" for SQLite).
 func (d Dialect) Placeholder(index int) string {
+	idx := strconv.Itoa(index)
 	switch d {
 	case DialectMSSQL:
-		return fmt.Sprintf("@p%d", index)
+		return "@p" + idx
 	case DialectSQLite:
-		return fmt.Sprintf("?%d", index)
+		return "?" + idx
 	default:
-		return fmt.Sprintf("?%d", index)
+		return "?" + idx
 	}
 }
 
 // LimitOffset returns the pagination clause referencing the 1-based limit and offset parameters.
 func (d Dialect) LimitOffset(limitIdx, offsetIdx int) string {
+	lim := strconv.Itoa(limitIdx)
+	off := strconv.Itoa(offsetIdx)
 	switch d {
 	case DialectMSSQL:
-		return fmt.Sprintf("OFFSET @p%d ROWS FETCH NEXT @p%d ROWS ONLY", offsetIdx, limitIdx)
+		return "OFFSET @p" + off + " ROWS FETCH NEXT @p" + lim + " ROWS ONLY"
 	case DialectSQLite:
-		return fmt.Sprintf("LIMIT ?%d OFFSET ?%d", limitIdx, offsetIdx)
+		return "LIMIT ?" + lim + " OFFSET ?" + off
 	default:
-		return fmt.Sprintf("LIMIT ?%d OFFSET ?%d", limitIdx, offsetIdx)
+		return "LIMIT ?" + lim + " OFFSET ?" + off
 	}
 }
 

@@ -1,7 +1,6 @@
 package auth
 
 import (
-	"bytes"
 	"context"
 	"encoding/asn1"
 	"encoding/base64"
@@ -19,10 +18,12 @@ const (
 	maxNegotiateTokenBytes = 64 * 1024
 	spnegoGroupCacheTTL    = 2 * time.Minute
 	spnegoGroupCacheMax    = 512
+	spnegoAuthTimeout      = 10 * time.Second
 	ntlmSignature          = "NTLMSSP\x00"
 	asn1ClassApplication   = 1
 	spnegoTagMechTypes     = 0
 	spnegoTagMechToken     = 2
+	negotiateScheme        = "negotiate"
 	negotiatePrefix        = "Negotiate "
 )
 
@@ -86,13 +87,24 @@ func NewSPNEGOHandler(
 
 // HandleNegotiate performs RFC 4559 HTTP Negotiate login and mints a server-side session cookie.
 func (h *SPNEGOHandler) HandleNegotiate(w http.ResponseWriter, r *http.Request) {
-	authHeader := strings.TrimSpace(r.Header.Get("Authorization"))
-	if !strings.HasPrefix(authHeader, negotiatePrefix) {
+	setNoStoreHeaders(w)
+	if h == nil || h.verifier == nil || h.authorizer == nil || h.sessions == nil {
+		http.Error(w, "spnego handler unavailable", http.StatusInternalServerError)
+		return
+	}
+	b64Token, ok := parseNegotiateHeader(r.Header.Get("Authorization"))
+	if !ok {
 		w.Header().Set("WWW-Authenticate", "Negotiate")
 		http.Error(w, ErrUnauthenticated.Error(), http.StatusUnauthorized)
 		return
 	}
-	rawToken, err := base64.StdEncoding.DecodeString(strings.TrimSpace(strings.TrimPrefix(authHeader, negotiatePrefix)))
+	// Reject oversized tokens before allocating a decoded byte slice.
+	if b64Token == "" || base64.StdEncoding.DecodedLen(len(b64Token)) > maxNegotiateTokenBytes {
+		w.Header().Set("WWW-Authenticate", "Negotiate")
+		http.Error(w, ErrInvalidToken.Error(), http.StatusUnauthorized)
+		return
+	}
+	rawToken, err := base64.StdEncoding.DecodeString(b64Token)
 	if err != nil {
 		w.Header().Set("WWW-Authenticate", "Negotiate")
 		http.Error(w, ErrInvalidToken.Error(), http.StatusUnauthorized)
@@ -151,6 +163,16 @@ func (h *SPNEGOHandler) HandleNegotiate(w http.ResponseWriter, r *http.Request) 
 	_, _ = w.Write(payload)
 }
 
+// parseNegotiateHeader parses an RFC 9110 §11.1 case-insensitive "Negotiate <b64>" header.
+func parseNegotiateHeader(header string) (string, bool) {
+	trimmed := strings.TrimSpace(header)
+	scheme, rest, found := strings.Cut(trimmed, " ")
+	if !found || !strings.EqualFold(scheme, negotiateScheme) {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
+}
+
 func (h *SPNEGOHandler) authorizeCached(ctx context.Context, principal, realm string) (cachedAuthResult, error) {
 	key := strings.ToLower(principal + "@" + realm)
 	now := h.now().UTC()
@@ -162,36 +184,77 @@ func (h *SPNEGOHandler) authorizeCached(ctx context.Context, principal, realm st
 	}
 	h.cacheMu.Unlock()
 
-	v, err, _ := h.sf.Do(key, func() (any, error) {
-		role, display, email, authErr := h.authorizer.Authorize(ctx, principal, realm)
+	resCh := h.sf.DoChan(key, func() (any, error) {
+		authCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), spnegoAuthTimeout)
+		defer cancel()
+
+		role, display, email, authErr := h.authorizer.Authorize(authCtx, principal, realm)
 		if authErr != nil {
 			return cachedAuthResult{}, fmt.Errorf("group authorizer: %w", authErr)
 		}
+		fetchedAt := h.now().UTC()
 		entry := cachedAuthResult{
 			role:        role,
 			displayName: display,
 			email:       email,
-			expiresAt:   h.now().UTC().Add(spnegoGroupCacheTTL),
+			expiresAt:   fetchedAt.Add(spnegoGroupCacheTTL),
 		}
-		h.cacheMu.Lock()
-		if len(h.cache) >= spnegoGroupCacheMax {
-			for k := range h.cache {
-				delete(h.cache, k)
-				break
-			}
-		}
-		h.cache[key] = entry
-		h.cacheMu.Unlock()
+		h.storeCachedAuth(key, entry, fetchedAt)
 		return entry, nil
 	})
-	if err != nil {
-		return cachedAuthResult{}, fmt.Errorf("authorize principal %q: %w", principal, err)
+	select {
+	case <-ctx.Done():
+		return cachedAuthResult{}, fmt.Errorf("authorize principal %q: %w", principal, ctx.Err())
+	case res := <-resCh:
+		if res.Err != nil {
+			return cachedAuthResult{}, fmt.Errorf("authorize principal %q: %w", principal, res.Err)
+		}
+		authRes, ok := res.Val.(cachedAuthResult)
+		if !ok {
+			return cachedAuthResult{}, fmt.Errorf("%w: unexpected auth cache type", ErrInvalidToken)
+		}
+		return authRes, nil
 	}
-	res, ok := v.(cachedAuthResult)
-	if !ok {
-		return cachedAuthResult{}, fmt.Errorf("%w: unexpected auth cache type", ErrInvalidToken)
+}
+
+func (h *SPNEGOHandler) storeCachedAuth(key string, entry cachedAuthResult, now time.Time) {
+	h.cacheMu.Lock()
+	defer h.cacheMu.Unlock()
+	if len(h.cache) >= spnegoGroupCacheMax {
+		for k, v := range h.cache {
+			if !now.Before(v.expiresAt) {
+				delete(h.cache, k)
+			}
+		}
 	}
-	return res, nil
+	if len(h.cache) >= spnegoGroupCacheMax {
+		var oldestKey string
+		var oldestExp time.Time
+		first := true
+		for k, v := range h.cache {
+			if first || v.expiresAt.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = v.expiresAt
+				first = false
+			}
+		}
+		if !first {
+			delete(h.cache, oldestKey)
+		}
+	}
+	h.cache[key] = entry
+}
+
+func hasNTLMSignature(b []byte) bool {
+	if len(b) < len(ntlmSignature) {
+		return false
+	}
+	for i := range len(ntlmSignature) {
+		if b[i] != ntlmSignature[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // ExtractSPNEGOMechToken validates raw (capped to 64 KiB), rejects NTLM tokens fail-closed,
@@ -201,7 +264,7 @@ func ExtractSPNEGOMechToken(raw []byte) ([]byte, error) {
 	if len(raw) == 0 || len(raw) > maxNegotiateTokenBytes {
 		return nil, fmt.Errorf("%w: negotiate token length %d out of bounds", ErrInvalidToken, len(raw))
 	}
-	if bytes.HasPrefix(raw, []byte(ntlmSignature)) {
+	if hasNTLMSignature(raw) {
 		return nil, fmt.Errorf("%w: NTLM tokens are rejected (Kerberos required)", ErrInvalidToken)
 	}
 	var outer asn1.RawValue
@@ -244,7 +307,7 @@ func unwrapNegTokenInit(body []byte, oidKRB5, oidMSKRB5 asn1.ObjectIdentifier) (
 	if err != nil {
 		return nil, err
 	}
-	if !hasKRB5 || len(mechToken) == 0 || bytes.HasPrefix(mechToken, []byte(ntlmSignature)) {
+	if !hasKRB5 || len(mechToken) == 0 || hasNTLMSignature(mechToken) {
 		return nil, fmt.Errorf("%w: SPNEGO token does not contain a Kerberos mechToken", ErrInvalidToken)
 	}
 	return mechToken, nil

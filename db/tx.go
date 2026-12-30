@@ -18,8 +18,18 @@ func (e Error) Error() string {
 const (
 	// ErrNilDB indicates a nil database handle was supplied.
 	ErrNilDB Error = "database handle is nil"
+	// ErrNilContext indicates a nil [context.Context] was supplied.
+	ErrNilContext Error = "context is nil"
+	// ErrNilTxFunc indicates a nil transaction callback was supplied to [WithTx].
+	ErrNilTxFunc Error = "transaction callback is nil"
 	// ErrTxPanic indicates a transaction callback panicked and was rolled back cleanly.
 	ErrTxPanic Error = "transaction aborted after panic"
+	// ErrInvalidDialect indicates an unrecognized SQL [Dialect] was supplied.
+	ErrInvalidDialect Error = "unsupported database dialect"
+	// ErrWrongDialect indicates a dialect-specific operation was invoked on the wrong [Handle].
+	ErrWrongDialect Error = "operation not supported for database dialect"
+	// ErrBackupExists indicates the requested hot-backup destination file already exists.
+	ErrBackupExists Error = "backup destination already exists"
 )
 
 // Handle unifies read and write [*sql.DB] pools under a single dialect-aware wrapper.
@@ -33,6 +43,9 @@ type Handle struct {
 
 // NewHandle constructs a [Handle] for dialect. If reader is nil, writer is used for both.
 func NewHandle(dialect Dialect, writer, reader *sql.DB) (*Handle, error) {
+	if !dialect.Valid() {
+		return nil, fmt.Errorf("%w: %q", ErrInvalidDialect, dialect)
+	}
 	if writer == nil {
 		return nil, ErrNilDB
 	}
@@ -46,18 +59,27 @@ func NewHandle(dialect Dialect, writer, reader *sql.DB) (*Handle, error) {
 	}, nil
 }
 
-// Dialect returns the SQL dialect of h.
+// Dialect returns the SQL dialect of h (or empty string if h is nil).
 func (h *Handle) Dialect() Dialect {
+	if h == nil {
+		return ""
+	}
 	return h.dialect
 }
 
-// Reader returns the read-optimized [*sql.DB] pool.
+// Reader returns the read-optimized [*sql.DB] pool (or nil if h is nil).
 func (h *Handle) Reader() *sql.DB {
+	if h == nil {
+		return nil
+	}
 	return h.reader
 }
 
-// Writer returns the write [*sql.DB] pool.
+// Writer returns the write [*sql.DB] pool (or nil if h is nil).
 func (h *Handle) Writer() *sql.DB {
+	if h == nil {
+		return nil
+	}
 	return h.writer
 }
 
@@ -82,6 +104,8 @@ func (h *Handle) Close() error {
 
 // WithTx executes fn inside a context-bound SQL transaction on writer.
 // If fn returns an error or panics, the transaction is rolled back cleanly before returning an error.
+// Rollback is executed unconditionally on any non-nil failure — including when fn returns a wrapped
+// [ErrTxPanic] without panicking — while ignoring [sql.ErrTxDone] if fn already finalized tx.
 func WithTx(
 	ctx context.Context,
 	writer *sql.DB,
@@ -90,6 +114,12 @@ func WithTx(
 ) error {
 	if writer == nil {
 		return ErrNilDB
+	}
+	if fn == nil {
+		return ErrNilTxFunc
+	}
+	if ctx == nil {
+		return ErrNilContext
 	}
 	tx, err := writer.BeginTx(ctx, opts)
 	if err != nil {
@@ -100,18 +130,15 @@ func WithTx(
 	func() {
 		defer func() {
 			if rec := recover(); rec != nil {
-				rbErr := tx.Rollback()
-				runErr = errors.Join(fmt.Errorf("%w: %v", ErrTxPanic, rec), rollbackErr(rbErr))
+				runErr = fmt.Errorf("%w: %v", ErrTxPanic, rec)
 			}
 		}()
 		runErr = fn(ctx, tx)
 	}()
 
 	if runErr != nil {
-		if !errors.Is(runErr, ErrTxPanic) {
-			if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
-				return errors.Join(runErr, fmt.Errorf("rollback transaction: %w", rbErr))
-			}
+		if rbErr := tx.Rollback(); rbErr != nil && !errors.Is(rbErr, sql.ErrTxDone) {
+			return errors.Join(runErr, fmt.Errorf("rollback transaction: %w", rbErr))
 		}
 		return runErr
 	}
@@ -120,11 +147,4 @@ func WithTx(
 		return fmt.Errorf("commit transaction: %w", err)
 	}
 	return nil
-}
-
-func rollbackErr(err error) error {
-	if err == nil || errors.Is(err, sql.ErrTxDone) {
-		return nil
-	}
-	return fmt.Errorf("rollback transaction: %w", err)
 }

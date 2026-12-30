@@ -28,13 +28,16 @@ const (
 // OpenSQLite opens a pure-Go SQLite database with WAL durability, foreign keys enabled,
 // and separate serialized-writer and concurrent-reader pools.
 func OpenSQLite(ctx context.Context, cfg config.SQLiteConfig) (*Handle, error) {
+	if ctx == nil {
+		return nil, ErrNilContext
+	}
 	dbPath := strings.TrimSpace(cfg.Path)
 	if dbPath == "" {
 		return nil, errors.New("open sqlite: path is required")
 	}
 
 	isMemory := dbPath == ":memory:" || strings.HasPrefix(dbPath, "file::memory:")
-	if !isMemory {
+	if !isMemory && !strings.HasPrefix(dbPath, "file:") {
 		dir := filepath.Dir(dbPath)
 		if err := os.MkdirAll(dir, sqliteDirPerm); err != nil {
 			return nil, fmt.Errorf("create sqlite directory %q: %w", dir, err)
@@ -42,7 +45,7 @@ func OpenSQLite(ctx context.Context, cfg config.SQLiteConfig) (*Handle, error) {
 	}
 
 	busyMS := max(cfg.BusyTimeout.Milliseconds(), sqliteBusyFloorMS)
-	writerDSN := buildSQLiteDSN(dbPath, busyMS, false)
+	writerDSN := buildSQLiteDSN(dbPath, busyMS, false, isMemory)
 	writer, err := sql.Open(sqliteDriverName, writerDSN)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite writer: %w", err)
@@ -60,7 +63,7 @@ func OpenSQLite(ctx context.Context, cfg config.SQLiteConfig) (*Handle, error) {
 		return NewHandle(DialectSQLite, writer, writer)
 	}
 
-	readerDSN := buildSQLiteDSN(dbPath, busyMS, true)
+	readerDSN := buildSQLiteDSN(dbPath, busyMS, true, false)
 	reader, err := sql.Open(sqliteDriverName, readerDSN)
 	if err != nil {
 		_ = writer.Close()
@@ -79,24 +82,35 @@ func OpenSQLite(ctx context.Context, cfg config.SQLiteConfig) (*Handle, error) {
 	return NewHandle(DialectSQLite, writer, reader)
 }
 
-func buildSQLiteDSN(path string, busyMS int64, readOnly bool) string {
-	if path == ":memory:" || strings.HasPrefix(path, "file:") {
+func buildSQLiteDSN(path string, busyMS int64, readOnly, isMemory bool) string {
+	if path == ":memory:" {
 		return path
 	}
-	q := url.Values{}
+	var u url.URL
+	var q url.Values
+	if strings.HasPrefix(path, "file:") {
+		parsed, err := url.Parse(path)
+		if err != nil {
+			return path
+		}
+		u = *parsed
+		q = u.Query()
+	} else {
+		u = url.URL{
+			Scheme: "file",
+			Path:   filepath.ToSlash(path),
+		}
+		q = url.Values{}
+	}
 	q.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyMS, 10)+")")
 	q.Add("_pragma", "foreign_keys(1)")
 	if readOnly {
 		q.Set("mode", "ro")
-	} else {
+	} else if !isMemory {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)")
 	}
-	u := url.URL{
-		Scheme:   "file",
-		Path:     filepath.ToSlash(path),
-		RawQuery: q.Encode(),
-	}
+	u.RawQuery = q.Encode()
 	return u.String()
 }
 
@@ -116,14 +130,29 @@ func initSQLitePragmas(ctx context.Context, conn *sql.DB, isMemory bool) error {
 }
 
 // HotBackup creates a consistent online backup of a SQLite Handle at destPath using VACUUM INTO.
-// destPath must not already exist.
+// destPath must not already exist; calling HotBackup on a non-SQLite handle returns [ErrWrongDialect].
 func HotBackup(ctx context.Context, h *Handle, destPath string) error {
 	if h == nil || h.writer == nil {
 		return ErrNilDB
 	}
-	cleanDest := filepath.Clean(strings.TrimSpace(destPath))
-	if cleanDest == "" || cleanDest == "." {
+	if h.dialect != DialectSQLite {
+		return fmt.Errorf("%w: hot backup requires sqlite, got %q", ErrWrongDialect, h.dialect)
+	}
+	if ctx == nil {
+		return ErrNilContext
+	}
+	trimmed := strings.TrimSpace(destPath)
+	if trimmed == "" || strings.ContainsRune(trimmed, '\x00') {
+		return errors.New("sqlite hot backup: valid destination path is required")
+	}
+	cleanDest := filepath.Clean(trimmed)
+	if cleanDest == "." {
 		return errors.New("sqlite hot backup: destination path is required")
+	}
+	if _, statErr := os.Stat(cleanDest); statErr == nil {
+		return fmt.Errorf("%w: %q", ErrBackupExists, cleanDest)
+	} else if !errors.Is(statErr, os.ErrNotExist) {
+		return fmt.Errorf("stat backup destination %q: %w", cleanDest, statErr)
 	}
 	if err := os.MkdirAll(filepath.Dir(cleanDest), sqliteDirPerm); err != nil {
 		return fmt.Errorf("create backup directory: %w", err)
@@ -135,9 +164,16 @@ func HotBackup(ctx context.Context, h *Handle, destPath string) error {
 }
 
 // Checkpoint flushes and truncates the SQLite WAL file cleanly.
+// Calling Checkpoint on a non-SQLite handle returns [ErrWrongDialect].
 func Checkpoint(ctx context.Context, h *Handle) error {
 	if h == nil || h.writer == nil {
 		return ErrNilDB
+	}
+	if h.dialect != DialectSQLite {
+		return fmt.Errorf("%w: wal checkpoint requires sqlite, got %q", ErrWrongDialect, h.dialect)
+	}
+	if ctx == nil {
+		return ErrNilContext
 	}
 	if _, err := h.writer.ExecContext(ctx, "PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
 		return fmt.Errorf("sqlite wal_checkpoint: %w", err)

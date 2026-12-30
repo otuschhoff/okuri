@@ -108,6 +108,9 @@ func (s *SessionStore) Create(id Identity) (string, Identity, error) {
 	if !id.ExpiresAt.IsZero() && id.ExpiresAt.Before(absExp) {
 		absExp = id.ExpiresAt.UTC()
 	}
+	if !now.Before(absExp) {
+		return "", Identity{}, ErrSessionExpired
+	}
 	id.IssuedAt = now
 	id.ExpiresAt = absExp
 	id.RoleName = id.Role.String()
@@ -152,16 +155,23 @@ func (s *SessionStore) Lookup(token string) (Identity, bool) {
 	return entry.identity, true
 }
 
-// VerifyCSRF performs a constant-time comparison of presented against the session's CSRF token.
+// VerifyCSRF performs a constant-time comparison of presented against the active session's CSRF token.
+// Expired sessions are evicted and always fail verification.
 func (s *SessionStore) VerifyCSRF(sessionToken, presented string) bool {
-	if strings.TrimSpace(sessionToken) == "" || strings.TrimSpace(presented) == "" {
+	if s == nil || strings.TrimSpace(sessionToken) == "" || strings.TrimSpace(presented) == "" {
 		return false
 	}
+	now := s.now().UTC()
 	s.mu.Lock()
 	entry, ok := s.sessions[sessionToken]
 	var expected string
 	if ok {
-		expected = entry.identity.CSRFToken
+		if s.isExpiredLocked(entry, now) {
+			delete(s.sessions, sessionToken)
+			ok = false
+		} else {
+			expected = entry.identity.CSRFToken
+		}
 	}
 	s.mu.Unlock()
 	if !ok || expected == "" {
@@ -172,7 +182,7 @@ func (s *SessionStore) VerifyCSRF(sessionToken, presented string) bool {
 
 // Delete revokes sessionToken immediately.
 func (s *SessionStore) Delete(sessionToken string) {
-	if sessionToken == "" {
+	if s == nil || sessionToken == "" {
 		return
 	}
 	s.mu.Lock()
@@ -182,6 +192,9 @@ func (s *SessionStore) Delete(sessionToken string) {
 
 // Count returns the current number of stored sessions.
 func (s *SessionStore) Count() int {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.sessions)
@@ -189,6 +202,9 @@ func (s *SessionStore) Count() int {
 
 // TokenFromRequest extracts the session cookie value from r.
 func (s *SessionStore) TokenFromRequest(r *http.Request) string {
+	if s == nil || r == nil {
+		return ""
+	}
 	c, err := r.Cookie(s.cookieName)
 	if err != nil {
 		return ""

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net"
 	"net/url"
 	"strconv"
 	"strings"
@@ -36,9 +37,15 @@ const (
 // BuildMSSQLDSN builds a Kerberos/GSSAPI + mandatory TLS SQL Server DSN from cfg.
 // SQL passwords are never accepted or embedded.
 func BuildMSSQLDSN(cfg config.MSSQLConfig, devMode bool) (string, error) {
+	if strings.ContainsAny(cfg.Host, "\r\n\x00") {
+		return "", fmt.Errorf("%w: mssql host contains control characters", config.ErrInvalidConfig)
+	}
 	host := strings.TrimSpace(cfg.Host)
 	if host == "" {
 		return "", fmt.Errorf("%w: mssql host is required", config.ErrInvalidConfig)
+	}
+	if strings.ContainsAny(host, " \t@/?#\\") {
+		return "", fmt.Errorf("%w: mssql host %q contains disallowed characters", config.ErrInvalidConfig, host)
 	}
 	if cfg.Port <= 0 || cfg.Port > mssqlMaxPort {
 		return "", fmt.Errorf("%w: mssql port %d out of range", config.ErrInvalidConfig, cfg.Port)
@@ -71,7 +78,7 @@ func BuildMSSQLDSN(cfg config.MSSQLConfig, devMode bool) (string, error) {
 	u := url.URL{
 		Scheme:   mssqlDriverName,
 		User:     userInfo,
-		Host:     host + ":" + strconv.Itoa(cfg.Port),
+		Host:     net.JoinHostPort(host, strconv.Itoa(cfg.Port)),
 		RawQuery: q.Encode(),
 	}
 	return u.String(), nil
@@ -98,6 +105,9 @@ func applyMSSQLAuthParams(q url.Values, cfg config.MSSQLConfig) (*url.Userinfo, 
 
 // OpenMSSQL opens a Kerberos/GSSAPI + mandatory TLS SQL Server pool with explicit pool limits.
 func OpenMSSQL(ctx context.Context, cfg config.MSSQLConfig, devMode bool) (*Handle, error) {
+	if ctx == nil {
+		return nil, ErrNilContext
+	}
 	dsn, err := BuildMSSQLDSN(cfg, devMode)
 	if err != nil {
 		return nil, err

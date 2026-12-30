@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ const (
 	oidcHTTPTimeout      = 10 * time.Second
 	oidcMaxBodyBytes     = 1 << 20 // 1 MiB cap on discovery/JWKS/token responses
 	oidcMetadataCacheTTL = 15 * time.Minute
+	oidcJWKSMinRefresh   = 30 * time.Second
 	oidcLoginStateTTL    = 5 * time.Minute
 	oidcMaxPendingLogins = 256
 	oidcClockSkew        = 2 * time.Minute
@@ -33,7 +35,7 @@ const (
 	oidcBindCookieDev    = "okuri_oidc_bind"
 	minRSAModulusBits    = 2048
 	minRSAPublicExponent = 3
-	maxRSAExponentBytes  = 8
+	maxRSAExponentBytes  = 4
 	bitsPerByte          = 8
 )
 
@@ -118,9 +120,10 @@ type OIDCHandler struct {
 	metaDoc     oidcDiscoveryDoc
 	metaExpires time.Time
 
-	jwksMu      sync.Mutex
-	jwksKeys    map[string]*rsa.PublicKey
-	jwksExpires time.Time
+	jwksMu        sync.Mutex
+	jwksKeys      map[string]*rsa.PublicKey
+	jwksExpires   time.Time
+	jwksFetchedAt time.Time
 
 	pendingMu sync.Mutex
 	pending   map[string]oidcPendingLogin
@@ -153,9 +156,19 @@ func NewOIDCHandler(opts OIDCOptions, sessions *SessionStore) *OIDCHandler {
 
 // HandleLogin starts the Authorization Code + PKCE (S256) redirect to Entra ID.
 func (h *OIDCHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if h == nil || h.sessions == nil {
+		http.Error(w, "oidc handler unavailable", http.StatusInternalServerError)
+		return
+	}
 	doc, err := h.getDiscovery(r.Context())
 	if err != nil {
 		http.Error(w, "oidc discovery failed", http.StatusBadGateway)
+		return
+	}
+	authURL, err := url.Parse(doc.AuthorizationEndpoint)
+	if err != nil {
+		http.Error(w, "invalid oidc authorization endpoint", http.StatusBadGateway)
 		return
 	}
 	state, err := randomBase64URL()
@@ -200,7 +213,7 @@ func (h *OIDCHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	q := url.Values{}
+	q := authURL.Query()
 	q.Set("response_type", "code")
 	q.Set("client_id", h.opts.ClientID)
 	q.Set("redirect_uri", h.opts.RedirectURL)
@@ -209,13 +222,19 @@ func (h *OIDCHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	q.Set("nonce", nonce)
 	q.Set("code_challenge", challenge)
 	q.Set("code_challenge_method", "S256")
+	authURL.RawQuery = q.Encode()
 
-	http.Redirect(w, r, doc.AuthorizationEndpoint+"?"+q.Encode(), http.StatusFound)
+	http.Redirect(w, r, authURL.String(), http.StatusFound)
 }
 
 // HandleCallback validates state, exchanges the authorization code with PKCE,
 // verifies the RS256 ID token against Entra JWKS, and mints a server-side session.
 func (h *OIDCHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
+	setNoStoreHeaders(w)
+	if h == nil || h.sessions == nil {
+		http.Error(w, "oidc handler unavailable", http.StatusInternalServerError)
+		return
+	}
 	state := strings.TrimSpace(r.URL.Query().Get("state"))
 	code := strings.TrimSpace(r.URL.Query().Get("code"))
 	if state == "" || code == "" {
@@ -271,6 +290,12 @@ func (h *OIDCHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 
 	username := firstNonEmpty(claims.PreferredUsername, claims.UPN, claims.Email, claims.Subject)
 	subject := firstNonEmpty(claims.ObjectID, claims.Subject)
+	now := h.now().UTC()
+	sessionExp := time.Unix(claims.ExpiresAt, 0).UTC()
+	if !sessionExp.After(now) {
+		// Token was accepted within clock skew; cap session lifetime to the skew window.
+		sessionExp = now.Add(oidcClockSkew)
+	}
 	token, _, err := h.sessions.Create(Identity{
 		Subject:     subject,
 		Username:    username,
@@ -278,7 +303,7 @@ func (h *OIDCHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		Email:       claims.Email,
 		Role:        role,
 		Provider:    "oidc",
-		ExpiresAt:   time.Unix(claims.ExpiresAt, 0).UTC(),
+		ExpiresAt:   sessionExp,
 	})
 	if err != nil {
 		http.Error(w, "session creation failed", http.StatusInternalServerError)
@@ -298,9 +323,18 @@ func (h *OIDCHandler) storePending(state string, entry oidcPendingLogin) {
 		}
 	}
 	if len(h.pending) >= oidcMaxPendingLogins {
-		for k := range h.pending {
-			delete(h.pending, k)
-			break
+		var oldestKey string
+		var oldestExp time.Time
+		first := true
+		for k, v := range h.pending {
+			if first || v.expiresAt.Before(oldestExp) {
+				oldestKey = k
+				oldestExp = v.expiresAt
+				first = false
+			}
+		}
+		if !first {
+			delete(h.pending, oldestKey)
 		}
 	}
 	h.pending[state] = entry
@@ -332,14 +366,17 @@ func (h *OIDCHandler) getDiscovery(ctx context.Context) (oidcDiscoveryDoc, error
 	}
 	h.metaMu.Unlock()
 
-	v, err, _ := h.sf.Do("discovery", func() (any, error) {
+	resCh := h.sf.DoChan("discovery", func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oidcHTTPTimeout)
+		defer cancel()
+
 		metaURL := strings.TrimRight(h.opts.IssuerURL, "/") + "/.well-known/openid-configuration"
 		var doc oidcDiscoveryDoc
-		if fetchErr := h.fetchJSON(ctx, metaURL, &doc); fetchErr != nil {
+		if fetchErr := h.fetchJSON(fetchCtx, metaURL, &doc); fetchErr != nil {
 			return oidcDiscoveryDoc{}, fetchErr
 		}
-		if doc.Issuer == "" || doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
-			return oidcDiscoveryDoc{}, fmt.Errorf("%w: incomplete oidc discovery document", ErrInvalidToken)
+		if err := h.validateDiscoveryDoc(doc); err != nil {
+			return oidcDiscoveryDoc{}, err
 		}
 		h.metaMu.Lock()
 		h.metaDoc = doc
@@ -347,60 +384,129 @@ func (h *OIDCHandler) getDiscovery(ctx context.Context) (oidcDiscoveryDoc, error
 		h.metaMu.Unlock()
 		return doc, nil
 	})
-	if err != nil {
-		return oidcDiscoveryDoc{}, fmt.Errorf("oidc discovery: %w", err)
+	select {
+	case <-ctx.Done():
+		return oidcDiscoveryDoc{}, fmt.Errorf("oidc discovery: %w", ctx.Err())
+	case res := <-resCh:
+		if res.Err != nil {
+			return oidcDiscoveryDoc{}, fmt.Errorf("oidc discovery: %w", res.Err)
+		}
+		doc, ok := res.Val.(oidcDiscoveryDoc)
+		if !ok {
+			return oidcDiscoveryDoc{}, fmt.Errorf("%w: unexpected discovery cache type", ErrInvalidToken)
+		}
+		return doc, nil
 	}
-	doc, ok := v.(oidcDiscoveryDoc)
-	if !ok {
-		return oidcDiscoveryDoc{}, fmt.Errorf("%w: unexpected discovery cache type", ErrInvalidToken)
+}
+
+func (h *OIDCHandler) validateDiscoveryDoc(doc oidcDiscoveryDoc) error {
+	if doc.Issuer == "" || doc.AuthorizationEndpoint == "" || doc.TokenEndpoint == "" || doc.JWKSURI == "" {
+		return fmt.Errorf("%w: incomplete oidc discovery document", ErrInvalidToken)
 	}
-	return doc, nil
+	// OIDC Discovery 1.0 §4.3: discovered issuer must match the configured issuer URL.
+	if strings.TrimRight(doc.Issuer, "/") != strings.TrimRight(h.opts.IssuerURL, "/") {
+		return fmt.Errorf("%w: discovery issuer %q does not match configured issuer", ErrInvalidToken, doc.Issuer)
+	}
+	for _, ep := range []string{doc.AuthorizationEndpoint, doc.TokenEndpoint, doc.JWKSURI} {
+		if err := validateEndpointURL(ep, h.opts.SecureCookie); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateEndpointURL(rawURL string, requireHTTPS bool) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("%w: malformed oidc endpoint URL", ErrInvalidToken)
+	}
+	if requireHTTPS {
+		if !strings.EqualFold(u.Scheme, "https") {
+			return fmt.Errorf("%w: oidc endpoint must use https", ErrInvalidToken)
+		}
+		return nil
+	}
+	if !strings.EqualFold(u.Scheme, "https") && !strings.EqualFold(u.Scheme, "http") {
+		return fmt.Errorf("%w: unsupported oidc endpoint scheme %q", ErrInvalidToken, u.Scheme)
+	}
+	return nil
 }
 
 func (h *OIDCHandler) getSigningKey(ctx context.Context, jwksURI, kid string) (*rsa.PublicKey, error) {
-	now := h.now().UTC()
-	h.jwksMu.Lock()
-	if now.Before(h.jwksExpires) {
-		if k, ok := h.jwksKeys[kid]; ok {
-			h.jwksMu.Unlock()
-			return k, nil
-		}
+	if pub, blocked := h.lookupCachedSigningKey(kid); pub != nil {
+		return pub, nil
+	} else if blocked {
+		return nil, fmt.Errorf("%w: unknown signing key %q", ErrInvalidToken, kid)
 	}
-	h.jwksMu.Unlock()
 
-	v, err, _ := h.sf.Do("jwks:"+jwksURI, func() (any, error) {
+	resCh := h.sf.DoChan("jwks:"+jwksURI, func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), oidcHTTPTimeout)
+		defer cancel()
+
 		var jwks oidcJWKS
-		if fetchErr := h.fetchJSON(ctx, jwksURI, &jwks); fetchErr != nil {
+		if fetchErr := h.fetchJSON(fetchCtx, jwksURI, &jwks); fetchErr != nil {
 			return nil, fetchErr
 		}
-		parsed := make(map[string]*rsa.PublicKey, len(jwks.Keys))
-		for _, k := range jwks.Keys {
-			if k.Kty != "RSA" || k.Kid == "" {
-				continue
-			}
-			pub, pubErr := parseRSAPublicKey(k.N, k.E)
-			if pubErr == nil {
-				parsed[k.Kid] = pub
-			}
-		}
+		parsed := parseJWKSKeys(jwks)
+		fetchedAt := h.now().UTC()
 		h.jwksMu.Lock()
 		h.jwksKeys = parsed
-		h.jwksExpires = h.now().UTC().Add(oidcMetadataCacheTTL)
+		h.jwksFetchedAt = fetchedAt
+		h.jwksExpires = fetchedAt.Add(oidcMetadataCacheTTL)
 		h.jwksMu.Unlock()
 		return parsed, nil
 	})
-	if err != nil {
-		return nil, fmt.Errorf("fetch jwks: %w", err)
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("fetch jwks: %w", ctx.Err())
+	case res := <-resCh:
+		if res.Err != nil {
+			return nil, fmt.Errorf("fetch jwks: %w", res.Err)
+		}
+		keys, ok := res.Val.(map[string]*rsa.PublicKey)
+		if !ok {
+			return nil, fmt.Errorf("%w: unexpected jwks cache type", ErrInvalidToken)
+		}
+		pub, ok := keys[kid]
+		if !ok {
+			return nil, fmt.Errorf("%w: unknown signing key %q", ErrInvalidToken, kid)
+		}
+		return pub, nil
 	}
-	keys, ok := v.(map[string]*rsa.PublicKey)
-	if !ok {
-		return nil, fmt.Errorf("%w: unexpected jwks cache type", ErrInvalidToken)
+}
+
+func (h *OIDCHandler) lookupCachedSigningKey(kid string) (*rsa.PublicKey, bool) {
+	now := h.now().UTC()
+	h.jwksMu.Lock()
+	defer h.jwksMu.Unlock()
+	if !now.Before(h.jwksExpires) {
+		return nil, false
 	}
-	pub, ok := keys[kid]
-	if !ok {
-		return nil, fmt.Errorf("%w: unknown signing key %q", ErrInvalidToken, kid)
+	if k, ok := h.jwksKeys[kid]; ok {
+		return k, false
 	}
-	return pub, nil
+	// Prevent unknown-kid DoS/rate-limit stampede against the Entra JWKS endpoint.
+	return nil, !h.jwksFetchedAt.IsZero() && now.Sub(h.jwksFetchedAt) < oidcJWKSMinRefresh
+}
+
+func parseJWKSKeys(jwks oidcJWKS) map[string]*rsa.PublicKey {
+	parsed := make(map[string]*rsa.PublicKey, len(jwks.Keys))
+	for _, k := range jwks.Keys {
+		if k.Kty != "RSA" || k.Kid == "" {
+			continue
+		}
+		// RFC 7517 §4.2-4.4: reject encryption-only keys and non-RS256 key algorithms.
+		if k.Use != "" && k.Use != "sig" {
+			continue
+		}
+		if k.Alg != "" && k.Alg != "RS256" {
+			continue
+		}
+		if pub, err := parseRSAPublicKey(k.N, k.E); err == nil {
+			parsed[k.Kid] = pub
+		}
+	}
+	return parsed
 }
 
 func (h *OIDCHandler) exchangeCode(ctx context.Context, tokenEndpoint, code, verifier string) (string, error) {
@@ -429,7 +535,7 @@ func (h *OIDCHandler) exchangeCode(ctx context.Context, tokenEndpoint, code, ver
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("%w: token endpoint returned status %d", ErrInvalidToken, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, oidcMaxBodyBytes))
+	body, err := readBoundedBody(resp.Body, oidcMaxBodyBytes)
 	if err != nil {
 		return "", fmt.Errorf("read token response: %w", err)
 	}
@@ -491,6 +597,12 @@ func (h *OIDCHandler) verifyIDToken(
 	if claims.Issuer != doc.Issuer {
 		return oidcIDTokenClaims{}, fmt.Errorf("%w: issuer mismatch", ErrInvalidToken)
 	}
+	if strings.TrimSpace(claims.Subject) == "" {
+		return oidcIDTokenClaims{}, fmt.Errorf("%w: missing subject claim", ErrInvalidToken)
+	}
+	if claims.ExpiresAt <= 0 {
+		return oidcIDTokenClaims{}, fmt.Errorf("%w: missing exp claim", ErrInvalidToken)
+	}
 	if !audienceContains(claims.Audience, h.opts.ClientID) {
 		return oidcIDTokenClaims{}, fmt.Errorf("%w: audience mismatch", ErrInvalidToken)
 	}
@@ -519,7 +631,7 @@ func (h *OIDCHandler) fetchJSON(ctx context.Context, rawURL string, out any) err
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("http get %q: status %d", rawURL, resp.StatusCode)
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, oidcMaxBodyBytes))
+	body, err := readBoundedBody(resp.Body, oidcMaxBodyBytes)
 	if err != nil {
 		return fmt.Errorf("read response %q: %w", rawURL, err)
 	}
@@ -527,6 +639,17 @@ func (h *OIDCHandler) fetchJSON(ctx context.Context, rawURL string, out any) err
 		return fmt.Errorf("decode json %q: %w", rawURL, err)
 	}
 	return nil
+}
+
+func readBoundedBody(r io.Reader, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("read response body: %w", err)
+	}
+	if int64(len(body)) > limit {
+		return nil, fmt.Errorf("%w: response body exceeds %d byte limit", ErrInvalidToken, limit)
+	}
+	return body, nil
 }
 
 func parseRSAPublicKey(nB64, eB64 string) (*rsa.PublicKey, error) {
@@ -542,14 +665,14 @@ func parseRSAPublicKey(nB64, eB64 string) (*rsa.PublicKey, error) {
 	if n.BitLen() < minRSAModulusBits {
 		return nil, fmt.Errorf("%w: rsa modulus too small (%d bits)", ErrInvalidToken, n.BitLen())
 	}
-	var e int
+	var e uint64
 	for _, b := range eBytes {
-		e = (e << bitsPerByte) | int(b)
+		e = (e << bitsPerByte) | uint64(b)
 	}
-	if e < minRSAPublicExponent {
-		return nil, fmt.Errorf("%w: rsa exponent too small", ErrInvalidToken)
+	if e < minRSAPublicExponent || e > math.MaxInt32 || e&1 == 0 {
+		return nil, fmt.Errorf("%w: invalid rsa public exponent", ErrInvalidToken)
 	}
-	return &rsa.PublicKey{N: n, E: e}, nil
+	return &rsa.PublicKey{N: n, E: int(e)}, nil
 }
 
 func audienceContains(raw json.RawMessage, clientID string) bool {

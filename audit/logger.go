@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -18,6 +19,8 @@ const (
 	OutcomeFailure = "failure"
 
 	maxAuditFieldLen = 256
+	asciiSpace       = 0x20
+	asciiDEL         = 0x7f
 )
 
 // Event describes a single structured audit log record.
@@ -56,7 +59,11 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 	}
 	ts := ev.Timestamp
 	if ts.IsZero() {
-		ts = l.now().UTC()
+		nowFn := l.now
+		if nowFn == nil {
+			nowFn = time.Now
+		}
+		ts = nowFn().UTC()
 	}
 	outcome := sanitizeField(ev.Outcome)
 	if outcome == "" {
@@ -82,10 +89,46 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 	)
 }
 
+// sanitizeField strips ASCII control characters (including CR, LF, NUL, and ANSI ESC)
+// and truncates on a valid UTF-8 rune boundary at most maxAuditFieldLen bytes.
+// Clean strings within budget return without allocating.
 func sanitizeField(s string) string {
-	clean := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(s))
-	if len(clean) > maxAuditFieldLen {
-		return clean[:maxAuditFieldLen]
+	trimmed := strings.TrimSpace(s)
+	if isCleanBounded(trimmed, maxAuditFieldLen) {
+		return trimmed
 	}
-	return clean
+	var b strings.Builder
+	b.Grow(min(len(trimmed), maxAuditFieldLen))
+	for _, r := range trimmed {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			if b.Len()+1 > maxAuditFieldLen {
+				return strings.TrimSpace(b.String())
+			}
+			b.WriteByte(' ')
+		case r < asciiSpace || r == asciiDEL:
+			// Drop NUL, ESC (ANSI escape sequences), and other non-printable control chars.
+			continue
+		default:
+			rLen := utf8.RuneLen(r)
+			if rLen < 0 || b.Len()+rLen > maxAuditFieldLen {
+				return strings.TrimSpace(b.String())
+			}
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func isCleanBounded(s string, maxBytes int) bool {
+	if len(s) > maxBytes {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if c < asciiSpace || c == asciiDEL {
+			return false
+		}
+	}
+	return utf8.ValidString(s)
 }

@@ -5,10 +5,12 @@ package auth
 
 import (
 	"context"
+	"crypto/subtle"
 	"net/http"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Error is a constant sentinel error type compatible with gochecknoglobals.
@@ -34,7 +36,9 @@ const (
 	// CSRFHeaderName is the HTTP request header carrying the per-session CSRF token.
 	CSRFHeaderName = "X-CSRF-Token"
 
-	maxActorLen = 128
+	maxActorLen   = 128
+	asciiMinPrint = 0x20
+	asciiDEL      = 0x7f
 )
 
 // Role identifies the authorization tier granted to an okuri user.
@@ -118,7 +122,7 @@ type Identity struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
-// ActorLabel returns a sanitized single-line actor label suitable for audit attribution.
+// ActorLabel returns a sanitized, UTF-8-safe single-line actor label suitable for audit attribution.
 func (id Identity) ActorLabel() string {
 	user := strings.TrimSpace(id.Username)
 	if user == "" {
@@ -131,11 +135,43 @@ func (id Identity) ActorLabel() string {
 	if prov := strings.TrimSpace(id.Provider); prov != "" {
 		raw = user + " (" + prov + ")"
 	}
-	clean := strings.NewReplacer("\r", " ", "\n", " ", "\x00", "").Replace(raw)
-	if len(clean) > maxActorLen {
-		return clean[:maxActorLen]
+	return sanitizeSingleLineUTF8(raw, maxActorLen)
+}
+
+func sanitizeSingleLineUTF8(s string, maxBytes int) string {
+	trimmed := strings.TrimSpace(s)
+	if len(trimmed) <= maxBytes && utf8.ValidString(trimmed) && !hasControlByte(trimmed) {
+		return trimmed
 	}
-	return clean
+	var b strings.Builder
+	b.Grow(min(len(trimmed), maxBytes))
+	for _, r := range trimmed {
+		switch {
+		case r == '\r' || r == '\n' || r == '\t':
+			if b.Len()+1 > maxBytes {
+				return strings.TrimSpace(b.String())
+			}
+			b.WriteByte(' ')
+		case r < asciiMinPrint || r == asciiDEL:
+			continue
+		default:
+			rLen := utf8.RuneLen(r)
+			if rLen < 0 || b.Len()+rLen > maxBytes {
+				return strings.TrimSpace(b.String())
+			}
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func hasControlByte(s string) bool {
+	for i := range len(s) {
+		if s[i] < asciiMinPrint || s[i] == asciiDEL {
+			return true
+		}
+	}
+	return false
 }
 
 type identityCtxKey struct{}
@@ -159,9 +195,15 @@ func IdentityFromContext(ctx context.Context) (Identity, bool) {
 func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if store == nil {
+				setNoStoreHeaders(w)
+				http.Error(w, "session store unavailable", http.StatusInternalServerError)
+				return
+			}
 			tok := store.TokenFromRequest(r)
 			id, ok := store.Lookup(tok)
 			if !ok {
+				setNoStoreHeaders(w)
 				if spnegoEnabled {
 					w.Header().Set("WWW-Authenticate", "Negotiate")
 				}
@@ -169,16 +211,31 @@ func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(htt
 				return
 			}
 			if !id.Role.Satisfies(minRole) {
+				setNoStoreHeaders(w)
 				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 				return
 			}
-			if isStateChangingMethod(r.Method) && !store.VerifyCSRF(tok, r.Header.Get(CSRFHeaderName)) {
+			if isStateChangingMethod(r.Method) && !csrfMatches(id.CSRFToken, r.Header.Get(CSRFHeaderName)) {
+				setNoStoreHeaders(w)
 				http.Error(w, ErrCSRFMismatch.Error(), http.StatusForbidden)
 				return
 			}
 			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 		})
 	}
+}
+
+func csrfMatches(expected, presented string) bool {
+	trimmed := strings.TrimSpace(presented)
+	if expected == "" || trimmed == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(expected), []byte(trimmed)) == 1
+}
+
+func setNoStoreHeaders(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 }
 
 func isStateChangingMethod(method string) bool {

@@ -20,6 +20,9 @@ func Ping(ctx context.Context, h *Handle, timeout time.Duration) HealthStatus {
 	if h == nil || h.reader == nil {
 		return HealthStatus{Healthy: false, Error: ErrNilDB.Error()}
 	}
+	if ctx == nil {
+		return HealthStatus{Dialect: h.dialect, Healthy: false, Error: ErrNilContext.Error()}
+	}
 	if timeout <= 0 {
 		timeout = defaultPingTimeout
 	}
