@@ -2,6 +2,8 @@ package main
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,5 +77,17 @@ auth:
 	// Nil stdout/stderr writers must not panic.
 	if code := run([]string{"version"}, nil, nil); code != exitCodeOK {
 		t.Fatalf("version with nil writers = %d, want %d", code, exitCodeOK)
+	}
+
+	// healthcheck succeeds against a live HTTP 200 endpoint.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer ts.Close()
+
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"healthcheck", "--url", ts.URL}, &stdout, &stderr); code != exitCodeOK {
+		t.Fatalf("healthcheck exit code = %d, stderr = %s", code, stderr.String())
 	}
 }

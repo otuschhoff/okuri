@@ -8,7 +8,8 @@ coverage.txt
 
 # Frontend
 web/frontend/node_modules/
-web/frontend/dist/
+web/frontend/dist/*
+!web/frontend/dist/.gitkeep
 web/frontend/.vite/
 
 # Local secrets & configs

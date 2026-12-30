@@ -1,0 +1,33 @@
+[Unit]
+Description=okuri Dispatch, Packing, Carrier Bridge & Shipping Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=okuri
+Group=okuri
+WorkingDirectory=/var/lib/okuri
+ExecStart=/usr/local/bin/okuri serve --config /etc/okuri/config.yaml
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=30s
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ReadWritePaths=/var/lib/okuri /var/log/okuri
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

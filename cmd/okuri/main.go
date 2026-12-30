@@ -30,14 +30,6 @@ const (
 	dbVerifyTimeout = 10 * time.Second
 )
 
-type cliError string
-
-func (e cliError) Error() string {
-	return string(e)
-}
-
-const errNotImplemented cliError = "subcommand not yet wired (pending later implementation phase)"
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -97,8 +89,8 @@ func newRootCommand(logger *slog.Logger, stdout io.Writer) *cobra.Command {
 		newVersionCommand(stdout),
 		newVerifyConfigCommand(logger, &cfgPath),
 		newVerifyDBCommand(logger, &cfgPath),
-		newPendingCommand("serve", "Start the okuri HTTP server and embedded web UI"),
-		newPendingCommand("healthcheck", "Probe okuri readiness"),
+		newServeCommand(logger, &cfgPath),
+		newHealthcheckCommand(logger, &cfgPath),
 		newMigrateCommand(logger, &cfgPath),
 	)
 	return root
@@ -307,16 +299,6 @@ func newMigratePairCommand(
 			}
 			defer func() { _ = dst.Close() }()
 			return fn(cmd.Context(), migrate.NewSyncer(src, dst, migrate.DefaultBatchSize))
-		},
-	}
-}
-
-func newPendingCommand(use, short string) *cobra.Command {
-	return &cobra.Command{
-		Use:   use,
-		Short: short,
-		RunE: func(_ *cobra.Command, _ []string) error {
-			return fmt.Errorf("%s: %w", use, errNotImplemented)
 		},
 	}
 }

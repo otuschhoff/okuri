@@ -8,13 +8,20 @@ import (
 	"strings"
 )
 
-//go:embed static/*
+//go:embed all:frontend/dist static/*
 var embeddedStatic embed.FS
 
 func newStaticHandler() http.Handler {
-	sub, err := fs.Sub(embeddedStatic, "static")
+	sub, err := fs.Sub(embeddedStatic, "frontend/dist")
 	if err != nil {
 		return http.NotFoundHandler()
+	}
+	if _, statErr := fs.Stat(sub, "index.html"); statErr != nil {
+		// Fall back to static/index.html on a clean checkout before `make web-build`.
+		sub, err = fs.Sub(embeddedStatic, "static")
+		if err != nil {
+			return http.NotFoundHandler()
+		}
 	}
 	fileServer := http.FileServer(http.FS(sub))
 

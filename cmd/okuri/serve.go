@@ -1,0 +1,221 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/otuschhoff/okuri/audit"
+	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/config"
+	"github.com/otuschhoff/okuri/db"
+	"github.com/otuschhoff/okuri/jobs"
+	"github.com/otuschhoff/okuri/migrate"
+	"github.com/otuschhoff/okuri/reports"
+	"github.com/otuschhoff/okuri/store"
+	"github.com/otuschhoff/okuri/web"
+)
+
+const (
+	healthcheckTimeout       = 5 * time.Second
+	maxHealthcheckDrainBytes = 4096
+	sqliteCheckpointInterval = time.Hour
+	sqliteBackupInterval     = 24 * time.Hour
+)
+
+func newServeCommand(logger *slog.Logger, cfgPath *string) *cobra.Command {
+	return &cobra.Command{
+		Use:   "serve",
+		Short: "Start the okuri HTTP server and embedded web UI",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			cfg, err := config.Load(*cfgPath)
+			if err != nil {
+				return fmt.Errorf("load config: %w", err)
+			}
+			return runServer(cmd.Context(), cfg, logger)
+		},
+	}
+}
+
+func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	primary, syncTarget, closeDBs, err := openConfiguredStorage(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer closeDBs()
+
+	sessions := auth.NewSessionStore(auth.SessionStoreOptions{
+		IdleTimeout:  cfg.Auth.SessionIdleTTL,
+		MaxLifetime:  cfg.Auth.SessionAbsTTL,
+		MaxSessions:  cfg.Auth.MaxSessions,
+		SecureCookie: !cfg.Server.DevMode,
+	})
+
+	var oidcHandler *auth.OIDCHandler
+	if cfg.Auth.OIDC.Enabled {
+		issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
+		secret := ""
+		if cfg.Auth.OIDC.ClientSecretEnv != "" {
+			secret = os.Getenv(cfg.Auth.OIDC.ClientSecretEnv)
+		}
+		oidcHandler = auth.NewOIDCHandler(auth.OIDCOptions{
+			IssuerURL:      issuer,
+			ClientID:       cfg.Auth.OIDC.ClientID,
+			ClientSecret:   secret,
+			RedirectURL:    cfg.Auth.OIDC.RedirectURL,
+			ViewerGroups:   cfg.Auth.OIDC.ViewerGroups,
+			OperatorGroups: cfg.Auth.OIDC.OperatorGroups,
+			AdminGroups:    cfg.Auth.OIDC.AdminGroups,
+			SecureCookie:   !cfg.Server.DevMode,
+		}, sessions)
+	}
+
+	sched := jobs.NewScheduler(logger, time.Now)
+	if err := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); err != nil {
+		return err
+	}
+
+	var syncer *migrate.Syncer
+	if syncTarget != nil {
+		syncer = migrate.NewSyncer(primary, syncTarget, migrate.DefaultBatchSize)
+	}
+
+	srv := web.NewServer(web.Dependencies{
+		Config:      cfg,
+		DB:          primary,
+		PDFRenderer: reports.NewPDFRenderer(reports.PDFRendererOptions{}),
+		Syncer:      syncer,
+		Scheduler:   sched,
+		Sessions:    sessions,
+		OIDC:        oidcHandler,
+		Audit:       audit.NewLogger(logger),
+		Logger:      logger,
+	})
+
+	schedCtx, cancelSched := context.WithCancel(ctx)
+	defer cancelSched()
+	go sched.Start(schedCtx)
+
+	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
+	if err := srv.ListenAndServe(ctx); err != nil {
+		return fmt.Errorf("serve http: %w", err)
+	}
+	return nil
+}
+
+func registerSQLiteJobs(sched *jobs.Scheduler, primary *db.Handle, backupDir string) error {
+	if primary.Dialect() != db.DialectSQLite {
+		return nil
+	}
+	if err := sched.Register(jobs.NewSQLiteCheckpointJob(primary, sqliteCheckpointInterval)); err != nil {
+		return fmt.Errorf("register checkpoint job: %w", err)
+	}
+	if backupDir == "" {
+		return nil
+	}
+	if err := sched.Register(jobs.NewSQLiteBackupJob(primary, backupDir, sqliteBackupInterval)); err != nil {
+		return fmt.Errorf("register backup job: %w", err)
+	}
+	return nil
+}
+
+func openConfiguredStorage(ctx context.Context, cfg config.Config) (*db.Handle, *db.Handle, func(), error) {
+	switch cfg.Storage.Mode {
+	case config.StorageModeSQLite:
+		h, err := db.OpenSQLite(ctx, cfg.Storage.SQLite)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("open sqlite: %w", err)
+		}
+		if err := store.InitSQLiteSchema(ctx, h); err != nil {
+			_ = h.Close()
+			return nil, nil, nil, fmt.Errorf("init sqlite schema: %w", err)
+		}
+		return h, nil, func() { _ = h.Close() }, nil
+
+	case config.StorageModeMSSQL:
+		h, err := db.OpenMSSQL(ctx, cfg.Storage.MSSQL, cfg.Server.DevMode)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("open mssql: %w", err)
+		}
+		return h, nil, func() { _ = h.Close() }, nil
+
+	case config.StorageModeMSSQLSync:
+		src, err := db.OpenMSSQL(ctx, cfg.Storage.MSSQL, cfg.Server.DevMode)
+		if err != nil {
+			return nil, nil, nil, fmt.Errorf("open mssql source: %w", err)
+		}
+		dst, err := db.OpenSQLite(ctx, cfg.Storage.SQLite)
+		if err != nil {
+			_ = src.Close()
+			return nil, nil, nil, fmt.Errorf("open sqlite sync target: %w", err)
+		}
+		return src, dst, func() {
+			_ = dst.Close()
+			_ = src.Close()
+		}, nil
+
+	default:
+		return nil, nil, nil, fmt.Errorf("%w: unsupported storage.mode %q", config.ErrInvalidConfig, cfg.Storage.Mode)
+	}
+}
+
+func newHealthcheckCommand(logger *slog.Logger, cfgPath *string) *cobra.Command {
+	var targetURL string
+	cmd := &cobra.Command{
+		Use:   "healthcheck",
+		Short: "Probe okuri liveness endpoint (/healthz)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			probeURL := strings.TrimSpace(targetURL)
+			if probeURL == "" {
+				cfg, err := config.Load(*cfgPath)
+				if err != nil {
+					return fmt.Errorf("load config: %w", err)
+				}
+				addr := cfg.Server.ListenAddr
+				if strings.HasPrefix(addr, ":") {
+					addr = "127.0.0.1" + addr
+				}
+				probeURL = fmt.Sprintf("http://%s/healthz", addr)
+			}
+
+			probeCtx, cancel := context.WithTimeout(cmd.Context(), healthcheckTimeout)
+			defer cancel()
+
+			req, err := http.NewRequestWithContext(probeCtx, http.MethodGet, probeURL, nil)
+			if err != nil {
+				return fmt.Errorf("build healthcheck request: %w", err)
+			}
+			client := &http.Client{
+				Timeout: healthcheckTimeout,
+				Transport: &http.Transport{
+					TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+				},
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return fmt.Errorf("healthcheck request failed: %w", err)
+			}
+			defer func() {
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxHealthcheckDrainBytes))
+				_ = resp.Body.Close()
+			}()
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("healthcheck returned HTTP %d", resp.StatusCode)
+			}
+			logger.InfoContext(cmd.Context(), "healthcheck ok", "url", probeURL)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&targetURL, "url", "", "Override healthcheck URL (defaults to configured server.listen/healthz)")
+	return cmd
+}
