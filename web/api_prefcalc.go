@@ -2,7 +2,6 @@ package web
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/domain"
@@ -33,9 +32,8 @@ func (s *Server) handleCreatePrefPart(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetPrefPart(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid part id")
+	id, ok := parsePositivePathID(w, r, "invalid part id")
+	if !ok {
 		return
 	}
 	pp, err := s.deps.PrefCalcStore.GetPrefPart(r.Context(), id)
@@ -61,9 +59,8 @@ func (s *Server) handleCreateBOMLine(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetBOMRollup(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid part id")
+	id, ok := parsePositivePathID(w, r, "invalid part id")
+	if !ok {
 		return
 	}
 	rollup, err := s.deps.PrefCalcEngine.ComputeRollup(r.Context(), id, r.URL.Query().Get("company"))
@@ -79,9 +76,8 @@ func (s *Server) handleGetBOMRollup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExportBOMRollupXLSX(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid part id")
+	id, ok := parsePositivePathID(w, r, "invalid part id")
+	if !ok {
 		return
 	}
 	company := r.URL.Query().Get("company")
@@ -103,9 +99,8 @@ func (s *Server) handleExportBOMRollupXLSX(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleExportBOMRollupPDF(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid part id")
+	id, ok := parsePositivePathID(w, r, "invalid part id")
+	if !ok {
 		return
 	}
 	rollup, err := s.deps.PrefCalcEngine.ComputeRollup(r.Context(), id, r.URL.Query().Get("company"))

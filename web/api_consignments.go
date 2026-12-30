@@ -85,9 +85,8 @@ func (s *Server) handleCreateConsignment(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleGetConsignment(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
 		return
 	}
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
@@ -113,9 +112,8 @@ type transitionRequest struct {
 }
 
 func (s *Server) handleTransitionConsignment(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
 		return
 	}
 	var req transitionRequest
@@ -141,9 +139,8 @@ func (s *Server) handleTransitionConsignment(w http.ResponseWriter, r *http.Requ
 }
 
 func (s *Server) handleListDocumentItems(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
 		return
 	}
 	items, err := s.deps.Consignments.ListDocumentItems(r.Context(), id)
@@ -155,9 +152,8 @@ func (s *Server) handleListDocumentItems(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateDocumentItem(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
 		return
 	}
 	var it domain.DocumentItem

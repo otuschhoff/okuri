@@ -86,21 +86,9 @@ func buildSQLiteDSN(path string, busyMS int64, readOnly, isMemory bool) string {
 	if path == ":memory:" {
 		return path
 	}
-	var u url.URL
-	var q url.Values
-	if strings.HasPrefix(path, "file:") {
-		parsed, err := url.Parse(path)
-		if err != nil {
-			return path
-		}
-		u = *parsed
-		q = u.Query()
-	} else {
-		u = url.URL{
-			Scheme: "file",
-			Path:   filepath.ToSlash(path),
-		}
-		q = url.Values{}
+	u, q, ok := parseSQLiteURI(path)
+	if !ok {
+		return path
 	}
 	q.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyMS, 10)+")")
 	q.Add("_pragma", "foreign_keys(1)")
@@ -112,6 +100,28 @@ func buildSQLiteDSN(path string, busyMS int64, readOnly, isMemory bool) string {
 	}
 	u.RawQuery = q.Encode()
 	return u.String()
+}
+
+func parseSQLiteURI(path string) (url.URL, url.Values, bool) {
+	if strings.HasPrefix(path, "file:") {
+		parsed, err := url.Parse(path)
+		if err != nil {
+			return url.URL{}, nil, false
+		}
+		return *parsed, parsed.Query(), true
+	}
+	slashed := filepath.ToSlash(path)
+	// RFC 8089 / SQLite URI syntax requires a leading slash before Windows
+	// drive letters (e.g. "file:///C:/path/okuri.db"), and an opaque path
+	// for relative paths (e.g. "file:data/okuri.db") so the first segment
+	// is never misparsed as a URI authority.
+	if len(slashed) >= 2 && slashed[1] == ':' {
+		slashed = "/" + slashed
+	}
+	if strings.HasPrefix(slashed, "/") {
+		return url.URL{Scheme: "file", Path: slashed}, url.Values{}, true
+	}
+	return url.URL{Scheme: "file", Opaque: slashed}, url.Values{}, true
 }
 
 func initSQLitePragmas(ctx context.Context, conn *sql.DB, isMemory bool) error {

@@ -102,8 +102,15 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	})
 
 	schedCtx, cancelSched := context.WithCancel(ctx)
-	defer cancelSched()
-	go sched.Start(schedCtx)
+	schedDone := make(chan struct{})
+	go func() {
+		defer close(schedDone)
+		sched.Start(schedCtx)
+	}()
+	defer func() {
+		cancelSched()
+		<-schedDone
+	}()
 
 	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
 	if err := srv.ListenAndServe(ctx); err != nil {
@@ -216,6 +223,6 @@ func newHealthcheckCommand(logger *slog.Logger, cfgPath *string) *cobra.Command 
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&targetURL, "url", "", "Override healthcheck URL (defaults to configured server.listen/healthz)")
+	cmd.Flags().StringVar(&targetURL, "url", "", "Override healthcheck URL (defaults to configured server.listen_addr/healthz)")
 	return cmd
 }

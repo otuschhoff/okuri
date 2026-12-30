@@ -17,6 +17,15 @@ func wantsTblx(r *http.Request) bool {
 	return r.URL.Query().Get("format") == "tblx"
 }
 
+func parsePositivePathID(w http.ResponseWriter, r *http.Request, errMsg string) (int, bool) {
+	id, err := strconv.Atoi(r.PathValue("id"))
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, errMsg)
+		return 0, false
+	}
+	return id, true
+}
+
 func buildAddressesTable(items []domain.Address) guimodel.Payload {
 	rows := make([]tblx.Row, 0, len(items))
 	for _, a := range items {
