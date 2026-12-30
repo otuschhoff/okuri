@@ -231,4 +231,23 @@ func TestIPPClientPrintPDF(t *testing.T) {
 	if _, err := client.PrintPDF(ctx, srv.URL+"/printers/missing", "job-2", "alice", []byte("%PDF-1.7 label")); !errors.Is(err, reports.ErrIPPFailed) {
 		t.Fatalf("PrintPDF error status err = %v, want ErrIPPFailed", err)
 	}
+
+	// RFC 8011 scheme and attribute-length guards must reject invalid inputs before network I/O.
+	if _, err := client.PrintPDF(ctx, "file:///etc/passwd", "job-3", "alice", []byte("%PDF-1.7")); !errors.Is(err, reports.ErrIPPFailed) {
+		t.Fatalf("expected ErrIPPFailed for file:// scheme, got %v", err)
+	}
+	if _, err := client.PrintPDF(ctx, srv.URL+"/printers/label1", strings.Repeat("a", 300), "alice", []byte("%PDF-1.7")); !errors.Is(err, reports.ErrIPPFailed) {
+		t.Fatalf("expected ErrIPPFailed for oversized jobName, got %v", err)
+	}
+
+	// Mismatched IPP response request-id must fail closed.
+	mismatchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		resp := [9]byte{1, 1, 0, 0, 0xDE, 0xAD, 0xBE, 0xEF, 0x03}
+		w.Header().Set("Content-Type", "application/ipp")
+		_, _ = w.Write(resp[:])
+	}))
+	defer mismatchSrv.Close()
+	if _, err := reports.NewIPPClient(mismatchSrv.Client()).PrintPDF(ctx, mismatchSrv.URL+"/printers/p1", "job-4", "alice", []byte("%PDF-1.7")); !errors.Is(err, reports.ErrIPPFailed) {
+		t.Fatalf("expected ErrIPPFailed for mismatched request-id, got %v", err)
+	}
 }

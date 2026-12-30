@@ -3,10 +3,12 @@ package reports
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/binary"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,6 +17,9 @@ import (
 const (
 	defaultIPPTimeout   = 15 * time.Second
 	maxIPPResponseBytes = 1 << 20 // 1 MiB cap
+	ippHeaderReserve    = 256
+	maxIPPURILen        = 1023 // RFC 8011 uri syntax max length
+	maxIPPNameLen       = 255  // RFC 8011 nameWithoutLanguage max length
 
 	ippVersionMajor  byte   = 1
 	ippVersionMinor  byte   = 1
@@ -32,16 +37,21 @@ const (
 )
 
 // IPPClient submits PDF print jobs to RFC 8011 IPP/CUPS printers over HTTP/HTTPS
-// in pure Go with explicit context timeouts.
+// in pure Go with explicit context timeouts and TLS 1.2+ enforcement.
 type IPPClient struct {
 	httpClient *http.Client
 	reqID      atomic.Uint32
 }
 
-// NewIPPClient constructs an [IPPClient] with a bounded HTTP client.
+// NewIPPClient constructs an [IPPClient] with a bounded, TLS 1.2+ HTTP client.
 func NewIPPClient(httpClient *http.Client) *IPPClient {
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: defaultIPPTimeout}
+		httpClient = &http.Client{
+			Timeout: defaultIPPTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			},
+		}
 	}
 	return &IPPClient{httpClient: httpClient}
 }
@@ -55,21 +65,25 @@ func (c *IPPClient) PrintPDF(
 	requestingUser string,
 	pdfData []byte,
 ) (uint16, error) {
-	target := strings.TrimSpace(printerURL)
-	if target == "" {
-		return 0, fmt.Errorf("%w: printer URL is required", ErrIPPFailed)
+	target, httpURL, err := validateAndNormalizeIPPURL(printerURL)
+	if err != nil {
+		return 0, err
 	}
 	if len(pdfData) == 0 {
 		return 0, fmt.Errorf("%w: pdf payload is empty", ErrIPPFailed)
 	}
-	if strings.TrimSpace(jobName) == "" {
+	jobName = strings.TrimSpace(jobName)
+	if jobName == "" {
 		jobName = "okuri-document"
 	}
-	if strings.TrimSpace(requestingUser) == "" {
+	requestingUser = strings.TrimSpace(requestingUser)
+	if requestingUser == "" {
 		requestingUser = "okuri"
 	}
+	if len(jobName) > maxIPPNameLen || len(requestingUser) > maxIPPNameLen {
+		return 0, fmt.Errorf("%w: job name and requesting user must not exceed %d bytes", ErrIPPFailed, maxIPPNameLen)
+	}
 
-	httpURL := normalizeIPPHTTPURL(target)
 	reqID := c.reqID.Add(1)
 	body := encodeIPPPrintJob(reqID, target, requestingUser, jobName, pdfData)
 
@@ -95,6 +109,9 @@ func (c *IPPClient) PrintPDF(
 	if len(respBytes) < ippMinRespHeader {
 		return 0, fmt.Errorf("%w: truncated ipp response (%d bytes)", ErrIPPFailed, len(respBytes))
 	}
+	if respReqID := binary.BigEndian.Uint32(respBytes[4:8]); respReqID != reqID {
+		return 0, fmt.Errorf("%w: response request-id mismatch (got %d, want %d)", ErrIPPFailed, respReqID, reqID)
+	}
 	statusCode := binary.BigEndian.Uint16(respBytes[2:4])
 	if statusCode > ippStatusMaxOK {
 		return statusCode, fmt.Errorf("%w: ipp status 0x%04x", ErrIPPFailed, statusCode)
@@ -102,20 +119,35 @@ func (c *IPPClient) PrintPDF(
 	return statusCode, nil
 }
 
-func normalizeIPPHTTPURL(raw string) string {
-	switch {
-	case strings.HasPrefix(raw, "ipps://"):
-		return "https://" + strings.TrimPrefix(raw, "ipps://")
-	case strings.HasPrefix(raw, "ipp://"):
-		return "http://" + strings.TrimPrefix(raw, "ipp://")
+func validateAndNormalizeIPPURL(raw string) (string, string, error) {
+	target := strings.TrimSpace(raw)
+	if target == "" {
+		return "", "", fmt.Errorf("%w: printer URL is required", ErrIPPFailed)
+	}
+	if len(target) > maxIPPURILen {
+		return "", "", fmt.Errorf("%w: printer URL exceeds %d bytes", ErrIPPFailed, maxIPPURILen)
+	}
+	parsed, err := url.Parse(target)
+	if err != nil || parsed.Host == "" {
+		return "", "", fmt.Errorf("%w: invalid printer URL %q", ErrIPPFailed, target)
+	}
+	switch strings.ToLower(parsed.Scheme) {
+	case "http", "https":
+		return target, target, nil
+	case "ipp":
+		parsed.Scheme = "http"
+		return target, parsed.String(), nil
+	case "ipps":
+		parsed.Scheme = "https"
+		return target, parsed.String(), nil
 	default:
-		return raw
+		return "", "", fmt.Errorf("%w: unsupported printer URL scheme %q", ErrIPPFailed, parsed.Scheme)
 	}
 }
 
 func encodeIPPPrintJob(reqID uint32, printerURI, user, jobName string, pdfData []byte) []byte {
 	var buf bytes.Buffer
-	buf.Grow(len(pdfData) + 256) //nolint:mnd // typical IPP attribute header overhead
+	buf.Grow(len(pdfData) + ippHeaderReserve)
 
 	buf.WriteByte(ippVersionMajor)
 	buf.WriteByte(ippVersionMinor)
