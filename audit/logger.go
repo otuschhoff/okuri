@@ -5,9 +5,9 @@ package audit
 import (
 	"context"
 	"log/slog"
-	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/otuschhoff/okuri/internal/textutil"
 )
 
 const (
@@ -19,8 +19,6 @@ const (
 	OutcomeFailure = "failure"
 
 	maxAuditFieldLen = 256
-	asciiSpace       = 0x20
-	asciiDEL         = 0x7f
 )
 
 // Event describes a single structured audit log record.
@@ -65,11 +63,11 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 		}
 		ts = nowFn().UTC()
 	}
-	outcome := sanitizeField(ev.Outcome)
+	outcome := textutil.SingleLineUTF8(ev.Outcome, maxAuditFieldLen)
 	if outcome == "" {
 		outcome = OutcomeSuccess
 	}
-	actor := sanitizeField(ev.Actor)
+	actor := textutil.SingleLineUTF8(ev.Actor, maxAuditFieldLen)
 	if actor == "" {
 		actor = "anonymous"
 	}
@@ -80,55 +78,11 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 		"audit", true,
 		"ts", ts.UTC().Format(time.RFC3339Nano),
 		"actor", actor,
-		"role", sanitizeField(ev.Role),
-		"action", sanitizeField(ev.Action),
-		"resource", sanitizeField(ev.Resource),
-		"resource_id", sanitizeField(ev.ResourceID),
+		"role", textutil.SingleLineUTF8(ev.Role, maxAuditFieldLen),
+		"action", textutil.SingleLineUTF8(ev.Action, maxAuditFieldLen),
+		"resource", textutil.SingleLineUTF8(ev.Resource, maxAuditFieldLen),
+		"resource_id", textutil.SingleLineUTF8(ev.ResourceID, maxAuditFieldLen),
 		"outcome", outcome,
-		"detail", sanitizeField(ev.Detail),
+		"detail", textutil.SingleLineUTF8(ev.Detail, maxAuditFieldLen),
 	)
-}
-
-// sanitizeField strips ASCII control characters (including CR, LF, NUL, and ANSI ESC)
-// and truncates on a valid UTF-8 rune boundary at most maxAuditFieldLen bytes.
-// Clean strings within budget return without allocating.
-func sanitizeField(s string) string {
-	trimmed := strings.TrimSpace(s)
-	if isCleanBounded(trimmed, maxAuditFieldLen) {
-		return trimmed
-	}
-	var b strings.Builder
-	b.Grow(min(len(trimmed), maxAuditFieldLen))
-	for _, r := range trimmed {
-		switch {
-		case r == '\r' || r == '\n' || r == '\t':
-			if b.Len()+1 > maxAuditFieldLen {
-				return strings.TrimSpace(b.String())
-			}
-			b.WriteByte(' ')
-		case r < asciiSpace || r == asciiDEL:
-			// Drop NUL, ESC (ANSI escape sequences), and other non-printable control chars.
-			continue
-		default:
-			rLen := utf8.RuneLen(r)
-			if rLen < 0 || b.Len()+rLen > maxAuditFieldLen {
-				return strings.TrimSpace(b.String())
-			}
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func isCleanBounded(s string, maxBytes int) bool {
-	if len(s) > maxBytes {
-		return false
-	}
-	for i := range len(s) {
-		c := s[i]
-		if c < asciiSpace || c == asciiDEL {
-			return false
-		}
-	}
-	return utf8.ValidString(s)
 }

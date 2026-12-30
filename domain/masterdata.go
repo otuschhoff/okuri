@@ -45,8 +45,20 @@ func (a Address) Validate() error {
 	if err := validateRequiredLen("name1", a.Name1, MaxAddressNameLen); err != nil {
 		return err
 	}
-	if err := validateMaxLen("street1", a.Street1, MaxStreetLen); err != nil {
-		return err
+	for _, f := range [5]struct {
+		name string
+		val  string
+		max  int
+	}{
+		{"first_name", a.FirstName, MaxAddressNameLen},
+		{"name2", a.Name2, MaxAddressNameLen},
+		{"name3", a.Name3, MaxAddressNameLen},
+		{"street1", a.Street1, MaxStreetLen},
+		{"street2", a.Street2, MaxStreetLen},
+	} {
+		if err := validateMaxLen(f.name, f.val, f.max); err != nil {
+			return err
+		}
 	}
 	if err := validateMaxLen("zip", a.Zip, MaxZipLen); err != nil {
 		return err
@@ -88,6 +100,12 @@ func (p Part) Validate() error {
 	}
 	if p.Weight.IsNegative() {
 		return ValidationError{Field: "weight", Reason: reasonNonNegative}
+	}
+	if p.Capacity.IsNegative() {
+		return ValidationError{Field: "capacity", Reason: reasonNonNegative}
+	}
+	if p.CapacityWeight.IsNegative() {
+		return ValidationError{Field: "capacity_weight", Reason: reasonNonNegative}
 	}
 	return validateMaxLen("commodity_code", p.CommodityCode, MaxCommodityCodeLen)
 }
@@ -185,6 +203,17 @@ func (fr ForwarderRouting) Validate() error {
 	if fr.ValidTo != nil && !fr.ValidFrom.IsZero() && fr.ValidTo.Before(fr.ValidFrom) {
 		return ValidationError{Field: "valid_to", Reason: "must not precede valid_from"}
 	}
+	if err := validateMaxLen("zip_from", fr.ZipFrom, MaxZipLen); err != nil {
+		return err
+	}
+	if err := validateMaxLen("zip_to", fr.ZipTo, MaxZipLen); err != nil {
+		return err
+	}
+	zipFrom := strings.TrimSpace(fr.ZipFrom)
+	zipTo := strings.TrimSpace(fr.ZipTo)
+	if zipFrom != "" && zipTo != "" && zipFrom > zipTo {
+		return ValidationError{Field: "zip_to", Reason: "must not precede zip_from"}
+	}
 	return nil
 }
 
@@ -211,14 +240,27 @@ func (zc ForwarderZoneCost) Validate() error {
 	if err := validateRequiredLen("service_type", zc.ServiceType, MaxServiceTypeLen); err != nil {
 		return err
 	}
+	for _, nf := range [7]struct {
+		name string
+		val  Decimal
+	}{
+		{"value_from", zc.ValueFrom},
+		{"value_to", zc.ValueTo},
+		{"distance_from", zc.DistanceFrom},
+		{"distance_to", zc.DistanceTo},
+		{"price", zc.Price},
+		{"price_add", zc.PriceAdd},
+		{"value_add", zc.ValueAdd},
+	} {
+		if nf.val.IsNegative() {
+			return ValidationError{Field: nf.name, Reason: reasonNonNegative}
+		}
+	}
 	if !zc.ValueTo.IsZero() && zc.ValueTo.Cmp(zc.ValueFrom) < 0 {
 		return ValidationError{Field: "value_to", Reason: "must not be less than value_from"}
 	}
 	if !zc.DistanceTo.IsZero() && zc.DistanceTo.Cmp(zc.DistanceFrom) < 0 {
 		return ValidationError{Field: "distance_to", Reason: "must not be less than distance_from"}
-	}
-	if zc.Price.IsNegative() {
-		return ValidationError{Field: "price", Reason: reasonNonNegative}
 	}
 	return nil
 }

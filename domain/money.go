@@ -16,10 +16,11 @@ const (
 	// DecimalScale is 10^DecimalPlaces (10,000), representing 1.0000 in scaled int64 units.
 	DecimalScale int64 = 10_000
 
-	decimalBase     = 10
-	decimalHalfDiv  = 2
-	maxInt64Uint    = uint64(math.MaxInt64)
-	minInt64AbsUint = uint64(math.MaxInt64) + 1
+	decimalBase       = 10
+	decimalHalfDiv    = 2
+	decimalFmtBufSize = 32
+	maxInt64Uint      = uint64(math.MaxInt64)
+	minInt64AbsUint   = uint64(math.MaxInt64) + 1
 )
 
 // Decimal is a deterministic fixed-point numeric value scaled by DecimalScale (4 decimal places).
@@ -256,34 +257,45 @@ func (d Decimal) Div(other Decimal) (Decimal, error) {
 	return signedFromMagnitude(quo, neg, "div")
 }
 
-// String formats d with DecimalPlaces fractional digits (e.g. "12.5000", "-0.0025").
-func (d Decimal) String() string {
+// appendFormatted appends the canonical decimal representation of d (with DecimalPlaces
+// fractional digits) into dst without heap allocations when dst has sufficient capacity.
+func (d Decimal) appendFormatted(dst []byte) []byte {
 	mag, neg := absMagnitude(d.scaled)
 	scaleU := uint64(DecimalScale)
 	whole := mag / scaleU
 	frac := mag % scaleU
 
-	var b strings.Builder
 	if neg {
-		b.WriteByte('-')
+		dst = append(dst, '-')
 	}
-	b.WriteString(strconv.FormatUint(whole, decimalBase))
-	b.WriteByte('.')
-	fracStr := strconv.FormatUint(frac, decimalBase)
-	for range DecimalPlaces - len(fracStr) {
-		b.WriteByte('0')
+	dst = strconv.AppendUint(dst, whole, decimalBase)
+	dst = append(dst, '.')
+
+	var fracBuf [DecimalPlaces]byte
+	for i := DecimalPlaces - 1; i >= 0; i-- {
+		fracBuf[i] = byte('0' + frac%decimalBase)
+		frac /= decimalBase
 	}
-	b.WriteString(fracStr)
-	return b.String()
+	return append(dst, fracBuf[:]...)
+}
+
+// String formats d with DecimalPlaces fractional digits (e.g. "12.5000", "-0.0025").
+func (d Decimal) String() string {
+	var buf [decimalFmtBufSize]byte
+	return string(d.appendFormatted(buf[:0]))
 }
 
 // MarshalText encodes d as its canonical decimal string.
 func (d Decimal) MarshalText() ([]byte, error) {
-	return []byte(d.String()), nil
+	out := make([]byte, 0, decimalFmtBufSize)
+	return d.appendFormatted(out), nil
 }
 
 // UnmarshalText parses a canonical decimal string into d.
 func (d *Decimal) UnmarshalText(text []byte) error {
+	if d == nil {
+		return fmt.Errorf("%w: nil decimal receiver", ErrInvalidDecimal)
+	}
 	parsed, err := ParseDecimal(string(text))
 	if err != nil {
 		return err
@@ -294,15 +306,18 @@ func (d *Decimal) UnmarshalText(text []byte) error {
 
 // MarshalJSON encodes d as a JSON string to preserve exact fixed-point precision across JavaScript clients.
 func (d Decimal) MarshalJSON() ([]byte, error) {
-	data, err := json.Marshal(d.String())
-	if err != nil {
-		return nil, fmt.Errorf("marshal decimal json: %w", err)
-	}
-	return data, nil
+	out := make([]byte, 0, decimalFmtBufSize)
+	out = append(out, '"')
+	out = d.appendFormatted(out)
+	out = append(out, '"')
+	return out, nil
 }
 
-// UnmarshalJSON accepts either a JSON string ("12.34") or a JSON number (12.34).
+// UnmarshalJSON accepts either a JSON string ("12.34") or an RFC 8259 JSON number (12.34).
 func (d *Decimal) UnmarshalJSON(data []byte) error {
+	if d == nil {
+		return fmt.Errorf("%w: nil decimal receiver", ErrInvalidDecimal)
+	}
 	trimmed := strings.TrimSpace(string(data))
 	if trimmed == "null" {
 		*d = Decimal{}
@@ -320,6 +335,10 @@ func (d *Decimal) UnmarshalJSON(data []byte) error {
 		*d = parsed
 		return nil
 	}
+	// RFC 8259 §6: bare JSON numbers cannot carry a leading '+'.
+	if strings.HasPrefix(trimmed, "+") {
+		return fmt.Errorf("%w: leading plus not allowed in JSON number %q", ErrInvalidDecimal, trimmed)
+	}
 	parsed, err := ParseDecimal(trimmed)
 	if err != nil {
 		return err
@@ -335,6 +354,9 @@ func (d Decimal) Value() (driver.Value, error) {
 
 // Scan implements sql.Scanner for string, []byte, int64, and float64 database values.
 func (d *Decimal) Scan(src any) error {
+	if d == nil {
+		return fmt.Errorf("%w: nil decimal receiver", ErrInvalidDecimal)
+	}
 	switch v := src.(type) {
 	case nil:
 		*d = Decimal{}
@@ -361,7 +383,12 @@ func (d *Decimal) Scan(src any) error {
 		*d = parsed
 		return nil
 	case float64:
-		parsed, err := ParseDecimal(strconv.FormatFloat(v, 'f', DecimalPlaces, 64))
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("%w: non-finite float64 %v", ErrInvalidDecimal, v)
+		}
+		// Format with full precision (-1) so ParseDecimal applies half-away-from-zero
+		// rounding consistently instead of FormatFloat's banker's rounding.
+		parsed, err := ParseDecimal(strconv.FormatFloat(v, 'f', -1, 64))
 		if err != nil {
 			return err
 		}

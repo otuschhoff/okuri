@@ -2,6 +2,9 @@ package config_test
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/otuschhoff/okuri/config"
@@ -228,4 +231,71 @@ func FuzzParseYAML(f *testing.F) {
 	f.Fuzz(func(_ *testing.T, data []byte) {
 		_, _ = config.ParseYAML(data)
 	})
+}
+
+func TestConfigHardeningSizeCapMultiDocListenAddrAndBridgeValidation(t *testing.T) {
+	t.Parallel()
+
+	// 1. Oversized config file (>1 MiB) rejected before YAML decode.
+	oversizedPath := filepath.Join(t.TempDir(), "huge.yaml")
+	if err := os.WriteFile(oversizedPath, []byte(strings.Repeat("#", (1<<20)+64)), 0o600); err != nil {
+		t.Fatalf("write huge.yaml: %v", err)
+	}
+	if _, err := config.Load(oversizedPath); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("Load(oversized) = %v, want ErrInvalidConfig", err)
+	}
+
+	// 2. Trailing multi-document YAML rejected.
+	multiDoc := `
+storage:
+  mode: sqlite
+  sqlite:
+    path: /tmp/okuri.db
+auth:
+  spnego:
+    enabled: true
+    keytab_path: /etc/http.keytab
+    service_principal: HTTP/okuri@EXAMPLE
+---
+extra: true
+`
+	if _, err := config.ParseYAML([]byte(multiDoc)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("ParseYAML(multi-doc) = %v, want ErrInvalidConfig", err)
+	}
+
+	// 3. Invalid listen_addr, bad MSSQL host, javascript: OIDC redirect in dev_mode,
+	//    negative native bridge workers, and duplicate native carriers all rejected.
+	badConfigs := []struct {
+		name string
+		yaml string
+	}{
+		{
+			name: "invalid listen_addr port",
+			yaml: "server:\n  listen_addr: 127.0.0.1:99999\nstorage:\n  mode: sqlite\n  sqlite:\n    path: /tmp/a.db\nauth:\n  spnego:\n    enabled: true\n    keytab_path: /k\n    service_principal: HTTP/a@B\n",
+		},
+		{
+			name: "mssql host URI injection",
+			yaml: "storage:\n  mode: mssql\n  mssql:\n    host: db@evil\n    database: d\n    encrypt: true\n    use_sspi: true\nauth:\n  spnego:\n    enabled: true\n    keytab_path: /k\n    service_principal: HTTP/a@B\n",
+		},
+		{
+			name: "javascript redirect_url even in dev_mode",
+			yaml: "server:\n  dev_mode: true\nstorage:\n  mode: sqlite\n  sqlite:\n    path: /tmp/a.db\nauth:\n  oidc:\n    enabled: true\n    tenant_id: t\n    client_id: c\n    redirect_url: javascript://evil.com/cb\n",
+		},
+		{
+			name: "negative workers in native carrier mode",
+			yaml: "storage:\n  mode: sqlite\n  sqlite:\n    path: /tmp/a.db\nauth:\n  spnego:\n    enabled: true\n    keytab_path: /k\n    service_principal: HTTP/a@B\ncarrier_bridge:\n  mode: native\n  workers: -2\n  enabled_native: [dhl]\n",
+		},
+		{
+			name: "duplicate native carrier",
+			yaml: "storage:\n  mode: sqlite\n  sqlite:\n    path: /tmp/a.db\nauth:\n  spnego:\n    enabled: true\n    keytab_path: /k\n    service_principal: HTTP/a@B\ncarrier_bridge:\n  mode: native\n  enabled_native: [dhl, DHL]\n",
+		},
+	}
+	for _, tc := range badConfigs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := config.ParseYAML([]byte(tc.yaml)); !errors.Is(err, config.ErrInvalidConfig) {
+				t.Fatalf("ParseYAML(%s) = %v, want ErrInvalidConfig", tc.name, err)
+			}
+		})
+	}
 }

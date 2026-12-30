@@ -2,6 +2,7 @@ package domain_test
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -144,5 +145,69 @@ func TestMasterDataAndPrefCalc(t *testing.T) {
 	total, err := line.LineTotal()
 	if err != nil || total.String() != "40.0000" {
 		t.Fatalf("LineTotal: got (%v, %v), want 40.0000", total, err)
+	}
+}
+
+func TestDomainNVARCHARRuneBoundsNULRejectionAndMasterDataInvariants(t *testing.T) {
+	t.Parallel()
+
+	// NVARCHAR(10) must count Unicode characters (runes), not UTF-8 bytes:
+	// 10 runes (28 UTF-8 bytes) passes, 11 runes fails.
+	tenRunes := "会社送り状株式会社A"
+	elevenRunes := tenRunes + "B"
+	base := domain.Consignment{
+		Company:            tenRunes,
+		ConsignmentNumber:  1,
+		ConsignmentDate:    time.Date(2026, time.December, 30, 0, 0, 0, 0, time.UTC),
+		State:              domain.StateOpen,
+		DestinationCountry: "DE",
+	}
+	if err := base.Validate(); err != nil {
+		t.Fatalf("10-rune company failed NVARCHAR(10) check: %v", err)
+	}
+	tooLong := base
+	tooLong.Company = elevenRunes
+	if err := tooLong.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("11-rune company = %v, want ErrValidation", err)
+	}
+
+	// NUL bytes and invalid UTF-8 must be rejected.
+	nulCons := base
+	nulCons.TradeCountry = "DE\x00"
+	if err := nulCons.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("NUL trade_country = %v, want ErrValidation", err)
+	}
+	badUTF8 := base
+	badUTF8.DestinationCountry = "D\xff"
+	if err := badUTF8.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("invalid UTF-8 destination_country = %v, want ErrValidation", err)
+	}
+
+	// Address extended name/street length checks.
+	addr := domain.Address{Company: "001", Name1: "ACME", Name2: strings.Repeat("ü", domain.MaxAddressNameLen+1)}
+	if err := addr.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("oversized Address.Name2 = %v, want ErrValidation", err)
+	}
+
+	// Part rejects negative capacity / capacity_weight.
+	part := domain.Part{Company: "001", PartCode: "P1", QuantityUnit: "PCS", Capacity: mustParseDecimal(t, "-1")}
+	if err := part.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("negative Part.Capacity = %v, want ErrValidation", err)
+	}
+
+	// ForwarderRouting rejects inverted ZIP bounds.
+	badRouting := domain.ForwarderRouting{Company: "001", Forwarder: "DHL", CountryISO: "DE", ZipFrom: "80000", ZipTo: "60000"}
+	if err := badRouting.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("inverted ZipFrom>ZipTo = %v, want ErrValidation", err)
+	}
+
+	// ForwarderZoneCost rejects negative ValueFrom / PriceAdd.
+	badCost := domain.ForwarderZoneCost{
+		ForwarderZoneID: 1,
+		ServiceType:     "EXPRESS",
+		ValueFrom:       mustParseDecimal(t, "-5"),
+	}
+	if err := badCost.Validate(); !errors.Is(err, domain.ErrValidation) {
+		t.Fatalf("negative ValueFrom = %v, want ErrValidation", err)
 	}
 }

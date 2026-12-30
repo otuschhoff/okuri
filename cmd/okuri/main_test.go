@@ -56,4 +56,24 @@ auth:
 	if code := run([]string{"serve"}, &stdout, &stderr); code != exitCodeError {
 		t.Fatalf("pending serve exit code = %d, want %d", code, exitCodeError)
 	}
+
+	// verify-db succeeds against a real local pure-Go SQLite database.
+	dbPath := filepath.Join(t.TempDir(), "verify.db")
+	sqliteYAML := strings.Replace(validYAML, "/tmp/okuri.db", filepath.ToSlash(dbPath), 1)
+	if err := os.WriteFile(cfgFile, []byte(sqliteYAML), 0o600); err != nil {
+		t.Fatalf("rewrite sqlite config: %v", err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	if code := run([]string{"verify-db", "--config", cfgFile}, &stdout, &stderr); code != exitCodeOK {
+		t.Fatalf("verify-db exit code = %d, stderr = %s", code, stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "database verified") || !strings.Contains(stderr.String(), `"dialect":"sqlite"`) {
+		t.Fatalf("unexpected verify-db output: %s", stderr.String())
+	}
+
+	// Nil stdout/stderr writers must not panic.
+	if code := run([]string{"version"}, nil, nil); code != exitCodeOK {
+		t.Fatalf("version with nil writers = %d, want %d", code, exitCodeOK)
+	}
 }

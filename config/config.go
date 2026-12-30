@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -77,8 +79,11 @@ const (
 	DefaultCarrierWorkers   = 4
 	DefaultCarrierQueueSize = 64
 
-	minTCPPort = 1
-	maxTCPPort = 65535
+	minTCPPort         = 1
+	maxTCPPort         = 65535
+	maxConfigFileBytes = 1 << 20 // 1 MiB YAML config size cap
+	schemeHTTP         = "http"
+	schemeHTTPS        = "https"
 )
 
 // Config is the root okuri configuration structure.
@@ -185,17 +190,27 @@ type LoggingConfig struct {
 	Format string `yaml:"format"`
 }
 
-// Load reads and validates a YAML configuration file from path.
+// Load reads and validates a bounded YAML configuration file (max 1 MiB) from path.
 func Load(path string) (Config, error) {
 	// #nosec G304 -- config path is explicitly supplied by the operator via CLI flag.
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
 	if err != nil {
 		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	data, err := io.ReadAll(io.LimitReader(f, maxConfigFileBytes+1))
+	if err != nil {
+		return Config{}, fmt.Errorf("read config %q: %w", path, err)
+	}
+	if len(data) > maxConfigFileBytes {
+		return Config{}, fmt.Errorf("%w: config file %q exceeds %d byte limit", ErrInvalidConfig, path, maxConfigFileBytes)
 	}
 	return ParseYAML(data)
 }
 
-// ParseYAML decodes YAML bytes with strict unknown-field rejection, applies safe defaults, and validates.
+// ParseYAML decodes a single YAML document with strict unknown-field rejection,
+// applies safe defaults, and validates all invariants.
 func ParseYAML(data []byte) (Config, error) {
 	var cfg Config
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -205,6 +220,10 @@ func ParseYAML(data []byte) (Config, error) {
 			return Config{}, fmt.Errorf("%w: empty configuration", ErrInvalidConfig)
 		}
 		return Config{}, fmt.Errorf("%w: decode yaml: %w", ErrInvalidConfig, err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return Config{}, fmt.Errorf("%w: unexpected trailing YAML document", ErrInvalidConfig)
 	}
 	cfg.applyDefaults()
 	if err := cfg.Validate(); err != nil {
@@ -309,6 +328,14 @@ func (c Config) Validate() error {
 }
 
 func (c Config) validateServer() error {
+	_, portStr, err := net.SplitHostPort(strings.TrimSpace(c.Server.ListenAddr))
+	if err != nil {
+		return fmt.Errorf("%w: invalid server.listen_addr %q: %w", ErrInvalidConfig, c.Server.ListenAddr, err)
+	}
+	port, portErr := strconv.Atoi(portStr)
+	if portErr != nil || port < minTCPPort || port > maxTCPPort {
+		return fmt.Errorf("%w: server.listen_addr port %q out of range", ErrInvalidConfig, portStr)
+	}
 	if c.Server.ReadTimeout <= 0 || c.Server.WriteTimeout <= 0 ||
 		c.Server.IdleTimeout <= 0 || c.Server.ShutdownTimeout <= 0 {
 		return fmt.Errorf("%w: server timeouts must be positive", ErrInvalidConfig)
@@ -337,8 +364,15 @@ func (c Config) validateStorage() error {
 
 func (c Config) validateMSSQL() error {
 	m := c.Storage.MSSQL
-	if strings.TrimSpace(m.Host) == "" {
+	if strings.ContainsAny(m.Host, "\r\n\x00") {
+		return fmt.Errorf("%w: storage.mssql.host contains control characters", ErrInvalidConfig)
+	}
+	host := strings.TrimSpace(m.Host)
+	if host == "" {
 		return fmt.Errorf("%w: storage.mssql.host is required", ErrInvalidConfig)
+	}
+	if strings.ContainsAny(host, " \t@/?#\\") {
+		return fmt.Errorf("%w: storage.mssql.host %q contains disallowed characters", ErrInvalidConfig, host)
 	}
 	if m.Port < minTCPPort || m.Port > maxTCPPort {
 		return fmt.Errorf("%w: storage.mssql.port %d out of range", ErrInvalidConfig, m.Port)
@@ -372,8 +406,11 @@ func (c Config) validateMSSQL() error {
 
 func (c Config) validateSQLite() error {
 	sq := c.Storage.SQLite
-	if strings.TrimSpace(sq.Path) == "" {
-		return fmt.Errorf("%w: storage.sqlite.path is required", ErrInvalidConfig)
+	if strings.TrimSpace(sq.Path) == "" || strings.ContainsRune(sq.Path, '\x00') {
+		return fmt.Errorf("%w: storage.sqlite.path is required and must not contain NUL bytes", ErrInvalidConfig)
+	}
+	if strings.ContainsRune(sq.BackupDir, '\x00') {
+		return fmt.Errorf("%w: storage.sqlite.backup_dir must not contain NUL bytes", ErrInvalidConfig)
 	}
 	if sq.MaxReadConns <= 0 {
 		return fmt.Errorf("%w: storage.sqlite.max_read_conns must be positive", ErrInvalidConfig)
@@ -416,7 +453,11 @@ func validateOIDC(o OIDCConfig, devMode bool) error {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return fmt.Errorf("%w: auth.oidc.redirect_url must be a valid URL", ErrInvalidConfig)
 	}
-	if u.Scheme != "https" && !devMode {
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != schemeHTTPS && scheme != schemeHTTP {
+		return fmt.Errorf("%w: auth.oidc.redirect_url must use http or https", ErrInvalidConfig)
+	}
+	if scheme != schemeHTTPS && !devMode {
 		return fmt.Errorf("%w: auth.oidc.redirect_url must use https outside dev_mode", ErrInsecureConfig)
 	}
 	return nil
@@ -424,25 +465,34 @@ func validateOIDC(o OIDCConfig, devMode bool) error {
 
 func (c Config) validateCarrierBridge() error {
 	cb := c.CarrierBridge
+	if cb.Mode == CarrierModeDisabled {
+		return nil
+	}
+	if cb.Workers <= 0 || cb.QueueSize <= 0 || cb.Timeout <= 0 {
+		return fmt.Errorf("%w: carrier_bridge workers, queue_size, and timeout must be positive", ErrInvalidConfig)
+	}
 	switch cb.Mode {
 	case CarrierModeDisabled:
 		return nil
 	case CarrierModeSOAP:
 		u, err := url.Parse(strings.TrimSpace(cb.SOAPEndpoint))
-		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
 			return fmt.Errorf("%w: carrier_bridge.soap_endpoint must be a valid http(s) URL", ErrInvalidConfig)
-		}
-		if cb.Workers <= 0 || cb.QueueSize <= 0 || cb.Timeout <= 0 {
-			return fmt.Errorf("%w: carrier_bridge workers, queue_size, and timeout must be positive", ErrInvalidConfig)
 		}
 		return nil
 	case CarrierModeNative:
 		if len(cb.EnabledNative) == 0 {
 			return fmt.Errorf("%w: carrier_bridge.enabled_native must list at least one carrier", ErrInvalidConfig)
 		}
+		seen := make(map[string]struct{}, len(cb.EnabledNative))
 		for _, name := range cb.EnabledNative {
-			switch strings.ToLower(strings.TrimSpace(name)) {
+			norm := strings.ToLower(strings.TrimSpace(name))
+			switch norm {
 			case "dhl", "fedex", "ups":
+				if _, dup := seen[norm]; dup {
+					return fmt.Errorf("%w: duplicate native carrier %q", ErrInvalidConfig, norm)
+				}
+				seen[norm] = struct{}{}
 			default:
 				return fmt.Errorf("%w: unsupported native carrier %q", ErrInvalidConfig, name)
 			}

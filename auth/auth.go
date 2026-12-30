@@ -10,7 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"github.com/otuschhoff/okuri/internal/textutil"
 )
 
 // Error is a constant sentinel error type compatible with gochecknoglobals.
@@ -36,9 +37,7 @@ const (
 	// CSRFHeaderName is the HTTP request header carrying the per-session CSRF token.
 	CSRFHeaderName = "X-CSRF-Token"
 
-	maxActorLen   = 128
-	asciiMinPrint = 0x20
-	asciiDEL      = 0x7f
+	maxActorLen = 128
 )
 
 // Role identifies the authorization tier granted to an okuri user.
@@ -135,43 +134,7 @@ func (id Identity) ActorLabel() string {
 	if prov := strings.TrimSpace(id.Provider); prov != "" {
 		raw = user + " (" + prov + ")"
 	}
-	return sanitizeSingleLineUTF8(raw, maxActorLen)
-}
-
-func sanitizeSingleLineUTF8(s string, maxBytes int) string {
-	trimmed := strings.TrimSpace(s)
-	if len(trimmed) <= maxBytes && utf8.ValidString(trimmed) && !hasControlByte(trimmed) {
-		return trimmed
-	}
-	var b strings.Builder
-	b.Grow(min(len(trimmed), maxBytes))
-	for _, r := range trimmed {
-		switch {
-		case r == '\r' || r == '\n' || r == '\t':
-			if b.Len()+1 > maxBytes {
-				return strings.TrimSpace(b.String())
-			}
-			b.WriteByte(' ')
-		case r < asciiMinPrint || r == asciiDEL:
-			continue
-		default:
-			rLen := utf8.RuneLen(r)
-			if rLen < 0 || b.Len()+rLen > maxBytes {
-				return strings.TrimSpace(b.String())
-			}
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func hasControlByte(s string) bool {
-	for i := range len(s) {
-		if s[i] < asciiMinPrint || s[i] == asciiDEL {
-			return true
-		}
-	}
-	return false
+	return textutil.SingleLineUTF8(raw, maxActorLen)
 }
 
 type identityCtxKey struct{}

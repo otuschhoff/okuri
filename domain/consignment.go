@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Column length bounds matching the legacy relational dispatch schema.
@@ -157,6 +158,9 @@ func (c Consignment) Validate() error {
 	if err := validateRequiredLen("destination_country", c.DestinationCountry, MaxCountryCodeLen); err != nil {
 		return err
 	}
+	if err := validateMaxLen("trade_country", c.TradeCountry, MaxCountryCodeLen); err != nil {
+		return err
+	}
 	if err := validateMaxLen("customer_vat_number", c.CustomerVATNumber, MaxVATNumberLen); err != nil {
 		return err
 	}
@@ -213,6 +217,16 @@ func (it DocumentItem) Validate() error {
 	}
 	if err := validateRequiredLen("part", it.Part, MaxPartCodeLen); err != nil {
 		return err
+	}
+	for _, d := range [4]struct{ field, val string }{
+		{"description1", it.Description1},
+		{"description2", it.Description2},
+		{"description3", it.Description3},
+		{"description4", it.Description4},
+	} {
+		if err := validateMaxLen(d.field, d.val, MaxDescriptionLen); err != nil {
+			return err
+		}
 	}
 	if it.Quantity.IsNegative() {
 		return ValidationError{Field: "quantity", Reason: reasonNonNegative}
@@ -317,20 +331,26 @@ func (pd PackingData) Validate() error {
 	return validateMaxLen("tracking_number", pd.TrackingNumber, MaxTrackingNumberLen)
 }
 
-func validateRequiredLen(field, value string, maxLen int) error {
+func validateRequiredLen(field, value string, maxChars int) error {
 	trimmed := strings.TrimSpace(value)
 	if trimmed == "" {
 		return ValidationError{Field: field, Reason: reasonRequired}
 	}
-	if len(trimmed) > maxLen {
-		return ValidationError{Field: field, Reason: fmt.Sprintf("exceeds maximum length %d", maxLen)}
-	}
-	return nil
+	return validateMaxLen(field, trimmed, maxChars)
 }
 
-func validateMaxLen(field, value string, maxLen int) error {
-	if len(strings.TrimSpace(value)) > maxLen {
-		return ValidationError{Field: field, Reason: fmt.Sprintf("exceeds maximum length %d", maxLen)}
+// validateMaxLen enforces NVARCHAR(maxChars) character-count limits while rejecting
+// embedded NUL bytes and invalid UTF-8 sequences.
+func validateMaxLen(field, value string, maxChars int) error {
+	trimmed := strings.TrimSpace(value)
+	if strings.ContainsRune(trimmed, '\x00') {
+		return ValidationError{Field: field, Reason: "must not contain NUL bytes"}
+	}
+	if !utf8.ValidString(trimmed) {
+		return ValidationError{Field: field, Reason: "must be valid UTF-8"}
+	}
+	if utf8.RuneCountInString(trimmed) > maxChars {
+		return ValidationError{Field: field, Reason: fmt.Sprintf("exceeds maximum length %d", maxChars)}
 	}
 	return nil
 }

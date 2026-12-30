@@ -172,3 +172,61 @@ func TestDecimalJSONAndSQLRoundTrip(t *testing.T) {
 		t.Fatalf("Scan(unsupported) err = %v, want ErrInvalidDecimal", err)
 	}
 }
+
+func TestDecimalConformityFloatRoundingNaNNilReceiverAndRFC8259(t *testing.T) {
+	t.Parallel()
+
+	// Scan(float64) must apply half-away-from-zero (1.00025 -> 1.0003, not banker's 1.0002).
+	var d domain.Decimal
+	if err := d.Scan(1.00025); err != nil || d.String() != "1.0003" {
+		t.Fatalf("Scan(1.00025) = (%v, %v), want 1.0003", d, err)
+	}
+	if err := d.Scan(-1.00025); err != nil || d.String() != "-1.0003" {
+		t.Fatalf("Scan(-1.00025) = (%v, %v), want -1.0003", d, err)
+	}
+
+	// Non-finite float64 values must be rejected explicitly.
+	for _, nonFinite := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		if err := d.Scan(nonFinite); !errors.Is(err, domain.ErrInvalidDecimal) {
+			t.Fatalf("Scan(%v) = %v, want ErrInvalidDecimal", nonFinite, err)
+		}
+	}
+
+	// RFC 8259 §6: bare JSON numbers cannot start with '+', while quoted strings may.
+	if err := d.UnmarshalJSON([]byte("+12.34")); !errors.Is(err, domain.ErrInvalidDecimal) {
+		t.Fatalf("UnmarshalJSON(+12.34) = %v, want ErrInvalidDecimal", err)
+	}
+	if err := d.UnmarshalJSON([]byte(`"+12.34"`)); err != nil || d.String() != "12.3400" {
+		t.Fatalf("UnmarshalJSON(\"+12.34\") = (%v, %v), want 12.3400", d, err)
+	}
+
+	// Nil receiver guards must never panic.
+	var nilDec *domain.Decimal
+	if err := nilDec.UnmarshalText([]byte("1.0")); !errors.Is(err, domain.ErrInvalidDecimal) {
+		t.Fatalf("nil.UnmarshalText = %v, want ErrInvalidDecimal", err)
+	}
+	if err := nilDec.UnmarshalJSON([]byte(`"1.0"`)); !errors.Is(err, domain.ErrInvalidDecimal) {
+		t.Fatalf("nil.UnmarshalJSON = %v, want ErrInvalidDecimal", err)
+	}
+	if err := nilDec.Scan("1.0"); !errors.Is(err, domain.ErrInvalidDecimal) {
+		t.Fatalf("nil.Scan = %v, want ErrInvalidDecimal", err)
+	}
+
+	// Stack-formatted String/MarshalText/MarshalJSON must agree across full int64 boundaries.
+	for _, sample := range []domain.Decimal{
+		{},
+		domain.DecimalFromScaled(-1),
+		domain.DecimalFromScaled(1),
+		domain.DecimalFromScaled(math.MaxInt64),
+		domain.DecimalFromScaled(math.MinInt64),
+	} {
+		txt, err := sample.MarshalText()
+		if err != nil || string(txt) != sample.String() {
+			t.Fatalf("MarshalText(%v) = (%q, %v), want %q", sample, txt, err, sample.String())
+		}
+		js, err := sample.MarshalJSON()
+		if err != nil || string(js) != `"`+sample.String()+`"` {
+			t.Fatalf("MarshalJSON(%v) = (%s, %v)", sample, js, err)
+		}
+	}
+}
