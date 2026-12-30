@@ -1,0 +1,382 @@
+// Package reports implements pure-Go A4 shipping PDF generation via
+// github.com/otuschhoff/csspdf, streaming Excel (.xlsx) and CSV exports,
+// and context-bounded RFC 8011 IPP network printing.
+package reports
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/csspdf"
+
+	"github.com/otuschhoff/okuri/domain"
+)
+
+// Error is a constant sentinel error type compatible with gochecknoglobals.
+type Error string
+
+// Error implements the error interface.
+func (e Error) Error() string {
+	return string(e)
+}
+
+const (
+	// ErrUnknownDocument indicates an unrecognized [DocumentType] was requested.
+	ErrUnknownDocument Error = "unknown report document type"
+	// ErrIPPFailed indicates an IPP Print-Job request failed or returned an IPP error status.
+	ErrIPPFailed Error = "ipp print job failed"
+
+	templateDir       = "templates"
+	cssFileName       = "shipping.css"
+	flowFileName      = "flow.json"
+	dateDisplayLayout = "2006-01-02"
+
+	keyConsignmentNumber  = "ConsignmentNumber"
+	keyCompany            = "Company"
+	keyConsignmentDate    = "ConsignmentDate"
+	keyState              = "State"
+	keyDestinationCountry = "DestinationCountry"
+	keyCustomerVAT        = "CustomerVAT"
+	keyDescription        = "Description"
+)
+
+//go:embed templates/*.html templates/*.css templates/*.json
+var embeddedTemplates embed.FS
+
+// DocumentType identifies one of okuri's five supported A4 shipping PDF templates.
+type DocumentType string
+
+const (
+	// DocDeliveryNote renders a consignment delivery note with line items and serial numbers.
+	DocDeliveryNote DocumentType = "delivery_note"
+	// DocPackingList renders a consignment packing list with gross weights and NVE/tracking IDs.
+	DocPackingList DocumentType = "packing_list"
+	// DocCommercialInvoice renders a commercial invoice with commodity codes and line totals.
+	DocCommercialInvoice DocumentType = "commercial_invoice"
+	// DocConsignmentManifest renders a multi-consignment dispatch manifest.
+	DocConsignmentManifest DocumentType = "consignment_manifest"
+	// DocPrefCalcBOM renders a preference-calculation BOM origin rollup summary.
+	DocPrefCalcBOM DocumentType = "prefcalc_bom"
+)
+
+func (dt DocumentType) templateFile() (string, error) {
+	switch dt {
+	case DocDeliveryNote:
+		return "delivery_note.html", nil
+	case DocPackingList:
+		return "packing_list.html", nil
+	case DocCommercialInvoice:
+		return "commercial_invoice.html", nil
+	case DocConsignmentManifest:
+		return "consignment_manifest.html", nil
+	case DocPrefCalcBOM:
+		return "prefcalc_bom.html", nil
+	default:
+		return "", fmt.Errorf("%w: %q", ErrUnknownDocument, dt)
+	}
+}
+
+// PDFRendererOptions configures [NewPDFRenderer].
+type PDFRendererOptions struct {
+	OverrideDir string
+	Locale      string
+	Now         func() time.Time
+}
+
+// PDFRenderer renders A4 shipping PDFs in pure Go using [csspdf], loading embedded
+// templates by default with optional [os.Root]-confined overrides from OverrideDir.
+type PDFRenderer struct {
+	overrideDir string
+	locale      string
+	now         func() time.Time
+}
+
+// NewPDFRenderer constructs a [PDFRenderer].
+func NewPDFRenderer(opts PDFRendererOptions) *PDFRenderer {
+	locale := strings.TrimSpace(opts.Locale)
+	if locale == "" {
+		locale = csspdf.DefaultLocale
+	}
+	return &PDFRenderer{
+		overrideDir: strings.TrimSpace(opts.OverrideDir),
+		locale:      locale,
+		now:         opts.Now,
+	}
+}
+
+// EmbeddedCSS returns the embedded shipping.css stylesheet text (used for CSS conformity checks).
+func EmbeddedCSS() (string, error) {
+	b, err := embeddedTemplates.ReadFile(path.Join(templateDir, cssFileName))
+	if err != nil {
+		return "", fmt.Errorf("read embedded css: %w", err)
+	}
+	return string(b), nil
+}
+
+// Render writes the rendered A4 PDF for docType and sourceData to out.
+func (r *PDFRenderer) Render(ctx context.Context, docType DocumentType, sourceData map[string]any, out io.Writer) error {
+	input, err := r.buildInput(docType, sourceData)
+	if err != nil {
+		return err
+	}
+	if err := csspdf.RenderToWriterContext(ctx, input, out); err != nil {
+		return fmt.Errorf("render pdf %s: %w", docType, err)
+	}
+	return nil
+}
+
+// RenderBytes renders docType and sourceData into an in-memory PDF byte slice.
+func (r *PDFRenderer) RenderBytes(ctx context.Context, docType DocumentType, sourceData map[string]any) ([]byte, error) {
+	input, err := r.buildInput(docType, sourceData)
+	if err != nil {
+		return nil, err
+	}
+	pdfBytes, err := csspdf.RenderToBytesContext(ctx, input)
+	if err != nil {
+		return nil, fmt.Errorf("render pdf bytes %s: %w", docType, err)
+	}
+	return pdfBytes, nil
+}
+
+func (r *PDFRenderer) buildInput(docType DocumentType, sourceData map[string]any) (csspdf.RenderInput, error) {
+	htmlFile, err := docType.templateFile()
+	if err != nil {
+		return csspdf.RenderInput{}, err
+	}
+	htmlBytes, err := r.readTemplateAsset(htmlFile)
+	if err != nil {
+		return csspdf.RenderInput{}, err
+	}
+	cssBytes, err := r.readTemplateAsset(cssFileName)
+	if err != nil {
+		return csspdf.RenderInput{}, err
+	}
+	flowBytes, err := r.readTemplateAsset(flowFileName)
+	if err != nil {
+		return csspdf.RenderInput{}, err
+	}
+	var flow csspdf.Flow
+	if err := json.Unmarshal(flowBytes, &flow); err != nil {
+		return csspdf.RenderInput{}, fmt.Errorf("decode flow json: %w", err)
+	}
+	return csspdf.RenderInput{
+		Assets: csspdf.Assets{
+			HTML:       string(htmlBytes),
+			CSS:        string(cssBytes),
+			Flow:       flow,
+			SourceData: sourceData,
+		},
+		PageFormat:    "A4",
+		DefaultLocale: r.locale,
+		Now:           r.now,
+	}, nil
+}
+
+func (r *PDFRenderer) readTemplateAsset(name string) ([]byte, error) {
+	if r.overrideDir != "" {
+		root, err := os.OpenRoot(r.overrideDir)
+		if err == nil {
+			defer func() { _ = root.Close() }()
+			if data, readErr := root.ReadFile(name); readErr == nil {
+				return data, nil
+			}
+		}
+	}
+	data, err := embeddedTemplates.ReadFile(path.Join(templateDir, name))
+	if err != nil {
+		return nil, fmt.Errorf("read template %q: %w", name, err)
+	}
+	return data, nil
+}
+
+// BuildDeliveryNotePayload converts domain entities into template source data for [DocDeliveryNote].
+func BuildDeliveryNotePayload(
+	c domain.Consignment,
+	recipient domain.Address,
+	items []domain.DocumentItem,
+	serialsByItemGUID map[string][]domain.DocumentItemSerialNumber,
+) map[string]any {
+	rows := make([]map[string]any, 0, len(items))
+	for _, it := range items {
+		snList := serialsByItemGUID[it.GUID]
+		snCodes := make([]string, 0, len(snList))
+		for _, sn := range snList {
+			snCodes = append(snCodes, sn.SerialNumber)
+		}
+		rows = append(rows, map[string]any{
+			"ItemNumber":   it.ItemNumber.String(),
+			"Part":         it.Part,
+			keyDescription: it.Description1,
+			"Quantity":     it.Quantity.String(),
+			"QuantityUnit": it.QuantityUnit,
+			"Serials":      strings.Join(snCodes, ", "),
+		})
+	}
+	return map[string]any{
+		keyConsignmentNumber:  c.ConsignmentNumber,
+		keyCompany:            c.Company,
+		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+		keyState:              string(c.State),
+		keyDestinationCountry: c.DestinationCountry,
+		"RecipientName":       recipient.Name1,
+		"RecipientAddress":    formatAddressLine(recipient),
+		"Items":               rows,
+	}
+}
+
+// BuildPackingListPayload converts domain entities into template source data for [DocPackingList].
+func BuildPackingListPayload(
+	c domain.Consignment,
+	nodes []domain.Packing,
+	dataByPackingGUID map[string][]domain.PackingData,
+) (map[string]any, error) {
+	rows := make([]map[string]any, 0, len(nodes))
+	var totalWeight domain.Decimal
+	for _, n := range nodes {
+		var addErr error
+		totalWeight, addErr = totalWeight.Add(n.GrossWeight)
+		if addErr != nil {
+			return nil, fmt.Errorf("sum packing gross weight: %w", addErr)
+		}
+		pdList := dataByPackingGUID[n.GUID]
+		trackParts := make([]string, 0, len(pdList))
+		for _, pd := range pdList {
+			if pd.TrackingNumber != "" {
+				trackParts = append(trackParts, pd.TrackingNumber)
+			} else if pd.NVE != "" {
+				trackParts = append(trackParts, pd.NVE)
+			}
+		}
+		rows = append(rows, map[string]any{
+			"Level":        n.Level,
+			"Numeration":   n.Numeration,
+			"PackingCode":  n.PackingCode,
+			keyDescription: n.Description,
+			"Count":        n.Count,
+			"GrossWeight":  n.GrossWeight.String(),
+			"Tracking":     strings.Join(trackParts, ", "),
+		})
+	}
+	return map[string]any{
+		keyConsignmentNumber:  c.ConsignmentNumber,
+		keyCompany:            c.Company,
+		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+		keyDestinationCountry: c.DestinationCountry,
+		"PackageCount":        len(nodes),
+		"Packages":            rows,
+		"TotalGrossWeight":    totalWeight.String(),
+	}, nil
+}
+
+// InvoiceLine represents a priced line item for [DocCommercialInvoice].
+type InvoiceLine struct {
+	ItemNumber    domain.Decimal
+	Part          string
+	Description   string
+	CommodityCode string
+	Quantity      domain.Decimal
+	UnitPrice     domain.Decimal
+}
+
+// BuildCommercialInvoicePayload converts consignment & priced lines into template source data for [DocCommercialInvoice].
+func BuildCommercialInvoicePayload(
+	c domain.Consignment,
+	recipient domain.Address,
+	currency string,
+	lines []InvoiceLine,
+) (map[string]any, error) {
+	rows := make([]map[string]any, 0, len(lines))
+	var grandTotal domain.Decimal
+	for _, l := range lines {
+		lt, err := l.Quantity.Mul(l.UnitPrice)
+		if err != nil {
+			return nil, fmt.Errorf("invoice line %q total: %w", l.Part, err)
+		}
+		grandTotal, err = grandTotal.Add(lt)
+		if err != nil {
+			return nil, fmt.Errorf("invoice grand total: %w", err)
+		}
+		rows = append(rows, map[string]any{
+			"ItemNumber":    l.ItemNumber.String(),
+			"Part":          l.Part,
+			keyDescription:  l.Description,
+			"CommodityCode": l.CommodityCode,
+			"Quantity":      l.Quantity.String(),
+			"UnitPrice":     l.UnitPrice.String(),
+			"LineTotal":     lt.String(),
+		})
+	}
+	return map[string]any{
+		keyConsignmentNumber: c.ConsignmentNumber,
+		keyCompany:           c.Company,
+		keyConsignmentDate:   c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+		"RecipientName":      recipient.Name1,
+		"RecipientAddress":   formatAddressLine(recipient),
+		keyCustomerVAT:       c.CustomerVATNumber,
+		"TradeCountry":       c.TradeCountry,
+		"Currency":           currency,
+		"Lines":              rows,
+		"TotalAmount":        grandTotal.String(),
+	}, nil
+}
+
+// BuildConsignmentManifestPayload converts a slice of consignments into template data for [DocConsignmentManifest].
+func BuildConsignmentManifestPayload(company string, generatedAt time.Time, list []domain.Consignment) map[string]any {
+	rows := make([]map[string]any, 0, len(list))
+	for _, c := range list {
+		rows = append(rows, map[string]any{
+			"ID":                  c.ID,
+			keyConsignmentNumber:  c.ConsignmentNumber,
+			keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+			keyState:              string(c.State),
+			keyDestinationCountry: c.DestinationCountry,
+			keyCustomerVAT:        c.CustomerVATNumber,
+			"DocumentCount":       c.DocumentCount,
+		})
+	}
+	return map[string]any{
+		keyCompany:      company,
+		"GeneratedDate": generatedAt.UTC().Format(dateDisplayLayout),
+		"Count":         len(list),
+		"Consignments":  rows,
+	}
+}
+
+// BuildPrefCalcBOMPayload converts an [domain.OriginRollup] into template source data for [DocPrefCalcBOM].
+func BuildPrefCalcBOMPayload(rollup domain.OriginRollup) map[string]any {
+	groups := make([]map[string]any, 0, len(rollup.Groups))
+	for _, g := range rollup.Groups {
+		groups = append(groups, map[string]any{
+			"CommodityCode": g.CommodityCode,
+			"LineCount":     g.LineCount,
+			"TotalValue":    g.TotalValue.String(),
+			"SharePercent":  g.SharePercent.String(),
+		})
+	}
+	return map[string]any{
+		"PartID":     rollup.PartID,
+		"PartCode":   rollup.PartCode,
+		"TotalValue": rollup.TotalValue.String(),
+		"Groups":     groups,
+	}
+}
+
+func formatAddressLine(a domain.Address) string {
+	parts := make([]string, 0, 3)
+	street := strings.TrimSpace(strings.TrimSpace(a.Street1) + " " + strings.TrimSpace(a.HouseNumber))
+	if street != "" {
+		parts = append(parts, street)
+	}
+	cityLine := strings.TrimSpace(strings.TrimSpace(a.Zip) + " " + strings.TrimSpace(a.City))
+	if cityLine != "" {
+		parts = append(parts, cityLine)
+	}
+	return strings.Join(parts, ", ")
+}
