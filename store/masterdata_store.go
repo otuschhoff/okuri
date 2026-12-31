@@ -165,6 +165,7 @@ func (s *MasterDataStore) queryFirstAddress(ctx context.Context, query string, a
 	}
 	defer func() { _ = rows.Close() }()
 	if !rows.Next() {
+		_ = rows.Err()
 		return domain.Address{}, false
 	}
 	var a domain.Address
@@ -173,6 +174,9 @@ func (s *MasterDataStore) queryFirstAddress(ctx context.Context, query string, a
 		&a.ID, &a.GUID, &a.OwnerGUID, &a.Type, &a.Order, &a.Company, &a.OwnerID,
 		&a.FirstName, &a.Name1, &a.Name2, &a.Name3, &a.Street1, &a.Street2, &a.HouseNumber, &a.Zip, &a.City,
 	); scanErr != nil {
+		return domain.Address{}, false
+	}
+	if rows.Err() != nil {
 		return domain.Address{}, false
 	}
 	return a, true
