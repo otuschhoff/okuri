@@ -17,10 +17,10 @@
     style="background: var(--bg-main); border-color: var(--border-color);"
   >
     <div class="mb-6 flex items-center justify-between">
-      <div class="flex items-center gap-3">
-        <OkuriLogo size={42} />
+      <div class="flex items-center gap-3.5">
+        <OkuriLogo size={56} />
         <div>
-          <h1 class="text-xl font-bold tracking-tight">okuri</h1>
+          <h1 class="text-2xl font-bold tracking-tight">okuri</h1>
           <p class="text-xs" style="color: var(--text-muted);">送り · Dispatch, Packing &amp; Carrier Bridge</p>
         </div>
       </div>

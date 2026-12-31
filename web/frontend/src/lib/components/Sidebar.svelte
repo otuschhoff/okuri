@@ -71,10 +71,10 @@
     class="flex items-center justify-between border-b px-4 py-3.5"
     style="border-color: var(--border-color);"
   >
-    <div class="flex items-center gap-2.5">
-      <OkuriLogo size={30} />
+    <div class="flex items-center gap-3">
+      <OkuriLogo size={44} />
       <div>
-        <div class="text-sm font-bold tracking-tight">okuri</div>
+        <div class="text-base font-bold tracking-tight">okuri</div>
         <div class="text-[11px]" style="color: var(--text-muted);">送り · Dispatch &amp; Shipping</div>
       </div>
     </div>
