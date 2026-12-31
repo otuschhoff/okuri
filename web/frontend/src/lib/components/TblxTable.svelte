@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { type GUIAlign, type GUITablePayload, type GUITone } from '../tblx';
+  import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
   import StatusBadge from './StatusBadge.svelte';
+  import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
   interface Props {
     payload: GUITablePayload;
@@ -30,7 +32,7 @@
   const VIRTUAL_THRESHOLD = 80;
 
   let query = $state('');
-  let colFilters = $state<Record<string, string>>({});
+  let colFilters = $state<Record<string, ColumnFilterState>>({});
   let sortKey = $state('');
   let sortDir = $state<'asc' | 'desc'>('asc');
   let showColMenu = $state(false);
@@ -97,18 +99,33 @@
 
   const visibleColumns = $derived(orderedColumns.filter((c) => !hiddenCols.includes(c.col.key)));
 
+  const distinctByCol = $derived.by(() => {
+    const rows = payload.rows ?? [];
+    const map: Record<string, DistinctOption[]> = {};
+    for (const { col, origIdx } of visibleColumns) {
+      const counts = new Map<string, number>();
+      for (const r of rows) {
+        const val = r[origIdx] ?? '';
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+      map[col.key] = [...counts.entries()]
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+    }
+    return map;
+  });
+
   const visibleRowIndices = $derived.by(() => {
     const rows = payload.rows ?? [];
-    const q = query.trim().toLowerCase();
+    const q = query.trim();
     const indices: number[] = [];
 
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
-      if (q && !row.some((cell) => cell.toLowerCase().includes(q))) continue;
+      if (q && !row.some((cell) => matchesWildcard(cell, q))) continue;
       let colMatch = true;
       for (const { col, origIdx } of visibleColumns) {
-        const cf = (colFilters[col.key] ?? '').trim().toLowerCase();
-        if (cf && !(row[origIdx] ?? '').toLowerCase().includes(cf)) {
+        if (!matchesColumnFilter(row[origIdx] ?? '', colFilters[col.key])) {
           colMatch = false;
           break;
         }
@@ -313,25 +330,20 @@
               onclick={() => toggleSort(item.col.key)}
               title="Click to sort; drag to reorder"
             >
-              {item.col.header}
-              {#if sortKey === item.col.key}
-                <span class="ml-1">{sortDir === 'asc' ? '▲' : '▼'}</span>
-              {/if}
-            </th>
-          {/each}
-        </tr>
-        <tr style="background: var(--bg-main); border-bottom: 1px solid var(--border-color);">
-          {#each visibleColumns as item}
-            <th class="px-2 py-1">
-              <input
-                type="search"
-                value={colFilters[item.col.key] ?? ''}
-                oninput={(e) => {
-                  colFilters = { ...colFilters, [item.col.key]: (e.currentTarget as HTMLInputElement).value };
-                }}
-                placeholder={`Filter ${item.col.header}…`}
-                class="w-full px-1.5 py-0.5 text-[11px]"
-              />
+              <span class="inline-flex items-center">
+                {item.col.header}
+                {#if sortKey === item.col.key}
+                  <span class="ml-1">{sortDir === 'asc' ? '▲' : '▼'}</span>
+                {/if}
+                <ColumnFilterPopover
+                  label={item.col.header}
+                  options={distinctByCol[item.col.key] ?? []}
+                  filter={colFilters[item.col.key] ?? { pattern: '', selected: [] }}
+                  onChange={(next) => {
+                    colFilters = { ...colFilters, [item.col.key]: next };
+                  }}
+                />
+              </span>
             </th>
           {/each}
         </tr>

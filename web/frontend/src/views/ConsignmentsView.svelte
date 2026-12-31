@@ -2,9 +2,11 @@
   import { onMount } from 'svelte';
   import { apiRequest, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
 
   interface ConsignmentDocument {
     id: number;
@@ -34,12 +36,15 @@
   ];
 
   const PREFS_KEY = 'okuri_consignments_cols_v1';
+  const PAGE_SIZE = 100;
+  const ROW_HEIGHT = 38;
+  const OVERSCAN = 10;
 
   let items = $state<Consignment[]>([]);
   let companyNames = $state<Record<string, string>>({});
   let selectedStates = $state<string[]>([]);
   let search = $state('');
-  let colFilters = $state<Record<string, string>>({});
+  let colFilters = $state<Record<string, ColumnFilterState>>({});
   let sortKey = $state<ColKey>('date');
   let sortDir = $state<'asc' | 'desc'>('desc');
   let colOrder = $state<ColKey[]>(ALL_COLS.map((c) => c.key));
@@ -47,6 +52,12 @@
   let showColMenu = $state(false);
   let dragKey = $state<ColKey | ''>('');
   let loading = $state(false);
+  let loadingMore = $state(false);
+  let hasMore = $state(true);
+  let nextOffset = $state(0);
+  let scrollTop = $state(0);
+  let viewportHeight = $state(520);
+  let sentinelEl = $state<HTMLDivElement | null>(null);
   let error = $state('');
 
   let company = $state('318');
@@ -94,19 +105,33 @@
   );
   const visibleCols = $derived(orderedCols.filter((c) => !hiddenCols.includes(c.key)));
 
+  const distinctByCol = $derived.by(() => {
+    const map: Record<string, DistinctOption[]> = {};
+    for (const col of visibleCols) {
+      const counts = new Map<string, number>();
+      for (const c of items) {
+        const val = cellText(c, col.key);
+        counts.set(val, (counts.get(val) ?? 0) + 1);
+      }
+      map[col.key] = [...counts.entries()]
+        .map(([value, count]) => ({ value, count }))
+        .sort((a, b) => b.count - a.count || a.value.localeCompare(b.value));
+    }
+    return map;
+  });
+
   const filtered = $derived.by(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim();
     const list = items.filter((c) => {
       if (selectedStates.length > 0 && !selectedStates.includes((c.state ?? '').trim().toUpperCase())) {
         return false;
       }
       if (q) {
-        const hay = `${c.consignment_number} ${cellText(c, 'company')} ${cellText(c, 'dest')} ${cellText(c, 'state')} ${cellText(c, 'date')}`.toLowerCase();
-        if (!hay.includes(q)) return false;
+        const matchedAny = visibleCols.some((col) => matchesWildcard(cellText(c, col.key), q));
+        if (!matchedAny) return false;
       }
       for (const col of visibleCols) {
-        const cf = (colFilters[col.key] ?? '').trim().toLowerCase();
-        if (cf && !cellText(c, col.key).toLowerCase().includes(cf)) return false;
+        if (!matchesColumnFilter(cellText(c, col.key), colFilters[col.key])) return false;
       }
       return true;
     });
@@ -117,6 +142,36 @@
       if (sortKey === 'docs') return (a.document_count - b.document_count) * mult;
       return cellText(a, sortKey).localeCompare(cellText(b, sortKey), undefined, { numeric: true, sensitivity: 'base' }) * mult;
     });
+  });
+
+  // Virtual row windowing keeps the browser DOM under ~45 <tr> nodes regardless of hydrated row count.
+  const virtualWindow = $derived.by(() => {
+    const total = filtered.length;
+    if (total <= 60) {
+      return { slice: filtered, padTop: 0, padBottom: 0 };
+    }
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+    const end = Math.min(total, start + visibleCount);
+    return {
+      slice: filtered.slice(start, end),
+      padTop: start * ROW_HEIGHT,
+      padBottom: Math.max(0, (total - end) * ROW_HEIGHT)
+    };
+  });
+
+  $effect(() => {
+    if (!sentinelEl || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && hasMore && !loadingMore && !loading) {
+          void loadNextPage();
+        }
+      },
+      { rootMargin: '240px' }
+    );
+    obs.observe(sentinelEl);
+    return () => obs.disconnect();
   });
 
   function persistCols(): void {
@@ -172,17 +227,43 @@
   async function load(): Promise<void> {
     loading = true;
     error = '';
+    nextOffset = 0;
+    hasMore = true;
     try {
       const [cResp, namesResp] = await Promise.all([
-        apiRequest<Consignment[]>('/api/consignments?limit=500&sort_by=date&sort_dir=desc'),
+        apiRequest<Consignment[]>(`/api/consignments?limit=${PAGE_SIZE}&offset=0&sort_by=date&sort_dir=desc`),
         apiRequest<Record<string, string>>('/api/companies').catch(() => ({}))
       ]);
       items = cResp ?? [];
       companyNames = namesResp ?? {};
+      nextOffset = items.length;
+      hasMore = items.length >= PAGE_SIZE;
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load consignments';
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadNextPage(): Promise<void> {
+    if (loadingMore || !hasMore) return;
+    loadingMore = true;
+    try {
+      const chunk = await apiRequest<Consignment[]>(
+        `/api/consignments?limit=${PAGE_SIZE}&offset=${nextOffset}&sort_by=date&sort_dir=desc`
+      );
+      const added = chunk ?? [];
+      if (added.length > 0) {
+        const seen = new Set(items.map((i) => i.id));
+        const fresh = added.filter((c) => !seen.has(c.id));
+        items = [...items, ...fresh];
+        nextOffset += added.length;
+      }
+      hasMore = added.length >= PAGE_SIZE;
+    } catch {
+      hasMore = false;
+    } finally {
+      loadingMore = false;
     }
   }
 
@@ -357,9 +438,17 @@
     </div>
   </div>
 
-  <div class="overflow-x-auto rounded-lg border" style="border-color: var(--border-color);">
+  <div
+    class="max-h-[68vh] overflow-auto rounded-lg border"
+    style="border-color: var(--border-color);"
+    onscroll={(e) => {
+      const el = e.currentTarget as HTMLDivElement;
+      scrollTop = el.scrollTop;
+      viewportHeight = el.clientHeight || 520;
+    }}
+  >
     <table class="w-full border-collapse text-left text-xs">
-      <thead>
+      <thead class="sticky top-0 z-10">
         <tr style="background: var(--bg-card); border-bottom: 1px solid var(--border-color);">
           {#each visibleCols as col}
             <th
@@ -372,36 +461,33 @@
               style="color: var(--text-muted);"
               title="Click to sort; drag to reorder"
             >
-              {col.label}
-              {#if sortKey === col.key}
-                <span class="ml-1">{sortDir === 'asc' ? '▲' : '▼'}</span>
-              {/if}
+              <span class="inline-flex items-center">
+                {col.label}
+                {#if sortKey === col.key}
+                  <span class="ml-1">{sortDir === 'asc' ? '▲' : '▼'}</span>
+                {/if}
+                <ColumnFilterPopover
+                  label={col.label}
+                  options={distinctByCol[col.key] ?? []}
+                  filter={colFilters[col.key] ?? { pattern: '', selected: [] }}
+                  onChange={(next) => {
+                    colFilters = { ...colFilters, [col.key]: next };
+                  }}
+                />
+              </span>
             </th>
           {/each}
           <th class="px-3 py-2 font-semibold uppercase" style="color: var(--text-muted);">Actions</th>
         </tr>
-        <tr style="background: var(--bg-main); border-bottom: 1px solid var(--border-color);">
-          {#each visibleCols as col}
-            <th class="px-2 py-1">
-              <input
-                type="search"
-                value={colFilters[col.key] ?? ''}
-                oninput={(e) => {
-                  colFilters = { ...colFilters, [col.key]: (e.currentTarget as HTMLInputElement).value };
-                }}
-                placeholder={`Filter ${col.label}…`}
-                class="w-full px-1.5 py-0.5 text-[11px]"
-              />
-            </th>
-          {/each}
-          <th></th>
-        </tr>
       </thead>
       <tbody>
-        {#each filtered as c}
-          <tr class="border-b" style="border-color: var(--border-color);">
+        {#if virtualWindow.padTop > 0}
+          <tr aria-hidden="true"><td colspan={visibleCols.length + 1} style={`height: ${virtualWindow.padTop}px; padding: 0; border: 0;`}></td></tr>
+        {/if}
+        {#each virtualWindow.slice as c}
+          <tr class="border-b" style="border-color: var(--border-color); height: {ROW_HEIGHT}px;">
             {#each visibleCols as col}
-              <td class="px-3 py-2 {col.key === 'number' || col.key === 'date' ? 'font-mono' : ''}">
+              <td class="px-3 py-1.5 whitespace-nowrap {col.key === 'number' || col.key === 'date' ? 'font-mono' : ''}">
                 {#if col.key === 'state'}
                   <StatusBadge label={formatState(c.state)} tone={stateTone(c.state)} />
                 {:else if col.key === 'number'}
@@ -411,7 +497,7 @@
                 {/if}
               </td>
             {/each}
-            <td class="px-3 py-2">
+            <td class="px-3 py-1.5 whitespace-nowrap">
               <div class="flex flex-wrap gap-1.5">
                 <button
                   type="button"
@@ -434,6 +520,9 @@
             </td>
           </tr>
         {/each}
+        {#if virtualWindow.padBottom > 0}
+          <tr aria-hidden="true"><td colspan={visibleCols.length + 1} style={`height: ${virtualWindow.padBottom}px; padding: 0; border: 0;`}></td></tr>
+        {/if}
         {#if !loading && filtered.length === 0}
           <tr>
             <td colspan={visibleCols.length + 1} class="px-3 py-8 text-center text-xs" style="color: var(--text-muted);">
@@ -443,6 +532,19 @@
         {/if}
       </tbody>
     </table>
+    {#if hasMore}
+      <div bind:this={sentinelEl} class="flex items-center justify-center py-3 text-xs" style="color: var(--text-muted);">
+        <button
+          type="button"
+          disabled={loadingMore}
+          onclick={loadNextPage}
+          class="rounded-md border px-3 py-1 font-semibold disabled:opacity-50"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+        >
+          {loadingMore ? 'Hydrating next 100 consignments…' : 'Load next 100 consignments'}
+        </button>
+      </div>
+    {/if}
   </div>
 </div>
 
