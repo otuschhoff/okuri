@@ -308,15 +308,22 @@ func (s *Syncer) saveCheckpoint(
 	return nil
 }
 
+func quoteSourceTable(d db.Dialect, tbl TableSchema) string {
+	if d == db.DialectMSSQL && strings.TrimSpace(tbl.Schema) != "" {
+		return d.QuoteIdent(tbl.Schema) + "." + d.QuoteIdent(tbl.Name)
+	}
+	return d.QuoteIdent(tbl.Name)
+}
+
 func buildFullSelectQuery(d db.Dialect, tbl TableSchema) string {
 	cols := quotedColumns(d, tbl.Columns)
-	return "SELECT " + strings.Join(cols, ", ") + " FROM " + d.QuoteIdent(tbl.Name) + orderByClause(d, tbl)
+	return "SELECT " + strings.Join(cols, ", ") + " FROM " + quoteSourceTable(d, tbl) + orderByClause(d, tbl)
 }
 
 func buildDeltaRowVersionQuery(d db.Dialect, tbl TableSchema, lastRV []byte) (string, []any) {
 	cols := quotedColumns(d, tbl.Columns)
 	rvCol := d.QuoteIdent(rowVersionName)
-	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + d.QuoteIdent(tbl.Name) +
+	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + quoteSourceTable(d, tbl) +
 		" WHERE " + rvCol + " > " + d.Placeholder(1) + " ORDER BY " + rvCol + " ASC"
 	return q, []any{lastRV}
 }
@@ -324,7 +331,7 @@ func buildDeltaRowVersionQuery(d db.Dialect, tbl TableSchema, lastRV []byte) (st
 func buildDeltaChangeTimeQuery(d db.Dialect, tbl TableSchema, lastCT string) (string, []any) {
 	cols := quotedColumns(d, tbl.Columns)
 	ctCol := d.QuoteIdent(tbl.ChangeTimeCol)
-	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + d.QuoteIdent(tbl.Name) +
+	q := "SELECT " + strings.Join(cols, ", ") + " FROM " + quoteSourceTable(d, tbl) +
 		" WHERE " + ctCol + " >= " + d.Placeholder(1) + " ORDER BY " + ctCol + " ASC"
 	return q, []any{lastCT}
 }
