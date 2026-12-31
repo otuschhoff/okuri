@@ -1,0 +1,355 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/otuschhoff/okuri/db"
+	"github.com/otuschhoff/okuri/domain"
+)
+
+const (
+	defaultBrowseLimit  = 100
+	maxBrowseLimit      = 500
+	maxSearchableCols   = 8
+	topCountryLimit     = 10
+	maxBrowseCellLength = 256
+)
+
+// TableBrowseRequest configures a paginated, read-only table browse query.
+type TableBrowseRequest struct {
+	TableName string
+	Limit     int
+	Offset    int
+	Search    string
+	SortBy    string
+	SortDir   string
+}
+
+// TableBrowsePage holds one dynamically hydrated chunk of rows from any catalog table.
+type TableBrowsePage struct {
+	TableName  string     `json:"table_name"`
+	Columns    []string   `json:"columns"`
+	Rows       [][]string `json:"rows"`
+	TotalRows  int64      `json:"total_rows"`
+	Offset     int        `json:"offset"`
+	Limit      int        `json:"limit"`
+	NextOffset int        `json:"next_offset"`
+	HasMore    bool       `json:"has_more"`
+}
+
+type tableColMeta struct {
+	name   string
+	isText bool
+}
+
+// BrowseTable streams a bounded, catalog-validated page of rows from any table in the database.
+// Table and column names are strictly validated against the live database catalog before quoting.
+func (s *MasterDataStore) BrowseTable(ctx context.Context, req TableBrowseRequest) (TableBrowsePage, error) {
+	tableName := strings.TrimSpace(req.TableName)
+	if tableName == "" {
+		return TableBrowsePage{}, domain.ErrNotFound
+	}
+	colsMeta, err := s.loadLiveTableColumns(ctx, tableName)
+	if err != nil {
+		return TableBrowsePage{}, err
+	}
+	if len(colsMeta) == 0 {
+		return TableBrowsePage{}, fmt.Errorf("%w: table %q", domain.ErrNotFound, tableName)
+	}
+
+	limit := req.Limit
+	if limit <= 0 {
+		limit = defaultBrowseLimit
+	}
+	if limit > maxBrowseLimit {
+		limit = maxBrowseLimit
+	}
+	offset := max(req.Offset, 0)
+
+	d := s.h.Dialect()
+	colNames := make([]string, len(colsMeta))
+	quotedCols := make([]string, len(colsMeta))
+	allowedSort := make(map[string]string, len(colsMeta))
+	textCols := make([]string, 0, maxSearchableCols)
+	for i, cm := range colsMeta {
+		colNames[i] = cm.name
+		q := d.QuoteIdent(cm.name)
+		quotedCols[i] = q
+		allowedSort[strings.ToLower(cm.name)] = q
+		if cm.isText && len(textCols) < maxSearchableCols {
+			textCols = append(textCols, q)
+		}
+	}
+
+	pb := paramBuilder{dialect: d}
+	whereSQL := ""
+	search := strings.TrimSpace(req.Search)
+	if search != "" && len(textCols) > 0 {
+		like := "%" + search + "%"
+		preds := make([]string, 0, len(textCols))
+		for _, tc := range textCols {
+			preds = append(preds, tc+" LIKE "+pb.add(like))
+		}
+		whereSQL = " WHERE (" + strings.Join(preds, " OR ") + ")"
+	}
+
+	quotedTable := d.QuoteIdent(tableName)
+	totalRows, err := s.countBrowseRows(ctx, tableName, quotedTable, whereSQL, pb.args)
+	if err != nil {
+		return TableBrowsePage{}, err
+	}
+
+	orderSQL := buildOrderBy(req.SortBy, req.SortDir, quotedCols[0], allowedSort)
+	// Fetch limit+1 rows so HasMore is exact without needing an extra query.
+	fetchCount := limit + 1
+	pb.args = append(pb.args, fetchCount)
+	limitIdx := len(pb.args)
+	pb.args = append(pb.args, offset)
+	offsetIdx := len(pb.args)
+
+	query := "SELECT " + strings.Join(quotedCols, ", ") + " FROM " + quotedTable + whereSQL +
+		" ORDER BY " + orderSQL + " " + d.LimitOffset(limitIdx, offsetIdx)
+
+	rows, err := s.h.Reader().QueryContext(ctx, query, pb.args...)
+	if err != nil {
+		return TableBrowsePage{}, fmt.Errorf("browse table %q: %w", tableName, err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	resultRows, hasMore, err := scanBrowseRows(rows, len(colNames), limit, tableName)
+	if err != nil {
+		return TableBrowsePage{}, err
+	}
+
+	return TableBrowsePage{
+		TableName:  tableName,
+		Columns:    colNames,
+		Rows:       resultRows,
+		TotalRows:  totalRows,
+		Offset:     offset,
+		Limit:      limit,
+		NextOffset: offset + len(resultRows),
+		HasMore:    hasMore,
+	}, nil
+}
+
+func scanBrowseRows(rows *sql.Rows, colCount, limit int, tableName string) ([][]string, bool, error) {
+	rawVals := make([]any, colCount)
+	ptrs := make([]any, colCount)
+	for i := range colCount {
+		ptrs[i] = &rawVals[i]
+	}
+
+	resultRows := make([][]string, 0, limit)
+	hasMore := false
+	for rows.Next() {
+		if scanErr := rows.Scan(ptrs...); scanErr != nil {
+			return nil, false, fmt.Errorf("scan browse row %q: %w", tableName, scanErr)
+		}
+		if len(resultRows) == limit {
+			hasMore = true
+			break
+		}
+		rowStr := make([]string, colCount)
+		for i, v := range rawVals {
+			rowStr[i] = formatBrowseCell(v)
+		}
+		resultRows = append(resultRows, rowStr)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, false, fmt.Errorf("iterate browse %q: %w", tableName, rErr)
+	}
+	return resultRows, hasMore, nil
+}
+
+func (s *MasterDataStore) loadLiveTableColumns(ctx context.Context, tableName string) ([]tableColMeta, error) {
+	if s.h.Dialect() == db.DialectMSSQL {
+		query := `SELECT c.COLUMN_NAME, c.DATA_TYPE
+			FROM INFORMATION_SCHEMA.COLUMNS c
+			JOIN sys.tables t ON t.name = c.TABLE_NAME
+			WHERE c.TABLE_NAME = @p1
+			ORDER BY c.ORDINAL_POSITION ASC`
+		rows, err := s.h.Reader().QueryContext(ctx, query, tableName)
+		if err != nil {
+			return nil, fmt.Errorf("inspect mssql columns %q: %w", tableName, err)
+		}
+		defer func() { _ = rows.Close() }()
+		var out []tableColMeta
+		for rows.Next() {
+			var name, dataType string
+			if scanErr := rows.Scan(&name, &dataType); scanErr != nil {
+				return nil, fmt.Errorf("scan mssql column %q: %w", tableName, scanErr)
+			}
+			dt := strings.ToLower(dataType)
+			isText := strings.Contains(dt, "char") || strings.Contains(dt, "text")
+			out = append(out, tableColMeta{name: name, isText: isText})
+		}
+		if rErr := rows.Err(); rErr != nil {
+			return nil, fmt.Errorf("iterate mssql columns %q: %w", tableName, rErr)
+		}
+		return out, nil
+	}
+
+	var exists string
+	err := s.h.Reader().QueryRowContext(
+		ctx,
+		`SELECT name FROM sqlite_master WHERE type='table' AND name = ?1`,
+		tableName,
+	).Scan(&exists)
+	if err != nil {
+		return nil, mapNotFound(err)
+	}
+
+	rows, err := s.h.Reader().QueryContext(ctx, "PRAGMA table_info("+db.DialectSQLite.QuoteIdent(exists)+")")
+	if err != nil {
+		return nil, fmt.Errorf("inspect sqlite columns %q: %w", tableName, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []tableColMeta
+	for rows.Next() {
+		var cid, notNull, pk int
+		var name, colType string
+		var dflt sql.NullString
+		if scanErr := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); scanErr != nil {
+			return nil, fmt.Errorf("scan sqlite column %q: %w", tableName, scanErr)
+		}
+		ct := strings.ToLower(colType)
+		isText := ct == "" || strings.Contains(ct, "text") || strings.Contains(ct, "char")
+		out = append(out, tableColMeta{name: name, isText: isText})
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate sqlite columns %q: %w", tableName, rErr)
+	}
+	return out, nil
+}
+
+func (s *MasterDataStore) countBrowseRows(
+	ctx context.Context,
+	tableName string,
+	quotedTable string,
+	whereSQL string,
+	args []any,
+) (int64, error) {
+	// For unfiltered MSSQL tables (e.g. 457k-row bForwarderRouting), sys.partitions
+	// returns the exact row count in O(1) without scanning the clustered index.
+	if s.h.Dialect() == db.DialectMSSQL && whereSQL == "" {
+		var cnt int64
+		q := `SELECT COALESCE(SUM(p.rows), 0)
+			FROM sys.tables t
+			JOIN sys.partitions p ON t.object_id = p.object_id AND p.index_id IN (0, 1)
+			WHERE t.name = @p1`
+		if err := s.h.Reader().QueryRowContext(ctx, q, tableName).Scan(&cnt); err == nil {
+			return cnt, nil
+		}
+	}
+	var cnt int64
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM "+quotedTable+whereSQL, args...).Scan(&cnt); err != nil {
+		return 0, fmt.Errorf("count rows %q: %w", tableName, err)
+	}
+	return cnt, nil
+}
+
+func formatBrowseCell(val any) string {
+	switch v := val.(type) {
+	case nil:
+		return ""
+	case string:
+		if len(v) > maxBrowseCellLength {
+			return v[:maxBrowseCellLength] + "…"
+		}
+		return v
+	case []byte:
+		if len(v) == mssqlGUIDLen {
+			var b [mssqlGUIDLen]byte
+			b[0], b[1], b[2], b[3] = v[3], v[2], v[1], v[0]
+			b[4], b[5] = v[5], v[4]
+			b[6], b[7] = v[7], v[6]
+			copy(b[8:], v[8:])
+			if u, err := uuid.FromBytes(b[:]); err == nil {
+				return u.String()
+			}
+		}
+		return "0x" + hex.EncodeToString(v)
+	case time.Time:
+		return v.UTC().Format(time.DateOnly)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	case float64:
+		return strconv.FormatFloat(v, 'f', -1, 64)
+	case bool:
+		return strconv.FormatBool(v)
+	default:
+		return fmt.Sprint(v)
+	}
+}
+
+// CountBucket represents one label/count slice in dashboard aggregate breakdowns.
+type CountBucket struct {
+	Code  string `json:"code"`
+	Name  string `json:"name,omitempty"`
+	Count int64  `json:"count"`
+}
+
+// DashboardStats holds server-aggregated consignment KPIs for instant dashboard rendering.
+type DashboardStats struct {
+	TotalConsignments int64         `json:"total_consignments"`
+	ByState           []CountBucket `json:"by_state"`
+	ByCompany         []CountBucket `json:"by_company"`
+	ByCountry         []CountBucket `json:"by_country"`
+}
+
+// GetDashboardStats computes consignment volume breakdowns via fast GROUP BY queries.
+func (s *MasterDataStore) GetDashboardStats(ctx context.Context) (DashboardStats, error) {
+	var stats DashboardStats
+	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM dConsignment`).Scan(&stats.TotalConsignments); err != nil {
+		return DashboardStats{}, fmt.Errorf("count consignments: %w", err)
+	}
+
+	byState, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment GROUP BY sState ORDER BY COUNT(*) DESC`)
+	if err != nil {
+		return DashboardStats{}, fmt.Errorf("consignments by state: %w", err)
+	}
+	stats.ByState = byState
+
+	companyNames, _ := s.ListCompanyNames(ctx)
+	byCompany, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment GROUP BY sCompany ORDER BY COUNT(*) DESC`)
+	if err != nil {
+		return DashboardStats{}, fmt.Errorf("consignments by company: %w", err)
+	}
+	for i := range byCompany {
+		if name, ok := companyNames[strings.TrimSpace(byCompany[i].Code)]; ok {
+			byCompany[i].Name = name
+		}
+	}
+	stats.ByCompany = byCompany
+
+	countryQuery := fmt.Sprintf(`SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC LIMIT %d`, topCountryLimit)
+	if s.h.Dialect() == db.DialectMSSQL {
+		countryQuery = fmt.Sprintf(`SELECT TOP %d COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC`, topCountryLimit)
+	}
+	byCountry, err := s.queryCountBuckets(ctx, countryQuery)
+	if err != nil {
+		return DashboardStats{}, fmt.Errorf("consignments by country: %w", err)
+	}
+	stats.ByCountry = byCountry
+	return stats, nil
+}
+
+func (s *MasterDataStore) queryCountBuckets(ctx context.Context, query string) ([]CountBucket, error) {
+	return queryList(ctx, s.h.Reader(), "count buckets", topCountryLimit, query, nil, func(rows *sql.Rows) (CountBucket, error) {
+		var b CountBucket
+		if err := scanNullSafe(rows, &b.Code, &b.Count); err != nil {
+			return CountBucket{}, fmt.Errorf("scan: %w", err)
+		}
+		b.Code = strings.TrimSpace(b.Code)
+		return b, nil
+	})
+}

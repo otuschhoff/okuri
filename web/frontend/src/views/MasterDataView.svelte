@@ -4,17 +4,45 @@
   import type { GUITablePayload } from '../lib/tblx';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
-  type MasterTab = 'overview' | 'addresses' | 'commodities';
+  interface BrowseResponse {
+    table: GUITablePayload;
+    total_rows: number;
+    offset: number;
+    next_offset: number;
+    has_more: boolean;
+  }
+
+  type MasterTab = 'overview' | 'browser' | 'addresses' | 'commodities';
   let tab = $state<MasterTab>('overview');
   let query = $state('');
   let table = $state<GUITablePayload | null>(null);
   let error = $state('');
 
+  // Dynamic infinite-scroll state for the live Table Browser.
+  let activeTableName = $state('');
+  let totalRows = $state<number | undefined>(undefined);
+  let nextOffset = $state(0);
+  let hasMore = $state(false);
+  let loadingMore = $state(false);
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeAbort: AbortController | null = null;
+
   async function load(): Promise<void> {
     error = '';
+    totalRows = undefined;
+    hasMore = false;
+    nextOffset = 0;
+
+    if (tab === 'browser') {
+      if (activeTableName) {
+        await browseTable(activeTableName, true);
+      }
+      return;
+    }
+
     const endpoint =
       tab === 'overview'
-        ? '/api/tables/overview?format=tblx&limit=100'
+        ? '/api/tables/overview?format=tblx&limit=200'
         : tab === 'addresses'
           ? `/api/addresses?format=tblx&limit=200&search=${encodeURIComponent(query)}`
           : `/api/commodity-codes/${encodeURIComponent(query.trim() || '8542')}?format=tblx`;
@@ -26,16 +54,83 @@
     }
   }
 
+  async function browseTable(name: string, reset: boolean): Promise<void> {
+    if (!name.trim()) return;
+    if (reset) {
+      activeAbort?.abort();
+      activeAbort = new AbortController();
+      nextOffset = 0;
+      hasMore = false;
+      table = null;
+    }
+    loadingMore = true;
+    error = '';
+    const offset = reset ? 0 : nextOffset;
+    const qs = new URLSearchParams({
+      format: 'tblx',
+      limit: '100',
+      offset: String(offset)
+    });
+    if (query.trim()) {
+      qs.set('q', query.trim());
+    }
+    try {
+      const resp = await apiRequest<BrowseResponse>(
+        `/api/tables/${encodeURIComponent(name)}/rows?${qs.toString()}`,
+        { signal: activeAbort?.signal }
+      );
+      totalRows = resp.total_rows;
+      nextOffset = resp.next_offset;
+      hasMore = resp.has_more;
+      if (reset || !table) {
+        table = resp.table;
+      } else {
+        const merged = [...(table.rows ?? []), ...(resp.table.rows ?? [])];
+        table = {
+          ...table,
+          rows: merged,
+          stats: { totalRows: merged.length }
+        };
+      }
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') return;
+      error = e instanceof Error ? e.message : `Failed to browse table ${name}`;
+    } finally {
+      loadingMore = false;
+    }
+  }
+
+  function openTableFromOverview(_rowIdx: number, row: string[]): void {
+    const name = row[0]?.trim();
+    if (!name) return;
+    activeTableName = name;
+    query = '';
+    tab = 'browser';
+    void browseTable(name, true);
+  }
+
+  function onSearchInput(): void {
+    if (tab !== 'browser' || !activeTableName) return;
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      void browseTable(activeTableName, true);
+    }, 250);
+  }
+
   onMount(() => {
     void load();
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      activeAbort?.abort();
+    };
   });
 </script>
 
 <div class="space-y-4">
   <div>
-    <h1 class="text-xl font-bold">Master Data</h1>
+    <h1 class="text-xl font-bold">Master Data &amp; Database Explorer</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Browse bAddress and bCommodityCodeSOVA projections rendered via tblx.
+      Click any table in DB Content Overview to browse it live with virtual scrolling &amp; dynamic scroll hydration.
     </p>
   </div>
 
@@ -55,11 +150,31 @@
         {t === 'overview' ? 'DB Content Overview' : t}
       </button>
     {/each}
+    {#if activeTableName}
+      <button
+        type="button"
+        onclick={() => {
+          tab = 'browser';
+          void browseTable(activeTableName, true);
+        }}
+        class="rounded-md border px-3 py-1.5 text-xs font-semibold font-mono"
+        style={tab === 'browser'
+          ? 'background: var(--accent-strong); border-color: var(--accent-strong); color: #ffffff;'
+          : 'background: var(--bg-card); border-color: var(--border-color);'}
+      >
+        Table: {activeTableName}
+      </button>
+    {/if}
     <input
       type="search"
       bind:value={query}
-      placeholder={tab === 'addresses' ? 'Search address…' : 'Commodity code prefix…'}
-      class="ml-auto w-56"
+      oninput={onSearchInput}
+      placeholder={tab === 'browser'
+        ? `Server-side search ${activeTableName}…`
+        : tab === 'addresses'
+          ? 'Search address…'
+          : 'Commodity code prefix…'}
+      class="ml-auto w-64"
       onkeydown={(e) => e.key === 'Enter' && load()}
     />
     <button
@@ -79,6 +194,13 @@
   {/if}
 
   {#if table}
-    <TblxTable payload={table} />
+    <TblxTable
+      payload={table}
+      totalEstimate={tab === 'browser' ? totalRows : undefined}
+      hasMore={tab === 'browser' ? hasMore : false}
+      loadingMore={loadingMore}
+      onLoadMore={tab === 'browser' ? () => void browseTable(activeTableName, false) : undefined}
+      onRowClick={tab === 'overview' ? openTableFromOverview : undefined}
+    />
   {/if}
 </div>

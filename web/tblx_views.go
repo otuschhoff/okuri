@@ -14,7 +14,10 @@ import (
 	"github.com/otuschhoff/okuri/store"
 )
 
-const tblxFooterTotal = "Total"
+const (
+	tblxFooterTotal = "Total"
+	tblxColTable    = "table"
+)
 
 func wantsTblx(r *http.Request) bool {
 	return r.URL.Query().Get("format") == "tblx"
@@ -138,7 +141,7 @@ func buildVerifyReportTable(report migrate.VerifyReport) guimodel.Payload {
 	return guimodel.PayloadFor(tblx.Table{
 		Title: "Migration Verification Report",
 		Columns: []tblx.Column{
-			{Key: "table", Header: "Table", Kind: tblx.KindText},
+			{Key: tblxColTable, Header: "Table", Kind: tblx.KindText},
 			{Key: "source_rows", Header: "Source Rows", Kind: tblx.KindNumber},
 			{Key: "target_rows", Header: "Target Rows", Kind: tblx.KindNumber},
 			{Key: "status", Header: "Status", Kind: tblx.KindStatus},
@@ -153,6 +156,26 @@ func buildVerifyReportTable(report migrate.VerifyReport) guimodel.Payload {
 	})
 }
 
+func buildBrowseTablePayload(page store.TableBrowsePage) guimodel.Payload {
+	cols := make([]tblx.Column, len(page.Columns))
+	for i, name := range page.Columns {
+		cols[i] = tblx.Column{Key: name, Header: name, Kind: tblx.KindText}
+	}
+	rows := make([]tblx.Row, len(page.Rows))
+	for i, r := range page.Rows {
+		row := make(tblx.Row, len(r))
+		for j, cell := range r {
+			row[j] = cell
+		}
+		rows[i] = row
+	}
+	return guimodel.PayloadFor(tblx.Table{
+		Title:   page.TableName,
+		Columns: cols,
+		Rows:    rows,
+	})
+}
+
 func buildPopulatedTablesTable(tables []store.TableRowCount) guimodel.Payload {
 	rows := make([]tblx.Row, 0, len(tables))
 	var total int64
@@ -163,7 +186,7 @@ func buildPopulatedTablesTable(tables []store.TableRowCount) guimodel.Payload {
 	return guimodel.PayloadFor(tblx.Table{
 		Title: "Database Content Overview (Populated Tables)",
 		Columns: []tblx.Column{
-			{Key: "table", Header: "Table", Kind: tblx.KindText},
+			{Key: tblxColTable, Header: "Table", Kind: tblx.KindText},
 			{Key: "rows", Header: "Rows", Kind: tblx.KindNumber},
 		},
 		Rows:   rows,

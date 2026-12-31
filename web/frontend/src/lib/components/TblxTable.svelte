@@ -7,9 +7,27 @@
     payload: GUITablePayload;
     searchable?: boolean;
     emptyMessage?: string;
+    totalEstimate?: number;
+    hasMore?: boolean;
+    loadingMore?: boolean;
+    onLoadMore?: () => void;
+    onRowClick?: (rowIndex: number, row: string[]) => void;
   }
 
-  let { payload, searchable = true, emptyMessage = 'No records returned.' }: Props = $props();
+  let {
+    payload,
+    searchable = true,
+    emptyMessage = 'No records returned.',
+    totalEstimate,
+    hasMore = false,
+    loadingMore = false,
+    onLoadMore,
+    onRowClick
+  }: Props = $props();
+
+  const ROW_HEIGHT = 33;
+  const OVERSCAN = 12;
+  const VIRTUAL_THRESHOLD = 80;
 
   let query = $state('');
   let colFilters = $state<Record<string, string>>({});
@@ -19,8 +37,25 @@
   let colOrder = $state<string[]>([]);
   let hiddenCols = $state<string[]>([]);
   let dragKey = $state('');
+  let scrollTop = $state(0);
+  let viewportHeight = $state(520);
+  let sentinelEl = $state<HTMLDivElement | null>(null);
 
   const storageKey = $derived(`okuri_tblx_prefs_${payload.title}`);
+
+  $effect(() => {
+    if (!sentinelEl || !onLoadMore || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && hasMore && !loadingMore) {
+          onLoadMore();
+        }
+      },
+      { rootMargin: '200px' }
+    );
+    obs.observe(sentinelEl);
+    return () => obs.disconnect();
+  });
 
   $effect(() => {
     const keys = payload.columns.map((c) => c.key);
@@ -101,6 +136,21 @@
     return indices;
   });
 
+  const virtualWindow = $derived.by(() => {
+    const total = visibleRowIndices.length;
+    if (total <= VIRTUAL_THRESHOLD) {
+      return { slice: visibleRowIndices, padTop: 0, padBottom: 0 };
+    }
+    const start = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN);
+    const visibleCount = Math.ceil(viewportHeight / ROW_HEIGHT) + OVERSCAN * 2;
+    const end = Math.min(total, start + visibleCount);
+    return {
+      slice: visibleRowIndices.slice(start, end),
+      padTop: start * ROW_HEIGHT,
+      padBottom: Math.max(0, (total - end) * ROW_HEIGHT)
+    };
+  });
+
   function toggleSort(key: string): void {
     if (sortKey === key) {
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
@@ -176,7 +226,7 @@
         class="rounded-full px-2 py-0.5 text-[11px] font-medium"
         style="background: var(--bg-card); color: var(--text-muted);"
       >
-        {visibleRowIndices.length} / {payload.stats.totalRows}
+        {visibleRowIndices.length.toLocaleString()} / {(totalEstimate ?? payload.stats.totalRows).toLocaleString()}
       </span>
     </div>
     <div class="relative flex items-center gap-2">
@@ -241,9 +291,16 @@
     </div>
   </div>
 
-  <div class="overflow-x-auto">
+  <div
+    class="max-h-[66vh] overflow-auto"
+    onscroll={(e) => {
+      const el = e.currentTarget as HTMLDivElement;
+      scrollTop = el.scrollTop;
+      viewportHeight = el.clientHeight || 520;
+    }}
+  >
     <table class="w-full border-collapse text-xs">
-      <thead>
+      <thead class="sticky top-0 z-10">
         <tr style="background: var(--bg-card); border-bottom: 1px solid var(--border-color);">
           {#each visibleColumns as item}
             <th
@@ -280,11 +337,18 @@
         </tr>
       </thead>
       <tbody>
-        {#each visibleRowIndices as rowIdx}
-          <tr class="border-b" style="border-color: var(--border-color);">
+        {#if virtualWindow.padTop > 0}
+          <tr aria-hidden="true"><td colspan={Math.max(visibleColumns.length, 1)} style={`height: ${virtualWindow.padTop}px; padding: 0; border: 0;`}></td></tr>
+        {/if}
+        {#each virtualWindow.slice as rowIdx}
+          <tr
+            class="border-b transition-colors {onRowClick ? 'cursor-pointer hover:opacity-85' : ''}"
+            style="border-color: var(--border-color); height: {ROW_HEIGHT}px;"
+            onclick={() => onRowClick?.(rowIdx, payload.rows?.[rowIdx] ?? [])}
+          >
             {#each visibleColumns as item}
               <td
-                class="px-3 py-2 {alignClass(item.col.align)} {item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono' : ''}"
+                class="px-3 py-1.5 whitespace-nowrap {alignClass(item.col.align)} {item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono' : ''}"
                 style={cellTone(rowIdx, item.origIdx) === 'muted' ? 'color: var(--text-muted);' : ''}
               >
                 {#if item.col.kind === 'status' && cellTone(rowIdx, item.origIdx)}
@@ -298,6 +362,9 @@
             {/each}
           </tr>
         {/each}
+        {#if virtualWindow.padBottom > 0}
+          <tr aria-hidden="true"><td colspan={Math.max(visibleColumns.length, 1)} style={`height: ${virtualWindow.padBottom}px; padding: 0; border: 0;`}></td></tr>
+        {/if}
         {#if visibleRowIndices.length === 0}
           <tr>
             <td
@@ -322,5 +389,18 @@
         </tfoot>
       {/if}
     </table>
+    {#if hasMore && onLoadMore}
+      <div bind:this={sentinelEl} class="flex items-center justify-center py-3 text-xs" style="color: var(--text-muted);">
+        <button
+          type="button"
+          disabled={loadingMore}
+          onclick={onLoadMore}
+          class="rounded-md border px-3 py-1 font-semibold disabled:opacity-50"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+        >
+          {loadingMore ? 'Hydrating next rows…' : 'Load more rows'}
+        </button>
+      </div>
+    {/if}
   </div>
 </div>

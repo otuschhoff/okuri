@@ -12,8 +12,10 @@ import (
 )
 
 func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/dashboard/stats", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardStats)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
+	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
 	mux.Handle("GET /api/addresses", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAddresses)))
 	mux.Handle("POST /api/addresses", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateAddress)))
 	mux.Handle("GET /api/parts/{company}/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetPart)))
@@ -24,6 +26,44 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/routing", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateRouting)))
 	mux.Handle("GET /api/zone-costs/resolve", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleResolveZoneCost)))
 	mux.Handle("POST /api/zone-costs", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateZoneCost)))
+}
+
+func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.deps.MasterData.GetDashboardStats(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleBrowseTable(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	page, err := s.deps.MasterData.BrowseTable(r.Context(), store.TableBrowseRequest{
+		TableName: r.PathValue("name"),
+		Limit:     limit,
+		Offset:    offset,
+		Search:    q.Get("q"),
+		SortBy:    q.Get("sort_by"),
+		SortDir:   q.Get("sort_dir"),
+	})
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, map[string]any{
+			tblxColTable:  buildBrowseTablePayload(page),
+			"total_rows":  page.TotalRows,
+			"offset":      page.Offset,
+			"next_offset": page.NextOffset,
+			"has_more":    page.HasMore,
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
 }
 
 func (s *Server) handleListCompanies(w http.ResponseWriter, r *http.Request) {

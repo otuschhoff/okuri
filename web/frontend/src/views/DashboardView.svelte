@@ -1,27 +1,42 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { apiRequest, type Consignment, type CarrierEvent } from '../lib/api';
+  import { apiRequest, type CarrierEvent } from '../lib/api';
+  import { formatCountry, formatState } from '../lib/labels';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
-  let consignments = $state<Consignment[]>([]);
+  interface CountBucket {
+    code: string;
+    name?: string;
+    count: number;
+  }
+
+  interface DashboardStats {
+    total_consignments: number;
+    by_state: CountBucket[];
+    by_company: CountBucket[];
+    by_country: CountBucket[];
+  }
+
+  let stats = $state<DashboardStats | null>(null);
   let carrierEvents = $state<CarrierEvent[]>([]);
   let sseMessages = $state<string[]>([]);
   let loading = $state(true);
   let error = $state('');
 
-  const openCount = $derived(consignments.filter((c) => c.state === 'O').length);
-  const readyCount = $derived(consignments.filter((c) => c.state === 'R').length);
-  const shippedCount = $derived(consignments.filter((c) => c.state === 'S').length);
+  function pct(count: number, total: number): number {
+    if (total <= 0) return 0;
+    return Math.min(100, Math.round((count / total) * 100));
+  }
 
   async function load(): Promise<void> {
     loading = true;
     error = '';
     try {
-      const [cResp, evResp] = await Promise.all([
-        apiRequest<Consignment[]>('/api/consignments?limit=50'),
+      const [sResp, evResp] = await Promise.all([
+        apiRequest<DashboardStats>('/api/dashboard/stats'),
         apiRequest<CarrierEvent[]>('/api/carrier/events?limit=20')
       ]);
-      consignments = cResp ?? [];
+      stats = sResp;
       carrierEvents = evResp ?? [];
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load dashboard';
@@ -47,7 +62,7 @@
     <div>
       <h1 class="text-xl font-bold">Operations Dashboard</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Real-time consignment status, carrier dispatch events, and live SSE stream.
+        Live SQL aggregates across all consignments, carrier dispatch events, and SSE stream.
       </p>
     </div>
     <button
@@ -68,22 +83,71 @@
 
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-4">
     <div class="okuri-card rounded-xl p-4">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">Total Loaded</div>
-      <div class="mt-1 text-2xl font-bold">{loading ? '…' : consignments.length}</div>
+      <div class="text-xs font-medium" style="color: var(--text-muted);">Total Consignments</div>
+      <div class="mt-1 text-2xl font-bold">{loading ? '…' : (stats?.total_consignments ?? 0).toLocaleString()}</div>
     </div>
-    <div class="okuri-card rounded-xl p-4">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">Open (O)</div>
-      <div class="mt-1 text-2xl font-bold">{loading ? '…' : openCount}</div>
-    </div>
-    <div class="okuri-card rounded-xl p-4">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">Ready (R)</div>
-      <div class="mt-1 text-2xl font-bold">{loading ? '…' : readyCount}</div>
-    </div>
-    <div class="okuri-card rounded-xl p-4">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">Shipped (S)</div>
-      <div class="mt-1 text-2xl font-bold">{loading ? '…' : shippedCount}</div>
-    </div>
+    {#each (stats?.by_state ?? []).slice(0, 3) as st}
+      <div class="okuri-card rounded-xl p-4">
+        <div class="text-xs font-medium" style="color: var(--text-muted);">{formatState(st.code)}</div>
+        <div class="mt-1 text-2xl font-bold">{st.count.toLocaleString()}</div>
+      </div>
+    {/each}
   </div>
+
+  {#if stats}
+    <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      <section class="okuri-surface rounded-xl p-4">
+        <h2 class="mb-3 text-sm font-bold">By State</h2>
+        <div class="space-y-2 text-xs">
+          {#each stats.by_state as b}
+            <div>
+              <div class="mb-0.5 flex justify-between">
+                <span>{formatState(b.code)}</span>
+                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent-strong);"></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+
+      <section class="okuri-surface rounded-xl p-4">
+        <h2 class="mb-3 text-sm font-bold">By Company</h2>
+        <div class="space-y-2 text-xs">
+          {#each stats.by_company as b}
+            <div>
+              <div class="mb-0.5 flex justify-between gap-2">
+                <span class="truncate">{b.name ? `${b.name} (${b.code})` : b.code}</span>
+                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent);"></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+
+      <section class="okuri-surface rounded-xl p-4">
+        <h2 class="mb-3 text-sm font-bold">Top Destinations</h2>
+        <div class="space-y-2 text-xs">
+          {#each stats.by_country.slice(0, 8) as b}
+            <div>
+              <div class="mb-0.5 flex justify-between gap-2">
+                <span class="truncate">{formatCountry(b.code)}</span>
+                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+              </div>
+              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--status-ok-fg);"></div>
+              </div>
+            </div>
+          {/each}
+        </div>
+      </section>
+    </div>
+  {/if}
 
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <section class="okuri-surface rounded-xl p-4">
