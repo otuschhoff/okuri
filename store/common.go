@@ -304,6 +304,8 @@ func scanNullSafe(rs rowScanner, dest ...any) error {
 			wrapped[i] = &nullStr{dst: p}
 		case *int:
 			wrapped[i] = &nullInt{dst: p}
+		case *int64:
+			wrapped[i] = &nullInt64{dst: p}
 		case *int16:
 			wrapped[i] = &nullInt16{dst: p}
 		case *bool:
@@ -383,6 +385,38 @@ func (n *nullInt16) Scan(src any) error {
 		return err
 	}
 	*n.dst = int16(tmp) //nolint:gosec // G115: legacy SQL SMALLINT column fits int16
+	return nil
+}
+
+type nullInt64 struct{ dst *int64 }
+
+func (n *nullInt64) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*n.dst = 0
+	case int64:
+		*n.dst = v
+	case int32:
+		*n.dst = int64(v)
+	case int16:
+		*n.dst = int64(v)
+	case uint8:
+		*n.dst = int64(v)
+	case []byte:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(string(v)), 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse int64: %w", err)
+		}
+		*n.dst = parsed
+	case string:
+		parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		if err != nil {
+			return fmt.Errorf("parse int64: %w", err)
+		}
+		*n.dst = parsed
+	default:
+		return fmt.Errorf("unsupported int64 scan type %T", src)
+	}
 	return nil
 }
 

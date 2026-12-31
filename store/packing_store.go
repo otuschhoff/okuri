@@ -62,7 +62,7 @@ func (s *PackingStore) ListPackingByOwner(ctx context.Context, ownerGUID string)
 		var p domain.Packing
 		var insT, chgT sqlTime
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&p.GUID, &p.Company, &p.OwnerGUID, &p.ParentGUID, &p.Level, &p.PackingCode, &p.Numeration, &p.IsPart,
 			&p.Quantity, &p.Count, &p.GrossWeight, &p.ContentID, &p.ContentCode, &p.QuantityUnit, &p.Description,
 			&p.Audit.InsertUser, &insT, &p.Audit.Changed, &p.Audit.ChangeUser, &chgT, &rv,
@@ -158,7 +158,7 @@ func (s *PackingStore) ListPackingData(ctx context.Context, packingGUID string) 
 		var pd domain.PackingData
 		var insT, chgT sqlTime
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&pd.Identification, &pd.GUID, &pd.PackingGUID, &pd.NVE, &pd.Label, &pd.TrackingNumber, &pd.Numeration,
 			&pd.Audit.InsertUser, &insT, &pd.Audit.Changed, &pd.Audit.ChangeUser, &chgT, &rv,
 		); err != nil {

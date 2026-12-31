@@ -378,7 +378,7 @@ func (s *MasterDataStore) ListCommodityCodes(ctx context.Context, code string) (
 		var cc domain.CommodityCode
 		var vFrom, vTo, insT, chgT sqlTime
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&cc.GUID, &vFrom, &vTo, &cc.Code, &cc.DutyUnit, &cc.Identification,
 			&cc.Audit.InsertUser, &insT, &cc.Audit.Changed, &cc.Audit.ChangeUser, &chgT, &rv,
 		); err != nil {
@@ -441,7 +441,7 @@ func (s *MasterDataStore) ListForwarderRouting(
 		var fr domain.ForwarderRouting
 		var vFrom, vTo, insT, chgT sqlTime
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&fr.GUID, &fr.Company, &fr.Forwarder, &vFrom, &vTo, &fr.Country, &fr.CountryISO,
 			&fr.ZipFrom, &fr.ZipTo, &fr.RoutingNumber, &fr.IATACode, &fr.TourNumber, &fr.RegionCode,
 			&fr.Abbreviation, &fr.Description,
