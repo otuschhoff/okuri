@@ -11,7 +11,6 @@ import (
 	"github.com/otuschhoff/okuri/store"
 )
 
-//nolint:dupl // distinct domain route registration table.
 func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/dashboard/stats", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardStats)))
 	mux.Handle("GET /api/dashboard/timeline", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardTimeline)))
