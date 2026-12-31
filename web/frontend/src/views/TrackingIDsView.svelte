@@ -1,0 +1,327 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { ExternalLink } from '@lucide/svelte';
+  import { apiRequest, apiRequestWithMeta } from '../lib/api';
+  import { formatCompany, formatCountry, formatDateTime } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
+  import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
+  import type { GUITablePayload } from '../lib/tblx';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
+  import DetailPane from '../lib/components/DetailPane.svelte';
+  import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import TblxTable from '../lib/components/TblxTable.svelte';
+
+  interface Props {
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
+  }
+
+  let { selectedId, onSelectId, onNavigate }: Props = $props();
+
+  interface TrackingSummary {
+    tracking_id: string;
+    carrier_guess: string;
+    source: string;
+    nve?: string;
+    consignment_id: number;
+    consignment_number: number;
+    company_code: string;
+    destination_country: string;
+    customer_id?: number;
+    customer_name?: string;
+    agent?: string;
+    logged_at: string;
+    carrier_order?: string;
+  }
+
+  const PAGE_SIZE = 100;
+
+  let items = $state<TrackingSummary[]>([]);
+  let totalItems = $state<number | undefined>(undefined);
+  let matchedItems = $state<number | undefined>(undefined);
+  let companyNames = $state<Record<string, string>>({});
+  let query = $state('');
+  let loading = $state(false);
+  let loadingMore = $state(false);
+  let hasMore = $state(false);
+  let nextOffset = $state(0);
+  let error = $state('');
+
+  let selected = $state<TrackingSummary | null>(null);
+
+  function externalTrackingUrl(carrier: string, id: string): string {
+    const enc = encodeURIComponent(id);
+    if (carrier === 'DHL') return `https://www.dhl.com/en/express/tracking.html?AWB=${enc}`;
+    if (carrier === 'FedEx') return `https://www.fedex.com/fedextrack/?trknbr=${enc}`;
+    if (carrier === 'UPS') return `https://www.ups.com/track?tracknum=${enc}`;
+    return '';
+  }
+
+  async function load(reset = true): Promise<void> {
+    if (!reset && (loading || loadingMore || !hasMore)) return;
+    if (reset) {
+      loading = true;
+      nextOffset = 0;
+      hasMore = false;
+    } else {
+      loadingMore = true;
+    }
+    error = '';
+    const offset = reset ? 0 : nextOffset;
+    const qs = appendVisibilityParam(
+      new URLSearchParams({ limit: String(PAGE_SIZE), offset: String(offset) })
+    );
+    if (query.trim()) qs.set('q', query.trim());
+
+    try {
+      const [listResp, names] = await Promise.all([
+        apiRequestWithMeta<TrackingSummary[]>(`/api/tracking-ids?${qs.toString()}`),
+        reset
+          ? apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({}))
+          : Promise.resolve(companyNames)
+      ]);
+      const added = listResp.data ?? [];
+      if (listResp.totalCount !== undefined) totalItems = listResp.totalCount;
+      if (listResp.filteredCount !== undefined) matchedItems = listResp.filteredCount;
+      if (reset) {
+        items = added;
+      } else {
+        const seen = new Set(items.map((x) => `${x.tracking_id}|${x.consignment_id}`));
+        const fresh = added.filter((x) => !seen.has(`${x.tracking_id}|${x.consignment_id}`));
+        items = [...items, ...fresh];
+      }
+      if (reset) companyNames = names ?? {};
+      nextOffset = offset + added.length;
+      hasMore = added.length >= PAGE_SIZE;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load tracking IDs';
+    } finally {
+      loading = false;
+      loadingMore = false;
+    }
+  }
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (!target) {
+      if (selected !== null) selected = null;
+      return;
+    }
+    if (selected && selected.tracking_id.toLowerCase() === target.toLowerCase()) return;
+    const local = items.find((x) => x.tracking_id.toLowerCase() === target.toLowerCase());
+    if (local) {
+      selected = local;
+    } else {
+      const qs = appendVisibilityParam(new URLSearchParams({ q: target, limit: '5' }));
+      void apiRequest<TrackingSummary[]>(`/api/tracking-ids?${qs.toString()}`)
+        .then((res) => {
+          const hit = res?.find((x) => x.tracking_id.toLowerCase() === target.toLowerCase()) ?? res?.[0];
+          if (hit) selected = hit;
+        })
+        .catch(() => {});
+    }
+  });
+
+  let lastIncludeHidden: boolean | undefined;
+  $effect(() => {
+    const cur = getIncludeHidden();
+    if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
+      void load(true);
+    }
+    lastIncludeHidden = cur;
+  });
+
+  const tablePayload = $derived<GUITablePayload>({
+    version: 1,
+    title: t('trackingIds.title'),
+    columns: [
+      { key: 'tracking_id', header: t('trackingIds.col.tracking'), align: 'left', kind: 'text' },
+      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
+      { key: 'consignment', header: 'Consignment', align: 'right', kind: 'number' },
+      { key: 'customer', header: t('customers.col.company'), align: 'left', kind: 'text' },
+      { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
+      { key: 'carrier_order', header: t('carrierOrders.col.order'), align: 'left', kind: 'text' },
+      { key: 'logged_at', header: 'Date', align: 'left', kind: 'date' }
+    ],
+    rows: items.map((x) => [
+      x.tracking_id,
+      x.carrier_guess || '—',
+      x.consignment_number ? `#${x.consignment_number}` : String(x.consignment_id),
+      x.customer_name || '—',
+      formatCountry(x.destination_country),
+      x.carrier_order || '—',
+      formatDateTime(x.logged_at)
+    ]),
+    stats: { totalRows: items.length }
+  });
+
+  onMount(() => {
+    void load(true);
+  });
+</script>
+
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold">{t('trackingIds.title')}</h1>
+      <p class="text-xs" style="color: var(--text-muted);">{t('trackingIds.subtitle')}</p>
+    </div>
+  </div>
+
+  {#if error}
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
+      {error}
+    </div>
+  {/if}
+
+  <TblxTable
+    payload={tablePayload}
+    searchValue={query}
+    searchPlaceholder={t('trackingIds.searchPlaceholder')}
+    onSearch={(q) => {
+      query = q;
+      void load(true);
+    }}
+    emptyMessage={t('trackingIds.empty')}
+    totalEstimate={totalItems}
+    filteredEstimate={query.trim() ? matchedItems : undefined}
+    hasMore={hasMore}
+    loadingMore={loading || loadingMore}
+    onLoadMore={() => void load(false)}
+    onRowClick={(rowIdx) => {
+      const hit = items[rowIdx];
+      if (hit) {
+        selected = hit;
+        onSelectId?.(hit.tracking_id);
+      }
+    }}
+  />
+</div>
+
+<DetailPane
+  title={selected ? selected.tracking_id : t('trackingIds.title')}
+  open={selected !== null}
+  onClose={() => {
+    selected = null;
+    onSelectId?.(undefined);
+  }}
+>
+  {#if selected}
+    <div class="space-y-4 text-xs">
+      <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+        <div class="flex items-center justify-between gap-2">
+          <div class="select-text font-mono text-sm font-bold">{selected.tracking_id}</div>
+          {#if selected.carrier_guess}
+            <StatusBadge label={selected.carrier_guess} tone="ok" />
+          {/if}
+        </div>
+        <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
+          {formatDateTime(selected.logged_at)} · {formatCompany(selected.company_code, companyNames)}
+        </div>
+        {#if externalTrackingUrl(selected.carrier_guess, selected.tracking_id)}
+          <div class="mt-2.5">
+            <a
+              href={externalTrackingUrl(selected.carrier_guess, selected.tracking_id)}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 rounded border px-2.5 py-1 text-[11px] font-semibold transition-opacity hover:opacity-85"
+              style="border-color: var(--border-color); background: var(--bg-main);"
+            >
+              Track on {selected.carrier_guess}
+              <ExternalLink class="h-3 w-3 opacity-70" />
+            </a>
+          </div>
+        {/if}
+      </div>
+
+      <dl class="space-y-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+        <div class="flex items-center justify-between gap-2">
+          <dt style="color: var(--text-muted);">Consignment</dt>
+          <dd>
+            <a
+              href={`/consignments/${selected.consignment_id}`}
+              onclick={(e) => {
+                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                  e.preventDefault();
+                  onNavigate?.('consignments', String(selected?.consignment_id));
+                }
+              }}
+              class="select-text font-mono font-bold underline-offset-2 hover:underline"
+              style="color: var(--accent);"
+            >
+              #{selected.consignment_number || selected.consignment_id}
+            </a>
+          </dd>
+        </div>
+        {#if selected.customer_name}
+          <div class="flex items-center justify-between gap-2">
+            <dt style="color: var(--text-muted);">Customer</dt>
+            <dd>
+              <a
+                href={`/customers/${encodeURIComponent(selected.customer_id ? String(selected.customer_id) : selected.customer_name)}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    onNavigate?.(
+                      'customers',
+                      selected?.customer_id ? String(selected.customer_id) : selected?.customer_name
+                    );
+                  }
+                }}
+                class="select-text font-semibold underline-offset-2 hover:underline"
+                style="color: var(--accent);"
+              >
+                {selected.customer_name}
+              </a>
+            </dd>
+          </div>
+        {/if}
+        <div class="flex items-center justify-between gap-2">
+          <dt style="color: var(--text-muted);">Destination</dt>
+          <dd class="font-semibold">{formatCountry(selected.destination_country)}</dd>
+        </div>
+        {#if selected.carrier_order}
+          <div class="flex items-center justify-between gap-2">
+            <dt style="color: var(--text-muted);">Carrier Order</dt>
+            <dd>
+              <a
+                href={`/carrier-orders/${encodeURIComponent(selected.carrier_order)}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    onNavigate?.('carrier-orders', selected?.carrier_order);
+                  }
+                }}
+                class="select-text font-mono font-bold underline-offset-2 hover:underline"
+                style="color: var(--accent);"
+              >
+                {selected.carrier_order}
+              </a>
+            </dd>
+          </div>
+        {/if}
+        {#if selected.agent}
+          <div class="flex items-center justify-between gap-2">
+            <dt style="color: var(--text-muted);">Agent</dt>
+            <dd>
+              <a
+                href={`/agents/${encodeURIComponent(selected.agent)}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    onNavigate?.('agents', selected?.agent);
+                  }
+                }}
+                class="select-text font-semibold underline-offset-2 hover:underline"
+                style="color: var(--accent);"
+              >
+                {selected.agent}
+              </a>
+            </dd>
+          </div>
+        {/if}
+      </dl>
+    </div>
+  {/if}
+</DetailPane>

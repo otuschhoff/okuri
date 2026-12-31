@@ -161,8 +161,12 @@ func (p *Projector) Project(ctx context.Context) (ProjectionStats, error) {
 		if wErr := writeV2Snapshot(txCtx, tx, companies, custMap, ownerToKeys, docGUIDByID, consignments, notes, stats); wErr != nil {
 			return wErr
 		}
-		_, opsErr := p.projectOperationalTables(txCtx, tx, stats.LastProjectedAt)
-		return opsErr
+		if _, opsErr := p.projectOperationalTables(txCtx, tx, stats.LastProjectedAt); opsErr != nil {
+			return opsErr
+		}
+		// Build customer_orders from dDocument PO columns and extracted note POs.
+		keyToID := loadCustomerKeyMap(txCtx, tx)
+		return p.projectCustomerOrders(txCtx, tx, consignments, notes, docGUIDByID, ownerToKeys, keyToID)
 	})
 	if err != nil {
 		return ProjectionStats{}, fmt.Errorf("commit native projection: %w", err)
@@ -285,6 +289,24 @@ func insertV2Customers(
 		}
 	}
 	return keyToID, nil
+}
+
+func loadCustomerKeyMap(ctx context.Context, tx *sql.Tx) map[string]int64 {
+	out := make(map[string]int64)
+	rows, err := tx.QueryContext(ctx, `SELECT id, canonical_key FROM customers`)
+	if err != nil {
+		return out
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var key string
+		if rows.Scan(&id, &key) == nil {
+			out[key] = id
+		}
+	}
+	_ = rows.Err()
+	return out
 }
 
 func insertV2ConsignmentsAndLinks(

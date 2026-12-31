@@ -118,7 +118,7 @@
       return;
     }
     if (hit.entity_type === 'tracking') {
-      choose('masterdata', 'dPackingData', hit.entity_id);
+      choose('tracking-ids', hit.entity_id);
       return;
     }
     if (hit.entity_type === 'serial') {

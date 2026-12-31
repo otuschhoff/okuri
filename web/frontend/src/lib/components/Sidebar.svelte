@@ -9,6 +9,9 @@
     Building2,
     Cpu,
     Users,
+    ClipboardList,
+    Send,
+    ScanBarcode,
     Boxes,
     Truck,
     Database,
@@ -28,7 +31,10 @@
     | 'dashboard'
     | 'consignments'
     | 'customers'
+    | 'customer-orders'
     | 'products'
+    | 'carrier-orders'
+    | 'tracking-ids'
     | 'agents'
     | 'packing'
     | 'carrier'
@@ -63,7 +69,10 @@
     { id: 'dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
     { id: 'consignments', labelKey: 'nav.consignments', icon: Package },
     { id: 'customers', labelKey: 'nav.customers', icon: Building2 },
+    { id: 'customer-orders', labelKey: 'nav.customerOrders', icon: ClipboardList },
     { id: 'products', labelKey: 'nav.products', icon: Cpu },
+    { id: 'carrier-orders', labelKey: 'nav.carrierOrders', icon: Send },
+    { id: 'tracking-ids', labelKey: 'nav.trackingIds', icon: ScanBarcode },
     { id: 'agents', labelKey: 'nav.agents', icon: Users },
     { id: 'packing', labelKey: 'nav.packing', icon: Boxes },
     { id: 'carrier', labelKey: 'nav.carrier', icon: Truck },

@@ -195,26 +195,7 @@ func (s *Server) handleListProductConsignments(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
-	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
-		writeJSON(w, http.StatusOK, []any{})
-		return
-	}
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(q.Get("limit"))
-	offset, _ := strconv.Atoi(q.Get("offset"))
-	searchQ := q.Get("q")
-	excl := s.excludedCompanies(r)
-
-	list, err := s.deps.V2Store.ListAgents(r.Context(), searchQ, limit, offset, excl...)
-	if err != nil {
-		writeDomainError(w, err)
-		return
-	}
-	if total, matched, cErr := s.deps.V2Store.CountAgents(r.Context(), searchQ, excl...); cErr == nil {
-		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
-		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
-	}
-	writeJSON(w, http.StatusOK, list)
+	serveV2PagedList(s, w, r, s.deps.V2Store.ListAgents, s.deps.V2Store.CountAgents)
 }
 
 func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {

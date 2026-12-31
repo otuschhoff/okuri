@@ -944,10 +944,40 @@
                     <div>Incoterm: <strong style="color: var(--text-main);">{doc.incoterm}</strong></div>
                   {/if}
                   {#if doc.order_number}
-                    <div>Order: <strong class="font-mono" style="color: var(--text-main);">{doc.order_number}</strong></div>
+                    <div>
+                      Order:
+                      <a
+                        href={`/customer-orders/${encodeURIComponent(doc.order_number)}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('customer-orders', doc.order_number);
+                          }
+                        }}
+                        class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        {doc.order_number}
+                      </a>
+                    </div>
                   {/if}
                   {#if doc.customer_order_nr}
-                    <div>Customer Ref: <strong class="font-mono" style="color: var(--text-main);">{doc.customer_order_nr}</strong></div>
+                    <div>
+                      Customer PO:
+                      <a
+                        href={`/customer-orders/${encodeURIComponent(doc.customer_order_nr)}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('customer-orders', doc.customer_order_nr);
+                          }
+                        }}
+                        class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        {doc.customer_order_nr}
+                      </a>
+                    </div>
                   {/if}
                   {#if doc.reference_number}
                     <div>Reference: <strong class="font-mono" style="color: var(--text-main);">{doc.reference_number}</strong></div>
@@ -1093,9 +1123,39 @@
                     tone={formatAuditAction(log.action_type, log.info).tone}
                   />
                   {#if formatAuditAction(log.action_type, log.info).detail}
-                    <span class="font-mono text-[11px] font-semibold">
-                      {formatAuditAction(log.action_type, log.info).detail}
-                    </span>
+                    {#if log.action_type === 20}
+                      <a
+                        href={`/carrier-orders/${encodeURIComponent(formatAuditAction(log.action_type, log.info).detail)}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('carrier-orders', formatAuditAction(log.action_type, log.info).detail);
+                          }
+                        }}
+                        class="select-text font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        {formatAuditAction(log.action_type, log.info).detail}
+                      </a>
+                    {:else if log.action_type === 17 && formatAuditAction(log.action_type, log.info).detail.length >= 8}
+                      <a
+                        href={`/tracking-ids/${encodeURIComponent(formatAuditAction(log.action_type, log.info).detail)}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('tracking-ids', formatAuditAction(log.action_type, log.info).detail);
+                          }
+                        }}
+                        class="select-text font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        {formatAuditAction(log.action_type, log.info).detail}
+                      </a>
+                    {:else}
+                      <span class="select-text font-mono text-[11px] font-semibold">
+                        {formatAuditAction(log.action_type, log.info).detail}
+                      </span>
+                    {/if}
                   {/if}
                 </div>
                 <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">

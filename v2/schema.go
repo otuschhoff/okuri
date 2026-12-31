@@ -181,6 +181,20 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			username TEXT NOT NULL DEFAULT ''
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS idx_consignment_logs_consignment ON consignment_logs(consignment_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_consignment_logs_action ON consignment_logs(action_type, logged_at DESC)`,
+
+		`CREATE TABLE IF NOT EXISTS customer_orders (
+			id INTEGER PRIMARY KEY,
+			order_number TEXT NOT NULL,
+			source TEXT NOT NULL DEFAULT '',
+			consignment_id INTEGER NOT NULL DEFAULT 0,
+			customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
+			company_code TEXT NOT NULL DEFAULT '',
+			order_date TEXT NOT NULL DEFAULT ''
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_customer_orders_number ON customer_orders(order_number COLLATE NOCASE)`,
+		`CREATE INDEX IF NOT EXISTS idx_customer_orders_consignment ON customer_orders(consignment_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_customer_orders_customer ON customer_orders(customer_id)`,
 
 		`CREATE TABLE IF NOT EXISTS parts (
 			id INTEGER PRIMARY KEY,

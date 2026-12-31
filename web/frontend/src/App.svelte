@@ -16,7 +16,10 @@
   import DashboardView from './views/DashboardView.svelte';
   import ConsignmentsView from './views/ConsignmentsView.svelte';
   import CustomersView from './views/CustomersView.svelte';
+  import CustomerOrdersView from './views/CustomerOrdersView.svelte';
   import ProductsView from './views/ProductsView.svelte';
+  import CarrierOrdersView from './views/CarrierOrdersView.svelte';
+  import TrackingIDsView from './views/TrackingIDsView.svelte';
   import AgentsView from './views/AgentsView.svelte';
   import PackingView from './views/PackingView.svelte';
   import CarrierBridgeView from './views/CarrierBridgeView.svelte';
@@ -173,10 +176,28 @@
           onSelectId={(id) => navigate('customers', id)}
           onNavigate={navigate}
         />
+      {:else if activeTab === 'customer-orders'}
+        <CustomerOrdersView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('customer-orders', id)}
+          onNavigate={navigate}
+        />
       {:else if activeTab === 'products'}
         <ProductsView
           selectedId={routeObjectId}
           onSelectId={(id) => navigate('products', id)}
+          onNavigate={navigate}
+        />
+      {:else if activeTab === 'carrier-orders'}
+        <CarrierOrdersView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('carrier-orders', id)}
+          onNavigate={navigate}
+        />
+      {:else if activeTab === 'tracking-ids'}
+        <TrackingIDsView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('tracking-ids', id)}
           onNavigate={navigate}
         />
       {:else if activeTab === 'agents'}
