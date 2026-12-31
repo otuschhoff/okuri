@@ -22,6 +22,7 @@ import (
 	"github.com/otuschhoff/okuri/migrate"
 	"github.com/otuschhoff/okuri/reports"
 	"github.com/otuschhoff/okuri/store"
+	"github.com/otuschhoff/okuri/telemetry"
 	"github.com/otuschhoff/okuri/web"
 )
 
@@ -116,6 +117,25 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	if err := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); err != nil {
 		return err
 	}
+	if err := registerInfluxJob(sched, cfg.InfluxDB, primary); err != nil {
+		return err
+	}
+
+	auditLogger := audit.NewLogger(logger)
+	if cfg.Logging.Syslog.Enabled {
+		syslogSink, sErr := audit.NewSyslogSink(ctx, audit.SyslogOptions{
+			Network:  cfg.Logging.Syslog.Network,
+			Address:  cfg.Logging.Syslog.Address,
+			Tag:      cfg.Logging.Syslog.Tag,
+			Facility: cfg.Logging.Syslog.Facility,
+			Timeout:  cfg.Logging.Syslog.Timeout,
+		})
+		if sErr != nil {
+			return fmt.Errorf("init syslog sink: %w", sErr)
+		}
+		defer func() { _ = syslogSink.Close() }()
+		auditLogger = auditLogger.WithSyslog(syslogSink)
+	}
 
 	var syncer *migrate.Syncer
 	if syncTarget != nil {
@@ -139,7 +159,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		OIDC:            oidcHandler,
 		SPNEGO:          spnegoHandler,
 		SSE:             sseHub,
-		Audit:           audit.NewLogger(logger),
+		Audit:           auditLogger,
 		Logger:          logger,
 	})
 
@@ -173,6 +193,25 @@ func registerSQLiteJobs(sched *jobs.Scheduler, primary *db.Handle, backupDir str
 	}
 	if err := sched.Register(jobs.NewSQLiteBackupJob(primary, backupDir, sqliteBackupInterval)); err != nil {
 		return fmt.Errorf("register backup job: %w", err)
+	}
+	return nil
+}
+
+func registerInfluxJob(sched *jobs.Scheduler, cfg config.InfluxDBConfig, primary *db.Handle) error {
+	if !cfg.Enabled {
+		return nil
+	}
+	token := ""
+	if strings.TrimSpace(cfg.TokenEnv) != "" {
+		token = os.Getenv(strings.TrimSpace(cfg.TokenEnv))
+	}
+	sender, err := telemetry.NewInfluxSender(cfg, token, nil)
+	if err != nil {
+		return fmt.Errorf("init influxdb sender: %w", err)
+	}
+	host, _ := os.Hostname()
+	if err := sched.Register(telemetry.NewInfluxJob(sender, cfg.MeasurementPrefix, host, cfg.Interval, primary, sched)); err != nil {
+		return fmt.Errorf("register influxdb metrics job: %w", err)
 	}
 	return nil
 }

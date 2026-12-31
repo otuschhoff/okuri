@@ -78,9 +78,10 @@ func NewADGroupAuthorizer(opts ADGroupAuthorizerOptions) (*ADGroupAuthorizer, er
 		Domain:      strings.TrimSpace(opts.Domain),
 		ReadProfile: adclient.BulkReadProfile(),
 	}
+	keytab := strings.TrimSpace(opts.KeytabFile)
 	credCfg := adcli.CredentialConfig{
-		Keytab:               strings.TrimSpace(opts.KeytabFile),
-		AllowFallback:        true,
+		Keytab:               keytab,
+		AllowFallback:        keytab == "",
 		InferKeytabPrincipal: true,
 	}
 	cli, err := clientCfg.Open(credCfg)

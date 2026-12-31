@@ -78,6 +78,10 @@ const (
 	DefaultCarrierTimeout   = 30 * time.Second
 	DefaultCarrierWorkers   = 4
 	DefaultCarrierQueueSize = 64
+	DefaultInfluxInterval   = 30 * time.Second
+	DefaultInfluxTimeout    = 10 * time.Second
+	DefaultSyslogTimeout    = 5 * time.Second
+	DefaultSyslogFacility   = 16 // local0
 
 	minTCPPort         = 1
 	maxTCPPort         = 65535
@@ -92,6 +96,7 @@ type Config struct {
 	Storage       StorageConfig       `yaml:"storage"`
 	Auth          AuthConfig          `yaml:"auth"`
 	CarrierBridge CarrierBridgeConfig `yaml:"carrier_bridge"`
+	InfluxDB      InfluxDBConfig      `yaml:"influxdb"`
 	Logging       LoggingConfig       `yaml:"logging"`
 }
 
@@ -187,10 +192,35 @@ type CarrierBridgeConfig struct {
 	EnabledNative []string      `yaml:"enabled_native"`
 }
 
-// LoggingConfig configures structured slog output.
+// InfluxDBConfig configures an optional InfluxDB v2 Line Protocol HTTP sender
+// (POST <url>/api/v2/write?org=<org>&bucket=<bucket>&precision=ns).
+type InfluxDBConfig struct {
+	Enabled            bool          `yaml:"enabled"`
+	URL                string        `yaml:"url"`
+	Org                string        `yaml:"org"`
+	Bucket             string        `yaml:"bucket"`
+	TokenEnv           string        `yaml:"token_env"`
+	MeasurementPrefix  string        `yaml:"measurement_prefix"`
+	Interval           time.Duration `yaml:"interval"`
+	Timeout            time.Duration `yaml:"timeout"`
+	InsecureSkipVerify bool          `yaml:"insecure_skip_verify"`
+}
+
+// SyslogConfig configures an optional RFC 5424 syslog audit sender.
+type SyslogConfig struct {
+	Enabled  bool          `yaml:"enabled"`
+	Network  string        `yaml:"network"` // "udp", "tcp", or "tcp+tls"
+	Address  string        `yaml:"address"` // e.g. "syslog.example.internal:6514"
+	Tag      string        `yaml:"tag"`     // default "okuri"
+	Facility int           `yaml:"facility"`
+	Timeout  time.Duration `yaml:"timeout"`
+}
+
+// LoggingConfig configures structured slog output and optional syslog shipping.
 type LoggingConfig struct {
-	Level  string `yaml:"level"`
-	Format string `yaml:"format"`
+	Level  string       `yaml:"level"`
+	Format string       `yaml:"format"`
+	Syslog SyslogConfig `yaml:"syslog"`
 }
 
 // Load reads and validates a bounded YAML configuration file (max 1 MiB) from path.
@@ -305,11 +335,32 @@ func (c *Config) applyAuthAndBridgeDefaults() {
 	if c.CarrierBridge.Timeout == 0 {
 		c.CarrierBridge.Timeout = DefaultCarrierTimeout
 	}
+	if strings.TrimSpace(c.InfluxDB.MeasurementPrefix) == "" {
+		c.InfluxDB.MeasurementPrefix = "okuri"
+	}
+	if c.InfluxDB.Interval == 0 {
+		c.InfluxDB.Interval = DefaultInfluxInterval
+	}
+	if c.InfluxDB.Timeout == 0 {
+		c.InfluxDB.Timeout = DefaultInfluxTimeout
+	}
 	if strings.TrimSpace(c.Logging.Level) == "" {
 		c.Logging.Level = "info"
 	}
 	if strings.TrimSpace(c.Logging.Format) == "" {
 		c.Logging.Format = "json"
+	}
+	if strings.TrimSpace(c.Logging.Syslog.Tag) == "" {
+		c.Logging.Syslog.Tag = "okuri"
+	}
+	if strings.TrimSpace(c.Logging.Syslog.Network) == "" {
+		c.Logging.Syslog.Network = "udp"
+	}
+	if c.Logging.Syslog.Facility == 0 {
+		c.Logging.Syslog.Facility = DefaultSyslogFacility
+	}
+	if c.Logging.Syslog.Timeout == 0 {
+		c.Logging.Syslog.Timeout = DefaultSyslogTimeout
 	}
 }
 
@@ -327,7 +378,30 @@ func (c Config) Validate() error {
 	if err := c.validateCarrierBridge(); err != nil {
 		return err
 	}
+	if err := c.validateInfluxDB(); err != nil {
+		return err
+	}
 	return c.validateLogging()
+}
+
+func (c Config) validateInfluxDB() error {
+	if !c.InfluxDB.Enabled {
+		return nil
+	}
+	parsed, err := url.Parse(strings.TrimSpace(c.InfluxDB.URL))
+	if err != nil || parsed.Host == "" || (parsed.Scheme != schemeHTTP && parsed.Scheme != schemeHTTPS) {
+		return fmt.Errorf("%w: influxdb.url must be a valid http(s) URL", ErrInvalidConfig)
+	}
+	if strings.TrimSpace(c.InfluxDB.Org) == "" || strings.TrimSpace(c.InfluxDB.Bucket) == "" {
+		return fmt.Errorf("%w: influxdb.org and influxdb.bucket are required when influxdb is enabled", ErrInvalidConfig)
+	}
+	if c.InfluxDB.Interval <= 0 || c.InfluxDB.Timeout <= 0 {
+		return fmt.Errorf("%w: influxdb.interval and influxdb.timeout must be positive", ErrInvalidConfig)
+	}
+	if c.InfluxDB.InsecureSkipVerify && !c.Server.DevMode {
+		return fmt.Errorf("%w: influxdb.insecure_skip_verify requires server.dev_mode=true", ErrInvalidConfig)
+	}
+	return nil
 }
 
 func (c Config) validateServer() error {

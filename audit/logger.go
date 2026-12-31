@@ -33,10 +33,12 @@ type Event struct {
 	Detail     string
 }
 
-// Logger writes sanitized structured audit records to an underlying [*slog.Logger].
+// Logger writes sanitized structured audit records to an underlying [*slog.Logger]
+// and optionally ships RFC 5424 copies to a [SyslogSink].
 type Logger struct {
-	log *slog.Logger
-	now func() time.Time
+	log    *slog.Logger
+	syslog *SyslogSink
+	now    func() time.Time
 }
 
 // NewLogger constructs a [Logger] backed by log. If log is nil, [slog.Default] is used.
@@ -48,6 +50,14 @@ func NewLogger(log *slog.Logger) *Logger {
 		log: log,
 		now: time.Now,
 	}
+}
+
+// WithSyslog attaches an optional [SyslogSink] to l and returns l for chaining.
+func (l *Logger) WithSyslog(sink *SyslogSink) *Logger {
+	if l != nil {
+		l.syslog = sink
+	}
+	return l
 }
 
 // Record emits ev as a sanitized structured audit entry.
@@ -85,4 +95,9 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 		"outcome", outcome,
 		"detail", textutil.SingleLineUTF8(ev.Detail, maxAuditFieldLen),
 	)
+	if l.syslog != nil {
+		ev.Actor = actor
+		ev.Outcome = outcome
+		l.syslog.Send(ev, ts)
+	}
 }
