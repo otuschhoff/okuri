@@ -487,6 +487,7 @@ func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context) (Consignment
 
 // CustomerSummary aggregates a distinct customer company and address from bAddress.
 type CustomerSummary struct {
+	ID          int64  `json:"id,omitempty"`
 	Name        string `json:"name"`
 	Street      string `json:"street"`
 	Zip         string `json:"zip"`

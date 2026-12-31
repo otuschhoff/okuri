@@ -86,7 +86,7 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	}
 	args = append(args, limit, offset)
 	query := fmt.Sprintf(
-		`SELECT name, street, zip, city, country_iso2, doc_count FROM v2_customers%s ORDER BY name COLLATE NOCASE ASC, doc_count DESC LIMIT ?%d OFFSET ?%d`,
+		`SELECT id, name, street, zip, city, country_iso2, doc_count FROM v2_customers%s ORDER BY name COLLATE NOCASE ASC, doc_count DESC LIMIT ?%d OFFSET ?%d`,
 		where, len(args)-1, len(args),
 	)
 	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
@@ -98,7 +98,7 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	out := make([]store.CustomerSummary, 0, limit)
 	for rows.Next() {
 		var cs store.CustomerSummary
-		if scanErr := rows.Scan(&cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount); scanErr != nil {
+		if scanErr := rows.Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount); scanErr != nil {
 			return nil, fmt.Errorf("v2 scan customer: %w", scanErr)
 		}
 		out = append(out, cs)
@@ -107,6 +107,79 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 		return nil, fmt.Errorf("v2 iterate customers: %w", rErr)
 	}
 	return out, nil
+}
+
+// CreateCustomer inserts a new normalized customer row into v2_customers.
+func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (store.CustomerSummary, error) {
+	name := collapseSpaces(in.Name)
+	if name == "" {
+		return store.CustomerSummary{}, fmt.Errorf("%w: customer name is required", domain.ErrValidation)
+	}
+	street := collapseSpaces(in.Street)
+	zip := collapseSpaces(in.Zip)
+	city := collapseSpaces(in.City)
+	country := NormalizeCountryISO2(in.Country)
+	key := CanonicalCustomerKey(name, street, zip, city, country)
+
+	res, err := s.h.Writer().ExecContext(ctx,
+		`INSERT INTO v2_customers (canonical_key, name, street, zip, city, country_iso2, doc_count, raw_variant_count)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1)`,
+		key, name, street, zip, city, country,
+	)
+	if err != nil {
+		return store.CustomerSummary{}, fmt.Errorf("v2 create customer: %w", err)
+	}
+	id, _ := res.LastInsertId()
+	return store.CustomerSummary{
+		ID:          id,
+		Name:        name,
+		Street:      street,
+		Zip:         zip,
+		City:        city,
+		Country:     country,
+		RecordCount: 0,
+	}, nil
+}
+
+// UpdateCustomer updates an existing customer's name/address in v2_customers.
+func (s *Store) UpdateCustomer(ctx context.Context, id int64, in store.CustomerSummary) (store.CustomerSummary, error) {
+	if id <= 0 {
+		return store.CustomerSummary{}, fmt.Errorf("%w: invalid customer id", domain.ErrValidation)
+	}
+	name := collapseSpaces(in.Name)
+	if name == "" {
+		return store.CustomerSummary{}, fmt.Errorf("%w: customer name is required", domain.ErrValidation)
+	}
+	street := collapseSpaces(in.Street)
+	zip := collapseSpaces(in.Zip)
+	city := collapseSpaces(in.City)
+	country := NormalizeCountryISO2(in.Country)
+	key := CanonicalCustomerKey(name, street, zip, city, country)
+
+	res, err := s.h.Writer().ExecContext(ctx,
+		`UPDATE v2_customers
+		 SET canonical_key = ?1, name = ?2, street = ?3, zip = ?4, city = ?5, country_iso2 = ?6
+		 WHERE id = ?7`,
+		key, name, street, zip, city, country, id,
+	)
+	if err != nil {
+		return store.CustomerSummary{}, fmt.Errorf("v2 update customer: %w", err)
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return store.CustomerSummary{}, fmt.Errorf("%w: customer %d", domain.ErrNotFound, id)
+	}
+	var docCount int64
+	_ = s.h.Reader().QueryRowContext(ctx, `SELECT doc_count FROM v2_customers WHERE id = ?1`, id).Scan(&docCount)
+	return store.CustomerSummary{
+		ID:          id,
+		Name:        name,
+		Street:      street,
+		Zip:         zip,
+		City:        city,
+		Country:     country,
+		RecordCount: docCount,
+	}, nil
 }
 
 // ListCustomerOrders returns consignments linked to a normalized customer.

@@ -82,6 +82,7 @@ type Server struct {
 	handler      http.Handler
 	maxBodyBytes int64
 	readOnly     atomic.Bool
+	addrLookup   *addressLookupClient
 }
 
 // NewServer constructs a configured [Server] with panic recovery, security headers,
@@ -106,6 +107,7 @@ func NewServer(deps Dependencies) *Server {
 	s := &Server{
 		deps:         deps,
 		maxBodyBytes: maxBody,
+		addrLookup:   newAddressLookupClient(defaultAddressLookupEndpoints()),
 	}
 	s.readOnly.Store(deps.Config.Server.ReadOnly)
 	s.handler = s.buildHandler()
@@ -227,6 +229,7 @@ func (s *Server) buildHandler() http.Handler {
 	// Domain REST routes.
 	s.registerConsignmentRoutes(mux)
 	s.registerMasterDataRoutes(mux)
+	s.registerAddressLookupRoutes(mux)
 	s.registerCarrierRoutes(mux)
 	s.registerPrefCalcRoutes(mux)
 	s.registerMigrateRoutes(mux)

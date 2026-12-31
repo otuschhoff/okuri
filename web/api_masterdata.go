@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/okuri/audit"
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/store"
@@ -15,6 +16,8 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/dashboard/stats", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardStats)))
 	mux.Handle("GET /api/dashboard/timeline", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardTimeline)))
 	mux.Handle("GET /api/customers", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomers)))
+	mux.Handle("POST /api/customers", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateCustomer)))
+	mux.Handle("PUT /api/customers/{id}", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleUpdateCustomer)))
 	mux.Handle("GET /api/customers/orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomerOrders)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
@@ -105,6 +108,71 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "optimized customer store not initialized")
+		return
+	}
+	var req store.CustomerSummary
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	created, err := s.deps.V2Store.CreateCustomer(r.Context(), req)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.deps.Audit != nil {
+		ident, _ := auth.IdentityFromContext(r.Context())
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       ident.Role.String(),
+			Action:     "customer.create",
+			Resource:   "customer",
+			ResourceID: strconv.FormatInt(created.ID, 10),
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     created.Name,
+		})
+	}
+	writeJSON(w, http.StatusCreated, created)
+}
+
+func (s *Server) handleUpdateCustomer(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "optimized customer store not initialized")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid customer id")
+		return
+	}
+	var req store.CustomerSummary
+	if decErr := s.decodeJSON(w, r, &req); decErr != nil {
+		writeJSONError(w, http.StatusBadRequest, decErr.Error())
+		return
+	}
+	updated, err := s.deps.V2Store.UpdateCustomer(r.Context(), id, req)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.deps.Audit != nil {
+		ident, _ := auth.IdentityFromContext(r.Context())
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       ident.Role.String(),
+			Action:     "customer.update",
+			Resource:   "customer",
+			ResourceID: strconv.FormatInt(updated.ID, 10),
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     updated.Name,
+		})
+	}
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (s *Server) handleListCustomerOrders(w http.ResponseWriter, r *http.Request) {

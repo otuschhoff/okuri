@@ -7,8 +7,16 @@
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
+  import AddressAutocompleteForm, { type CustomerAddressFormValue } from '../lib/components/AddressAutocompleteForm.svelte';
+
+  interface Props {
+    readOnly?: boolean;
+  }
+
+  let { readOnly = false }: Props = $props();
 
   interface CustomerSummary {
+    id?: number;
     name: string;
     street: string;
     zip: string;
@@ -31,6 +39,9 @@
   let selectedCustomer = $state<CustomerSummary | null>(null);
   let customerOrders = $state<Consignment[]>([]);
   let loadingOrders = $state(false);
+  let formMode = $state<'none' | 'create' | 'edit'>('none');
+  let savingCustomer = $state(false);
+  let saveError = $state('');
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -81,6 +92,8 @@
 
   async function selectCustomer(c: CustomerSummary): Promise<void> {
     selectedCustomer = c;
+    formMode = 'none';
+    saveError = '';
     customerOrders = [];
     loadingOrders = true;
     const qs = new URLSearchParams({ name: c.name, limit: '100' });
@@ -92,6 +105,47 @@
       customerOrders = [];
     } finally {
       loadingOrders = false;
+    }
+  }
+
+  function openCreateForm(): void {
+    selectedCustomer = null;
+    saveError = '';
+    formMode = 'create';
+  }
+
+  function closePane(): void {
+    selectedCustomer = null;
+    formMode = 'none';
+    saveError = '';
+  }
+
+  async function saveCustomerForm(val: CustomerAddressFormValue): Promise<void> {
+    savingCustomer = true;
+    saveError = '';
+    try {
+      if (formMode === 'create') {
+        const created = await apiRequest<CustomerSummary>('/api/customers', {
+          method: 'POST',
+          body: JSON.stringify(val)
+        });
+        formMode = 'none';
+        selectedCustomer = created;
+        customerOrders = [];
+        await load(true);
+      } else if (formMode === 'edit' && selectedCustomer?.id) {
+        const updated = await apiRequest<CustomerSummary>(`/api/customers/${selectedCustomer.id}`, {
+          method: 'PUT',
+          body: JSON.stringify(val)
+        });
+        formMode = 'none';
+        selectedCustomer = updated;
+        await load(true);
+      }
+    } catch (e) {
+      saveError = e instanceof Error ? e.message : 'Failed to save customer';
+    } finally {
+      savingCustomer = false;
     }
   }
 
@@ -157,6 +211,14 @@
       >
         {t('common.search')}
       </button>
+      <button
+        type="button"
+        onclick={openCreateForm}
+        class="rounded-md px-3 py-1.5 text-xs font-semibold text-white"
+        style="background: var(--accent);"
+      >
+        + {t('customers.new')}
+      </button>
     </div>
   </div>
 
@@ -180,14 +242,63 @@
 </div>
 
 <DetailPane
-  title={selectedCustomer ? selectedCustomer.name : 'Customer'}
-  open={selectedCustomer !== null}
-  onClose={() => (selectedCustomer = null)}
+  title={formMode === 'create'
+    ? t('customers.new')
+    : formMode === 'edit'
+      ? t('customers.editAddress')
+      : selectedCustomer
+        ? selectedCustomer.name
+        : 'Customer'}
+  open={selectedCustomer !== null || formMode === 'create'}
+  onClose={closePane}
 >
-  {#if selectedCustomer}
+  {#if formMode === 'create'}
+    <AddressAutocompleteForm
+      submitLabel={t('customers.create')}
+      {readOnly}
+      saving={savingCustomer}
+      error={saveError}
+      onSave={saveCustomerForm}
+      onCancel={closePane}
+    />
+  {:else if formMode === 'edit' && selectedCustomer}
+    <AddressAutocompleteForm
+      initial={{
+        name: selectedCustomer.name,
+        street: selectedCustomer.street,
+        zip: selectedCustomer.zip,
+        city: selectedCustomer.city,
+        country: selectedCustomer.country || 'DE'
+      }}
+      submitLabel={t('common.save')}
+      {readOnly}
+      saving={savingCustomer}
+      error={saveError}
+      onSave={saveCustomerForm}
+      onCancel={() => {
+        formMode = 'none';
+        saveError = '';
+      }}
+    />
+  {:else if selectedCustomer}
     <div class="space-y-4 text-xs">
       <div class="rounded-lg p-3" style="background: var(--bg-card);">
-        <div class="font-bold text-sm">{selectedCustomer.name}</div>
+        <div class="flex items-start justify-between gap-2">
+          <div class="font-bold text-sm">{selectedCustomer.name}</div>
+          {#if selectedCustomer.id}
+            <button
+              type="button"
+              onclick={() => {
+                saveError = '';
+                formMode = 'edit';
+              }}
+              class="shrink-0 rounded border px-2 py-1 text-[11px] font-semibold"
+              style="border-color: var(--border-color); background: var(--bg-main);"
+            >
+              {t('customers.editAddress')}
+            </button>
+          {/if}
+        </div>
         <div class="mt-1" style="color: var(--text-muted);">
           {[selectedCustomer.street, [selectedCustomer.zip, selectedCustomer.city].filter(Boolean).join(' '), selectedCustomer.country ? formatCountry(selectedCustomer.country) : ''].filter(Boolean).join(', ') || 'No street address'}
         </div>

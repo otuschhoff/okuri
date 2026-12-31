@@ -129,7 +129,7 @@
       {:else if activeTab === 'consignments'}
         <ConsignmentsView />
       {:else if activeTab === 'customers'}
-        <CustomersView />
+        <CustomersView {readOnly} />
       {:else if activeTab === 'packing'}
         <PackingView />
       {:else if activeTab === 'carrier'}
