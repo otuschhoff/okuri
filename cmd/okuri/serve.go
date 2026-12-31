@@ -82,6 +82,36 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		}, sessions)
 	}
 
+	var spnegoHandler *auth.SPNEGOHandler
+	if cfg.Auth.SPNEGO.Enabled {
+		verifier, vErr := auth.NewKeytabNegotiateVerifier(cfg.Auth.SPNEGO.KeytabPath, cfg.Auth.SPNEGO.ServicePrincipal)
+		if vErr != nil {
+			return fmt.Errorf("init spnego verifier: %w", vErr)
+		}
+		defer func() { _ = verifier.Close() }()
+
+		adDomain := strings.TrimSpace(cfg.Auth.SPNEGO.Domain)
+		if adDomain == "" {
+			adDomain = strings.TrimSpace(cfg.Storage.MSSQL.Realm)
+		}
+		authorizer, aErr := auth.NewADGroupAuthorizer(auth.ADGroupAuthorizerOptions{
+			Domain:         adDomain,
+			KeytabFile:     cfg.Auth.SPNEGO.KeytabPath,
+			AdminGroups:    cfg.Auth.SPNEGO.AdminGroups,
+			OperatorGroups: cfg.Auth.SPNEGO.OperatorGroups,
+			ViewerGroups:   cfg.Auth.SPNEGO.ViewerGroups,
+		})
+		if aErr != nil {
+			return fmt.Errorf("init spnego authorizer: %w", aErr)
+		}
+		defer func() {
+			shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
+			defer cancel()
+			_ = authorizer.Close(shutCtx)
+		}()
+		spnegoHandler = auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now)
+	}
+
 	sched := jobs.NewScheduler(logger, time.Now)
 	if err := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); err != nil {
 		return err
@@ -107,6 +137,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Scheduler:       sched,
 		Sessions:        sessions,
 		OIDC:            oidcHandler,
+		SPNEGO:          spnegoHandler,
 		SSE:             sseHub,
 		Audit:           audit.NewLogger(logger),
 		Logger:          logger,
@@ -289,11 +320,15 @@ func newHealthcheckCommand(logger *slog.Logger, cfgPath *string) *cobra.Command 
 				if err != nil {
 					return fmt.Errorf("load config: %w", err)
 				}
+				scheme := "http"
+				if strings.TrimSpace(cfg.Server.TLSCertFile) != "" {
+					scheme = "https"
+				}
 				addr := cfg.Server.ListenAddr
 				if strings.HasPrefix(addr, ":") {
 					addr = "127.0.0.1" + addr
 				}
-				probeURL = fmt.Sprintf("http://%s/healthz", addr)
+				probeURL = fmt.Sprintf("%s://%s/healthz", scheme, addr)
 			}
 
 			probeCtx, cancel := context.WithTimeout(cmd.Context(), healthcheckTimeout)

@@ -95,9 +95,11 @@ type Config struct {
 	Logging       LoggingConfig       `yaml:"logging"`
 }
 
-// ServerConfig controls HTTP listener binding, timeouts, and request limits.
+// ServerConfig controls HTTP/HTTPS listener binding, TLS, timeouts, and request limits.
 type ServerConfig struct {
 	ListenAddr      string        `yaml:"listen_addr"`
+	TLSCertFile     string        `yaml:"tls_cert_file"`
+	TLSKeyFile      string        `yaml:"tls_key_file"`
 	ReadTimeout     time.Duration `yaml:"read_timeout"`
 	WriteTimeout    time.Duration `yaml:"write_timeout"`
 	IdleTimeout     time.Duration `yaml:"idle_timeout"`
@@ -164,6 +166,7 @@ type OIDCConfig struct {
 // SPNEGOConfig configures Kerberos HTTP Negotiate (GSSAPI/SPNEGO) authentication.
 type SPNEGOConfig struct {
 	Enabled          bool     `yaml:"enabled"`
+	Domain           string   `yaml:"domain"`
 	KeytabPath       string   `yaml:"keytab_path"`
 	ServicePrincipal string   `yaml:"service_principal"`
 	Krb5ConfPath     string   `yaml:"krb5_conf_path"`
