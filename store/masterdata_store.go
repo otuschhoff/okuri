@@ -120,6 +120,64 @@ type ConsignmentDocument struct {
 	DocNumber    string `json:"doc_number"`
 }
 
+// ResolveConsignmentRecipient looks up the Delivery ('D') or Invoice ('I') recipient
+// address for c via its main dDocument owner GUID, CustomerAddressGUID, or consignment GUID.
+func (s *MasterDataStore) ResolveConsignmentRecipient(ctx context.Context, c domain.Consignment) (domain.Address, error) {
+	d := s.h.Dialect()
+	const selectCols = `SELECT idAddress, xidAddress, xidOwner, sType, nOrder, sCompany, sOwnerId,
+		sFirstName, sName1, sName2, sName3, sStreet1, sStreet2, sHouseNumber, sZip, sCity,
+		xsInsertUser, xdInsertTime, xbChanged, xsChangeUser, xdChangeTime, xRowVersion FROM bAddress `
+
+	// 1. Primary: dDocument.xidDocument -> bAddress.xidOwner (prefer 'D' Delivery over 'I' Invoice).
+	if c.MainDocumentID > 0 {
+		var docGUID string
+		docQuery := `SELECT xidDocument FROM dDocument WHERE idDocument = ` + d.Placeholder(1)
+		if err := scanNullSafe(s.h.Reader().QueryRowContext(ctx, docQuery, c.MainDocumentID), &docGUID); err == nil && strings.TrimSpace(docGUID) != "" {
+			q := selectCols + `WHERE xidOwner = ` + d.Placeholder(1) + ` AND sType IN ('D', 'I') ORDER BY CASE sType WHEN 'D' THEN 0 ELSE 1 END ASC`
+			if addr, ok := s.queryFirstAddress(ctx, q, docGUID); ok {
+				return addr, nil
+			}
+		}
+	}
+
+	// 2. Fallback: direct xidAddress match on c.CustomerAddressGUID.
+	if strings.TrimSpace(c.CustomerAddressGUID) != "" {
+		q := selectCols + `WHERE xidAddress = ` + d.Placeholder(1)
+		if addr, ok := s.queryFirstAddress(ctx, q, c.CustomerAddressGUID); ok {
+			return addr, nil
+		}
+	}
+
+	// 3. Fallback: consignment GUID as owner.
+	if strings.TrimSpace(c.GUID) != "" {
+		q := selectCols + `WHERE xidOwner = ` + d.Placeholder(1) + ` AND sType IN ('D', 'I') ORDER BY CASE sType WHEN 'D' THEN 0 ELSE 1 END ASC`
+		if addr, ok := s.queryFirstAddress(ctx, q, c.GUID); ok {
+			return addr, nil
+		}
+	}
+	return domain.Address{}, nil
+}
+
+func (s *MasterDataStore) queryFirstAddress(ctx context.Context, query string, arg any) (domain.Address, bool) {
+	rows, err := s.h.Reader().QueryContext(ctx, query, arg)
+	if err != nil {
+		return domain.Address{}, false
+	}
+	defer func() { _ = rows.Close() }()
+	if !rows.Next() {
+		return domain.Address{}, false
+	}
+	var a domain.Address
+	if scanErr := scanWithAudit(
+		rows, &a.Audit,
+		&a.ID, &a.GUID, &a.OwnerGUID, &a.Type, &a.Order, &a.Company, &a.OwnerID,
+		&a.FirstName, &a.Name1, &a.Name2, &a.Name3, &a.Street1, &a.Street2, &a.HouseNumber, &a.Zip, &a.City,
+	); scanErr != nil {
+		return domain.Address{}, false
+	}
+	return a, true
+}
+
 // ListConsignmentDocuments returns referenced dDocument rows for a consignment's main document ID.
 func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, mainDocumentID int) ([]ConsignmentDocument, error) {
 	if mainDocumentID <= 0 {

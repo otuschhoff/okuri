@@ -211,10 +211,10 @@ func BuildDeliveryNotePayload(
 			snCodes = append(snCodes, sn.SerialNumber)
 		}
 		rows = append(rows, map[string]any{
-			"ItemNumber":   it.ItemNumber.String(),
+			"ItemNumber":   formatCleanDecimal(it.ItemNumber),
 			"Part":         it.Part,
 			keyDescription: it.Description1,
-			"Quantity":     it.Quantity.String(),
+			"Quantity":     formatCleanDecimal(it.Quantity),
 			"QuantityUnit": it.QuantityUnit,
 			"Serials":      strings.Join(snCodes, ", "),
 		})
@@ -304,11 +304,11 @@ func BuildCommercialInvoicePayload(
 			return nil, fmt.Errorf("invoice grand total: %w", err)
 		}
 		rows = append(rows, map[string]any{
-			"ItemNumber":    l.ItemNumber.String(),
+			"ItemNumber":    formatCleanDecimal(l.ItemNumber),
 			"Part":          l.Part,
 			keyDescription:  l.Description,
 			"CommodityCode": l.CommodityCode,
-			"Quantity":      l.Quantity.String(),
+			"Quantity":      formatCleanDecimal(l.Quantity),
 			"UnitPrice":     l.UnitPrice.String(),
 			"LineTotal":     lt.String(),
 		})
@@ -366,6 +366,15 @@ func BuildPrefCalcBOMPayload(rollup domain.OriginRollup) map[string]any {
 		"TotalValue": rollup.TotalValue.String(),
 		"Groups":     groups,
 	}
+}
+
+func formatCleanDecimal(d domain.Decimal) string {
+	s := d.String()
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(s, "0")
+		s = strings.TrimRight(s, ".")
+	}
+	return s
 }
 
 func formatAddressLine(a domain.Address) string {

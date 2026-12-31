@@ -65,6 +65,11 @@ td {
 
 .num {
   text-align: right;
+  white-space: nowrap;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .summary {

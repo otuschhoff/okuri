@@ -392,13 +392,14 @@ func (s *Server) buildConsignmentPDFPayload(
 		if err != nil {
 			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
 		}
+		recipient, _ := s.deps.MasterData.ResolveConsignmentRecipient(ctx, c)
 		serialMap := make(map[string][]domain.DocumentItemSerialNumber, len(items))
 		for _, it := range items {
 			if sns, snErr := s.deps.Consignments.ListSerialNumbers(ctx, it.GUID); snErr == nil {
 				serialMap[it.GUID] = sns
 			}
 		}
-		return reports.BuildDeliveryNotePayload(c, domain.Address{}, items, serialMap), nil
+		return reports.BuildDeliveryNotePayload(c, recipient, items, serialMap), nil
 	case reports.DocPackingList:
 		nodes, err := s.deps.Packing.ListPackingByOwner(ctx, c.GUID)
 		if err != nil {
@@ -416,6 +417,7 @@ func (s *Server) buildConsignmentPDFPayload(
 		if err != nil {
 			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
 		}
+		recipient, _ := s.deps.MasterData.ResolveConsignmentRecipient(ctx, c)
 		lines := make([]reports.InvoiceLine, 0, len(items))
 		for _, it := range items {
 			lines = append(lines, reports.InvoiceLine{
@@ -425,7 +427,7 @@ func (s *Server) buildConsignmentPDFPayload(
 				Quantity:    it.Quantity,
 			})
 		}
-		return reports.BuildCommercialInvoicePayload(c, domain.Address{}, "EUR", lines) //nolint:wrapcheck // reports error handled by writeDomainError
+		return reports.BuildCommercialInvoicePayload(c, recipient, "EUR", lines) //nolint:wrapcheck // reports error handled by writeDomainError
 	case reports.DocConsignmentManifest:
 		return reports.BuildConsignmentManifestPayload(c.Company, time.Now().UTC(), []domain.Consignment{c}), nil
 	case reports.DocPrefCalcBOM:
