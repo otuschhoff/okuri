@@ -24,20 +24,25 @@
   import AuditView from './views/AuditView.svelte';
   import SettingsView from './views/SettingsView.svelte';
 
-  const initialRoute = typeof window !== 'undefined' ? parseRoute(window.location.pathname) : { tab: 'dashboard' as NavTab };
+  const initialRoute =
+    typeof window !== 'undefined'
+      ? parseRoute(window.location.pathname, window.location.search)
+      : { tab: 'dashboard' as NavTab };
 
   let identity = $state<Identity | null>(null);
   let checkingAuth = $state(true);
   let activeTab = $state<NavTab>(initialRoute.tab);
   let routeObjectId = $state<string | undefined>(initialRoute.objectId);
+  let routeQuery = $state<string | undefined>(initialRoute.query);
   let paletteOpen = $state(false);
   let readOnly = $state(false);
   let themePref = $state<ThemePreference>(loadThemePreference());
 
-  function navigate(tab: NavTab, objectId?: string, replace = false): void {
+  function navigate(tab: NavTab, objectId?: string, query?: string, replace = false): void {
     activeTab = tab;
     routeObjectId = objectId?.trim() || undefined;
-    syncBrowserURL(tab, routeObjectId, replace);
+    routeQuery = query?.trim() || undefined;
+    syncBrowserURL(tab, routeObjectId, routeQuery, replace);
   }
 
   function toggleTheme(): void {
@@ -90,14 +95,15 @@
     applyTheme(themePref);
     // Normalize bare "/" to "/dashboard" via replaceState without adding history noise.
     if (window.location.pathname === '/') {
-      syncBrowserURL(activeTab, routeObjectId, true);
+      syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
     }
     void loadMe();
 
     const onPopState = () => {
-      const parsed = parseRoute(window.location.pathname);
+      const parsed = parseRoute(window.location.pathname, window.location.search);
       activeTab = parsed.tab;
       routeObjectId = parsed.objectId;
+      routeQuery = parsed.query;
     };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -168,7 +174,8 @@
       {:else if activeTab === 'masterdata'}
         <MasterDataView
           selectedId={routeObjectId}
-          onSelectId={(id) => navigate('masterdata', id)}
+          initialQuery={routeQuery}
+          onSelectId={(id, q) => navigate('masterdata', id, q)}
         />
       {:else if activeTab === 'routing'}
         <RoutingView />
@@ -193,6 +200,6 @@
   <CommandPalette
     open={paletteOpen}
     onClose={() => (paletteOpen = false)}
-    onSelect={(tab, objectId) => navigate(tab, objectId)}
+    onSelect={(tab, objectId, q) => navigate(tab, objectId, q)}
   />
 {/if}

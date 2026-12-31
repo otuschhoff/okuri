@@ -120,7 +120,7 @@
 
   async function selectCustomerByRef(ref: string): Promise<void> {
     const num = Number.parseInt(ref, 10);
-    if (Number.isFinite(num) && num > 0) {
+    if (String(num) === ref && num > 0) {
       const local = customers.find((c) => c.id === num);
       if (local) {
         await selectCustomer(local, false);
@@ -135,6 +135,24 @@
       } catch {
         // Ignore missing deep-link ID.
       }
+      return;
+    }
+    // Name-based deep link (e.g. from global FTS5 search).
+    const lower = ref.toLowerCase();
+    const localByName = customers.find((c) => c.name.toLowerCase() === lower);
+    if (localByName) {
+      await selectCustomer(localByName, true);
+      return;
+    }
+    try {
+      const matches = await apiRequest<CustomerSummary[]>(`/api/customers?q=${encodeURIComponent(ref)}&limit=10`);
+      const best =
+        matches?.find((c) => c.name.toLowerCase() === lower) ?? matches?.[0];
+      if (best) {
+        await selectCustomer(best, true);
+      }
+    } catch {
+      // Ignore missing deep-link name.
     }
   }
 

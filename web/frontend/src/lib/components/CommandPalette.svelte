@@ -21,7 +21,7 @@
   interface Props {
     open: boolean;
     onClose: () => void;
-    onSelect: (tab: NavTab, objectId?: string) => void;
+    onSelect: (tab: NavTab, objectId?: string, query?: string) => void;
   }
 
   let { open, onClose, onSelect }: Props = $props();
@@ -97,15 +97,15 @@
     }
   }
 
-  function choose(tab: NavTab, objectId?: string): void {
-    onSelect(tab, objectId);
+  function choose(tab: NavTab, objectId?: string, q?: string): void {
+    onSelect(tab, objectId, q);
     query = '';
     hits = [];
     onClose();
   }
 
   function openHit(hit: SearchHit): void {
-    if (hit.entity_type === 'consignment') {
+    if (hit.entity_type === 'consignment' || hit.entity_type === 'item') {
       choose('consignments', hit.entity_id);
       return;
     }
@@ -113,8 +113,16 @@
       choose('customers', hit.entity_id);
       return;
     }
-    if (hit.entity_type === 'tracking' || hit.entity_type === 'serial') {
-      choose('packing');
+    if (hit.entity_type === 'part') {
+      choose('masterdata', 'bPart', hit.title);
+      return;
+    }
+    if (hit.entity_type === 'tracking') {
+      choose('masterdata', 'dPackingData', hit.entity_id);
+      return;
+    }
+    if (hit.entity_type === 'serial') {
+      choose('masterdata', 'dDocumentItemSerialNumber', hit.entity_id);
       return;
     }
     choose('masterdata');

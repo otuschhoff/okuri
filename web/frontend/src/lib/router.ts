@@ -3,6 +3,7 @@ import type { NavTab } from './components/Sidebar.svelte';
 export interface AppRoute {
   tab: NavTab;
   objectId?: string;
+  query?: string;
 }
 
 const VALID_TABS = new Set<NavTab>([
@@ -19,45 +20,51 @@ const VALID_TABS = new Set<NavTab>([
   'settings'
 ]);
 
-export function parseRoute(pathname: string): AppRoute {
+export function parseRoute(pathname: string, search = ''): AppRoute {
   const segments = pathname
     .split('/')
     .map((s) => s.trim())
     .filter(Boolean);
+  const qs = search ? new URLSearchParams(search) : null;
+  const query = qs?.get('q')?.trim() || undefined;
   if (segments.length === 0) {
-    return { tab: 'dashboard' };
+    return query ? { tab: 'dashboard', query } : { tab: 'dashboard' };
   }
   const first = segments[0].toLowerCase() as NavTab;
   if (!VALID_TABS.has(first)) {
     return { tab: 'dashboard' };
   }
+  let objectId: string | undefined;
   if (segments.length >= 2) {
     try {
       const decoded = decodeURIComponent(segments[1]).trim();
-      if (decoded) {
-        return { tab: first, objectId: decoded };
-      }
+      if (decoded) objectId = decoded;
     } catch {
-      return { tab: first, objectId: segments[1] };
+      objectId = segments[1];
     }
   }
-  return { tab: first };
+  const out: AppRoute = { tab: first };
+  if (objectId) out.objectId = objectId;
+  if (query) out.query = query;
+  return out;
 }
 
-export function formatRoute(tab: NavTab, objectId?: string): string {
+export function formatRoute(tab: NavTab, objectId?: string, query?: string): string {
   const base = `/${tab}`;
   const trimmed = objectId?.trim();
-  if (!trimmed) return base;
-  return `${base}/${encodeURIComponent(trimmed)}`;
+  const path = trimmed ? `${base}/${encodeURIComponent(trimmed)}` : base;
+  const q = query?.trim();
+  return q ? `${path}?q=${encodeURIComponent(q)}` : path;
 }
 
-export function syncBrowserURL(tab: NavTab, objectId?: string, replace = false): void {
+export function syncBrowserURL(tab: NavTab, objectId?: string, query?: string, replace = false): void {
   if (typeof window === 'undefined' || !window.history) return;
-  const next = formatRoute(tab, objectId);
-  if (window.location.pathname === next) return;
+  const next = formatRoute(tab, objectId, query);
+  const current = window.location.pathname + window.location.search;
+  if (current === next) return;
   if (replace) {
-    window.history.replaceState({ tab, objectId }, '', next);
+    window.history.replaceState({ tab, objectId, query }, '', next);
   } else {
-    window.history.pushState({ tab, objectId }, '', next);
+    window.history.pushState({ tab, objectId, query }, '', next);
   }
 }

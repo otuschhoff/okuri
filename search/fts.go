@@ -329,8 +329,10 @@ func (idx *Index) loadCustomerDocs(ctx context.Context) []indexDoc {
 }
 
 func (idx *Index) loadItemDocs(ctx context.Context) []indexDoc {
-	q := `SELECT idDocumentItem, COALESCE(idDocument, 0), COALESCE(sPart, ''), COALESCE(sPartDescription1, '')
-		FROM dDocumentItem`
+	q := `SELECT i.idDocumentItem, COALESCE(i.idDocument, 0), COALESCE(c.idConsignment, 0),
+		COALESCE(c.nConsignmentNumber, 0), COALESCE(i.sPart, ''), COALESCE(i.sPartDescription1, '')
+		FROM dDocumentItem i
+		LEFT JOIN dConsignment c ON c.idMainDocument = i.idDocument`
 	rows, err := idx.source.Reader().QueryContext(ctx, q)
 	if err != nil {
 		return nil
@@ -338,20 +340,26 @@ func (idx *Index) loadItemDocs(ctx context.Context) []indexDoc {
 	defer func() { _ = rows.Close() }()
 	var out []indexDoc
 	for rows.Next() && len(out) < maxSourceRowsPerEntity {
-		var id, docID int
+		var id, docID, consID, consNum int
 		var part, desc string
-		if rows.Scan(&id, &docID, &part, &desc) != nil {
+		if rows.Scan(&id, &docID, &consID, &consNum, &part, &desc) != nil {
 			continue
 		}
 		part, desc = strings.TrimSpace(part), strings.TrimSpace(desc)
 		if part == "" && desc == "" {
 			continue
 		}
+		targetID := docID
+		sub := fmt.Sprintf("Document #%d · %s", docID, desc)
+		if consID > 0 {
+			targetID = consID
+			sub = fmt.Sprintf("Consignment #%d · %s", consNum, desc)
+		}
 		out = append(out, indexDoc{
 			entityType: "item",
-			entityID:   strconv.Itoa(docID),
+			entityID:   strconv.Itoa(targetID),
 			title:      part,
-			subtitle:   fmt.Sprintf("Document #%d · %s", docID, desc),
+			subtitle:   strings.TrimSpace(sub),
 			body:       strings.TrimSpace(part + " " + desc),
 		})
 	}

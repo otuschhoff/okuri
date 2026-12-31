@@ -6,10 +6,11 @@
 
   interface Props {
     selectedId?: string;
-    onSelectId?: (id?: string) => void;
+    initialQuery?: string;
+    onSelectId?: (id?: string, q?: string) => void;
   }
 
-  let { selectedId, onSelectId }: Props = $props();
+  let { selectedId, initialQuery, onSelectId }: Props = $props();
 
   interface BrowseResponse {
     table: GUITablePayload;
@@ -125,8 +126,9 @@
     }, 250);
   }
 
-  function applyRouteSelection(id: string | undefined): void {
+  function applyRouteSelection(id: string | undefined, q?: string): void {
     const trimmed = id?.trim();
+    if (q !== undefined) query = q;
     if (!trimmed || trimmed === 'overview') {
       tab = 'overview';
       void load();
@@ -143,7 +145,7 @@
   }
 
   onMount(() => {
-    applyRouteSelection(selectedId);
+    applyRouteSelection(selectedId, initialQuery);
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       activeAbort?.abort();
@@ -152,14 +154,21 @@
 
   $effect(() => {
     const target = selectedId?.trim();
-    if (target === 'addresses' && tab !== 'addresses') {
-      applyRouteSelection(target);
-    } else if (target === 'commodities' && tab !== 'commodities') {
-      applyRouteSelection(target);
-    } else if (target && target !== 'overview' && target !== 'addresses' && target !== 'commodities' && (tab !== 'browser' || activeTableName !== target)) {
-      applyRouteSelection(target);
+    const targetQ = initialQuery?.trim() ?? '';
+    if (target === 'addresses' && (tab !== 'addresses' || (targetQ && query !== targetQ))) {
+      applyRouteSelection(target, targetQ);
+    } else if (target === 'commodities' && (tab !== 'commodities' || (targetQ && query !== targetQ))) {
+      applyRouteSelection(target, targetQ);
+    } else if (
+      target &&
+      target !== 'overview' &&
+      target !== 'addresses' &&
+      target !== 'commodities' &&
+      (tab !== 'browser' || activeTableName !== target || (targetQ && query !== targetQ))
+    ) {
+      applyRouteSelection(target, targetQ);
     } else if (!target && tab !== 'overview') {
-      applyRouteSelection(undefined);
+      applyRouteSelection(undefined, '');
     }
   });
 </script>
