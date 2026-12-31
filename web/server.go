@@ -27,6 +27,7 @@ import (
 	"github.com/otuschhoff/okuri/migrate"
 	"github.com/otuschhoff/okuri/prefcalc"
 	"github.com/otuschhoff/okuri/reports"
+	"github.com/otuschhoff/okuri/search"
 	"github.com/otuschhoff/okuri/store"
 )
 
@@ -57,6 +58,7 @@ type Dependencies struct {
 	PDFRenderer     *reports.PDFRenderer
 	IPPClient       *reports.IPPClient
 	Syncer          *migrate.Syncer
+	Search          *search.Index
 	Scheduler       *jobs.Scheduler
 	Sessions        *auth.SessionStore
 	OIDC            *auth.OIDCHandler
@@ -212,6 +214,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.registerCarrierRoutes(mux)
 	s.registerPrefCalcRoutes(mux)
 	s.registerMigrateRoutes(mux)
+	s.registerSearchRoutes(mux)
 
 	// Embedded SPA & static assets.
 	mux.Handle("/", newStaticHandler())

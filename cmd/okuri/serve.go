@@ -21,6 +21,7 @@ import (
 	"github.com/otuschhoff/okuri/jobs"
 	"github.com/otuschhoff/okuri/migrate"
 	"github.com/otuschhoff/okuri/reports"
+	"github.com/otuschhoff/okuri/search"
 	"github.com/otuschhoff/okuri/store"
 	"github.com/otuschhoff/okuri/telemetry"
 	"github.com/otuschhoff/okuri/web"
@@ -31,6 +32,7 @@ const (
 	maxHealthcheckDrainBytes = 4096
 	sqliteCheckpointInterval = time.Hour
 	sqliteBackupInterval     = 24 * time.Hour
+	ftsRefreshInterval       = 5 * time.Minute
 	defaultSSEClients        = 128
 	defaultSSEBuffer         = 32
 )
@@ -142,6 +144,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		syncer = migrate.NewSyncer(primary, syncTarget, migrate.DefaultBatchSize)
 	}
 
+	searchIdx, err := initSearchIndex(ctx, primary, syncTarget, sched, logger)
+	if err != nil {
+		return err
+	}
+
 	sseHub := web.NewSSEHub(defaultSSEClients, defaultSSEBuffer)
 	carrier := buildCarrierBridge(ctx, cfg.CarrierBridge, sseHub, logger)
 	defer carrier.stop()
@@ -154,6 +161,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		SOAPAdapter:     carrier.soap,
 		PDFRenderer:     reports.NewPDFRenderer(reports.PDFRendererOptions{}),
 		Syncer:          syncer,
+		Search:          searchIdx,
 		Scheduler:       sched,
 		Sessions:        sessions,
 		OIDC:            oidcHandler,
@@ -167,6 +175,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	schedDone := make(chan struct{})
 	go func() {
 		defer close(schedDone)
+		if searchIdx != nil {
+			if _, rErr := searchIdx.Rebuild(schedCtx); rErr != nil && schedCtx.Err() == nil {
+				logger.WarnContext(schedCtx, "initial fts5 search build failed", "error", rErr.Error())
+			}
+		}
 		sched.Start(schedCtx)
 	}()
 	defer func() {
@@ -179,6 +192,33 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return fmt.Errorf("serve http: %w", err)
 	}
 	return nil
+}
+
+func initSearchIndex(
+	ctx context.Context,
+	primary *db.Handle,
+	syncTarget *db.Handle,
+	sched *jobs.Scheduler,
+	logger *slog.Logger,
+) (*search.Index, error) {
+	ftsDB := syncTarget
+	if ftsDB == nil && primary.Dialect() == db.DialectSQLite {
+		ftsDB = primary
+	}
+	if ftsDB == nil {
+		return nil, nil //nolint:nilnil // FTS5 disabled when running pure mssql without local SQLite.
+	}
+	idx, err := search.NewIndex(primary, ftsDB, logger)
+	if err != nil {
+		return nil, fmt.Errorf("init fts5 search index: %w", err)
+	}
+	if err := idx.Init(ctx); err != nil {
+		return nil, fmt.Errorf("init fts5 schema: %w", err)
+	}
+	if err := sched.Register(idx.NewRefreshJob(ftsRefreshInterval)); err != nil {
+		return nil, fmt.Errorf("register fts5 refresh job: %w", err)
+	}
+	return idx, nil
 }
 
 func registerSQLiteJobs(sched *jobs.Scheduler, primary *db.Handle, backupDir string) error {
