@@ -108,7 +108,7 @@
       onOpenPalette={() => (paletteOpen = true)}
       onLogout={logout}
     />
-    <main class="flex-1 overflow-y-auto p-6">
+    <main class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-3">
       {#if readOnly}
         <div
           class="mb-4 flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium"

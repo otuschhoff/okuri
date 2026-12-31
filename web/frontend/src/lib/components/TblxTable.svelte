@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { type GUIAlign, type GUITablePayload, type GUITone } from '../tblx';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
+  import { downloadCSV, downloadJSON } from '../export';
   import StatusBadge from './StatusBadge.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
@@ -242,11 +243,24 @@
   function cellLink(rowIdx: number, colIdx: number): string {
     return payload.cellLinks?.[rowIdx]?.[colIdx] ?? '';
   }
+
+  function exportFiltered(fmt: 'csv' | 'json'): void {
+    const headers = visibleColumns.map((c) => c.col.header);
+    const rows = visibleRowIndices.map((rowIdx) =>
+      visibleColumns.map((c) => payload.rows?.[rowIdx]?.[c.origIdx] ?? '')
+    );
+    const slug = payload.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'okuri-table';
+    if (fmt === 'csv') {
+      downloadCSV(`${slug}.csv`, headers, rows);
+    } else {
+      downloadJSON(`${slug}.json`, headers, rows);
+    }
+  }
 </script>
 
-<div class="okuri-surface rounded-xl">
+<div class="okuri-surface flex min-h-0 flex-1 flex-col rounded-xl">
   <div
-    class="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
+    class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b px-4 py-3"
     style="border-color: var(--border-color);"
   >
     <div class="flex items-center gap-2">
@@ -258,10 +272,28 @@
         {visibleRowIndices.length.toLocaleString()} / {(totalEstimate ?? payload.stats.totalRows).toLocaleString()}
       </span>
     </div>
-    <div class="relative flex items-center gap-2">
+    <div class="relative flex flex-wrap items-center gap-1.5">
       {#if searchable && (payload.rows?.length ?? 0) > 0}
-        <input type="search" bind:value={query} placeholder="Global filter…" class="w-44 text-xs" />
+        <input type="search" bind:value={query} placeholder="Filter (*, ?)…" class="w-44 text-xs" />
       {/if}
+      <button
+        type="button"
+        onclick={() => exportFiltered('csv')}
+        class="rounded-md border px-2 py-1 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        title="Export visible filtered rows as CSV"
+      >
+        CSV
+      </button>
+      <button
+        type="button"
+        onclick={() => exportFiltered('json')}
+        class="rounded-md border px-2 py-1 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        title="Export visible filtered rows as JSON"
+      >
+        JSON
+      </button>
       <button
         type="button"
         onclick={() => (showColMenu = !showColMenu)}
@@ -322,7 +354,7 @@
 
   <div
     bind:this={scrollEl}
-    class="max-h-[66vh] overflow-auto"
+    class="min-h-0 flex-1 overflow-auto"
     style="overflow-anchor: none;"
     onscroll={handleScroll}
   >

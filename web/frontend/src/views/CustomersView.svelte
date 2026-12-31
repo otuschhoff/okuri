@@ -3,8 +3,10 @@
   import { apiRequest, type Consignment } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
+  import type { GUITablePayload } from '../lib/tblx';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
   interface CustomerSummary {
     name: string;
@@ -88,6 +90,20 @@
     }, 250);
   }
 
+  const customerTable = $derived<GUITablePayload>({
+    version: 1,
+    title: t('customers.title'),
+    columns: [
+      { key: 'name', header: t('customers.col.company'), align: 'left', kind: 'text' },
+      { key: 'street', header: t('customers.col.street'), align: 'left', kind: 'text' },
+      { key: 'zip', header: t('customers.col.zip'), align: 'left', kind: 'text' },
+      { key: 'city', header: t('customers.col.city'), align: 'left', kind: 'text' },
+      { key: 'records', header: t('customers.col.records'), align: 'right', kind: 'number' }
+    ],
+    rows: customers.map((c) => [c.name, c.street || '—', c.zip || '—', c.city || '—', String(c.record_count)]),
+    stats: { totalRows: customers.length }
+  });
+
   onMount(() => {
     void load(true);
     return () => {
@@ -96,8 +112,8 @@
   });
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-xl font-bold">{t('customers.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
@@ -125,59 +141,22 @@
   </div>
 
   {#if error}
-    <div class="rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
       {error}
     </div>
   {/if}
 
-  <div class="max-h-[70vh] overflow-auto rounded-lg border" style="border-color: var(--border-color); overflow-anchor: none;">
-    <table class="w-full border-collapse text-left text-xs">
-      <thead class="sticky top-0 z-10">
-        <tr style="background: var(--bg-card); border-bottom: 1px solid var(--border-color);">
-          <th class="px-3 py-2 font-semibold uppercase" style="color: var(--text-muted);">Customer Company</th>
-          <th class="px-3 py-2 font-semibold uppercase" style="color: var(--text-muted);">Street</th>
-          <th class="px-3 py-2 font-semibold uppercase" style="color: var(--text-muted);">ZIP</th>
-          <th class="px-3 py-2 font-semibold uppercase" style="color: var(--text-muted);">City</th>
-          <th class="px-3 py-2 text-right font-semibold uppercase" style="color: var(--text-muted);">Address Records</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each customers as c}
-          <tr
-            class="cursor-pointer border-b transition-colors hover:opacity-85"
-            style="border-color: var(--border-color);"
-            onclick={() => void selectCustomer(c)}
-          >
-            <td class="px-3 py-2 font-semibold">{c.name}</td>
-            <td class="px-3 py-2">{c.street || '—'}</td>
-            <td class="px-3 py-2 font-mono">{c.zip || '—'}</td>
-            <td class="px-3 py-2">{c.city || '—'}</td>
-            <td class="px-3 py-2 text-right font-mono">{c.record_count.toLocaleString()}</td>
-          </tr>
-        {/each}
-        {#if !loading && customers.length === 0}
-          <tr>
-            <td colspan={5} class="px-3 py-8 text-center" style="color: var(--text-muted);">
-              No matching customers found.
-            </td>
-          </tr>
-        {/if}
-      </tbody>
-    </table>
-    {#if hasMore}
-      <div class="flex justify-center py-3">
-        <button
-          type="button"
-          disabled={loadingMore}
-          onclick={() => void load(false)}
-          class="rounded-md border px-3 py-1 text-xs font-semibold disabled:opacity-50"
-          style="border-color: var(--border-color); background: var(--bg-card);"
-        >
-          {loadingMore ? 'Loading more…' : 'Load next 100 customers'}
-        </button>
-      </div>
-    {/if}
-  </div>
+  <TblxTable
+    payload={customerTable}
+    emptyMessage={t('customers.empty')}
+    hasMore={hasMore}
+    loadingMore={loadingMore}
+    onLoadMore={() => void load(false)}
+    onRowClick={(rowIdx) => {
+      const c = customers[rowIdx];
+      if (c) void selectCustomer(c);
+    }}
+  />
 </div>
 
 <DetailPane

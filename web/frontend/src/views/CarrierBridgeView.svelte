@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { apiRequest, type CarrierEvent } from '../lib/api';
-  import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import type { GUITablePayload, GUITone } from '../lib/tblx';
+  import TblxTable from '../lib/components/TblxTable.svelte';
 
   let carrier = $state('DHL');
   let consignmentId = $state('1');
@@ -9,6 +10,27 @@
   let events = $state<CarrierEvent[]>([]);
   let statusMsg = $state('');
   let error = $state('');
+
+  function statusTone(st: string): GUITone {
+    if (st === 'succeeded') return 'success';
+    if (st === 'failed') return 'critical';
+    return 'warning';
+  }
+
+  const eventsTable = $derived<GUITablePayload>({
+    version: 1,
+    title: 'Carrier Dispatch Events',
+    columns: [
+      { key: 'job_id', header: 'Job ID', align: 'left', kind: 'text' },
+      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
+      { key: 'command', header: 'Command', align: 'left', kind: 'text' },
+      { key: 'tracking', header: 'Tracking', align: 'left', kind: 'text' },
+      { key: 'status', header: 'Status', align: 'left', kind: 'status' }
+    ],
+    rows: events.map((ev) => [ev.job_id, ev.carrier, ev.command, ev.tracking_number ?? '—', ev.status]),
+    cellTones: events.map((ev) => ['', '', '', '', statusTone(ev.status)]),
+    stats: { totalRows: events.length }
+  });
 
   async function loadEvents(): Promise<void> {
     try {
@@ -43,15 +65,15 @@
   });
 </script>
 
-<div class="space-y-5">
-  <div>
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="shrink-0">
     <h1 class="text-xl font-bold">Carrier Bridge</h1>
     <p class="text-xs" style="color: var(--text-muted);">
       Dispatch labels via Mode A (SOAP bridge) or Mode B (native DHL, FedEx, UPS REST).
     </p>
   </div>
 
-  <div class="okuri-surface flex flex-wrap items-end gap-3 rounded-xl p-4">
+  <div class="okuri-surface flex shrink-0 flex-wrap items-end gap-3 rounded-xl p-4">
     <div>
       <label class="mb-1 block text-xs font-medium" for="cb-carrier">Carrier</label>
       <select id="cb-carrier" bind:value={carrier}>
@@ -79,50 +101,15 @@
   </div>
 
   {#if statusMsg}
-    <div class="rounded-lg px-3 py-2 text-xs" style="background: var(--status-ok-bg); color: var(--status-ok-fg);">
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-ok-bg); color: var(--status-ok-fg);">
       {statusMsg}
     </div>
   {/if}
   {#if error}
-    <div class="rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
       {error}
     </div>
   {/if}
 
-  <div class="overflow-x-auto rounded-lg border" style="border-color: var(--border-color);">
-    <table class="w-full border-collapse text-left text-xs">
-      <thead>
-        <tr style="background: var(--bg-card); border-bottom: 1px solid var(--border-color);">
-          <th class="px-3 py-2">Job ID</th>
-          <th class="px-3 py-2">Carrier</th>
-          <th class="px-3 py-2">Command</th>
-          <th class="px-3 py-2">Tracking</th>
-          <th class="px-3 py-2">Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {#each events as ev}
-          <tr class="border-b" style="border-color: var(--border-color);">
-            <td class="px-3 py-2 font-mono">{ev.job_id}</td>
-            <td class="px-3 py-2 font-semibold">{ev.carrier}</td>
-            <td class="px-3 py-2">{ev.command}</td>
-            <td class="px-3 py-2 font-mono">{ev.tracking_number ?? '—'}</td>
-            <td class="px-3 py-2">
-              <StatusBadge
-                label={ev.status}
-                tone={ev.status === 'succeeded' ? 'ok' : ev.status === 'failed' ? 'err' : 'warn'}
-              />
-            </td>
-          </tr>
-        {/each}
-        {#if events.length === 0}
-          <tr>
-            <td colspan={5} class="px-3 py-6 text-center" style="color: var(--text-muted);">
-              No carrier events recorded.
-            </td>
-          </tr>
-        {/if}
-      </tbody>
-    </table>
-  </div>
+  <TblxTable payload={eventsTable} emptyMessage="No carrier events recorded." />
 </div>

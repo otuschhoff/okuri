@@ -375,8 +375,8 @@
   });
 </script>
 
-<div class="space-y-4">
-  <div class="flex flex-wrap items-center justify-between gap-3">
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-xl font-bold">{t('consignments.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
@@ -499,7 +499,7 @@
 
   <div
     bind:this={scrollEl}
-    class="max-h-[68vh] overflow-auto rounded-lg border"
+    class="min-h-0 flex-1 overflow-auto rounded-lg border"
     style="border-color: var(--border-color); overflow-anchor: none;"
     onscroll={handleScroll}
   >

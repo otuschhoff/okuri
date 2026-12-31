@@ -126,8 +126,8 @@
   });
 </script>
 
-<div class="space-y-4">
-  <div>
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="shrink-0">
     <h1 class="text-xl font-bold">Master Data &amp; Database Explorer</h1>
     <p class="text-xs" style="color: var(--text-muted);">
       Click any table in DB Content Overview to browse it live with virtual scrolling &amp; dynamic scroll hydration.
