@@ -109,17 +109,27 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 // and the count matching search.
 func (s *Store) CountCustomers(ctx context.Context, search string, excludeCompanies ...string) (int64, int64, error) {
 	baseWhere, baseArgs := buildCustomerFilter("", excludeCompanies)
+	where, args := buildCustomerFilter(search, excludeCompanies)
+	return s.countTotalAndFiltered(ctx, "customers", "SELECT COUNT(*) FROM customers", baseWhere, baseArgs, search, where, args)
+}
+
+func (s *Store) countTotalAndFiltered(
+	ctx context.Context,
+	label, selectFrom, baseWhere string,
+	baseArgs []any,
+	search, filteredWhere string,
+	filteredArgs []any,
+) (int64, int64, error) {
 	var total int64
-	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM customers"+baseWhere, baseArgs...).Scan(&total); err != nil {
-		return 0, 0, fmt.Errorf("count customers: %w", err)
+	if err := s.h.Reader().QueryRowContext(ctx, selectFrom+baseWhere, baseArgs...).Scan(&total); err != nil {
+		return 0, 0, fmt.Errorf("count %s: %w", label, err)
 	}
 	if strings.TrimSpace(search) == "" {
 		return total, total, nil
 	}
-	where, args := buildCustomerFilter(search, excludeCompanies)
 	var matched int64
-	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM customers"+where, args...).Scan(&matched); err != nil {
-		return total, 0, fmt.Errorf("count filtered customers: %w", err)
+	if err := s.h.Reader().QueryRowContext(ctx, selectFrom+filteredWhere, filteredArgs...).Scan(&matched); err != nil {
+		return total, 0, fmt.Errorf("count filtered %s: %w", label, err)
 	}
 	return total, matched, nil
 }
@@ -508,4 +518,175 @@ func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCo
 	}
 	defer func() { _ = rows.Close() }()
 	return scanConsignmentRows(rows)
+}
+
+// AgentSummary represents a shipping/customs operator (handling agent) who
+// performed logged actions on consignments.
+type AgentSummary struct {
+	Username         string `json:"username"`
+	ActionCount      int64  `json:"action_count"`
+	ConsignmentCount int64  `json:"consignment_count"`
+	FirstActionAt    string `json:"first_action_at"`
+	LastActionAt     string `json:"last_action_at"`
+}
+
+// AgentAction represents a single logged action taken by an agent on a consignment.
+type AgentAction struct {
+	ID                 int64  `json:"id"`
+	ConsignmentID      int64  `json:"consignment_id"`
+	ConsignmentNumber  int    `json:"consignment_number"`
+	CompanyCode        string `json:"company_code"`
+	DestinationCountry string `json:"destination_country"`
+	LoggedAt           string `json:"logged_at"`
+	ActionType         int    `json:"action_type"`
+	Info               string `json:"info"`
+	Username           string `json:"username"`
+}
+
+// ListAgents returns case-coalesced handling agents ordered by action count descending,
+// optionally filtered by search and excluding actions on excludeCompanies.
+func (s *Store) ListAgents(ctx context.Context, search string, limit, offset int, excludeCompanies ...string) ([]AgentSummary, error) {
+	if limit <= 0 || limit > maxV2Limit {
+		limit = defaultV2Limit
+	}
+	offset = max(offset, 0)
+
+	where, args := buildAgentFilter(search, excludeCompanies)
+	args = append(args, limit, offset)
+	query := fmt.Sprintf(`
+		SELECT MIN(CASE WHEN SUBSTR(TRIM(l.username),1,1) = UPPER(SUBSTR(TRIM(l.username),1,1)) THEN TRIM(l.username) ELSE TRIM(l.username) END) AS display_user,
+			COUNT(*) AS action_cnt,
+			COUNT(DISTINCT l.consignment_id) AS cons_cnt,
+			MIN(l.logged_at) AS first_at,
+			MAX(l.logged_at) AS last_at
+		FROM consignment_logs l
+		LEFT JOIN consignments c ON c.id = l.consignment_id
+		%s
+		GROUP BY LOWER(TRIM(l.username))
+		ORDER BY action_cnt DESC, display_user COLLATE NOCASE ASC
+		LIMIT ?%d OFFSET ?%d`,
+		where, len(args)-1, len(args),
+	)
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list agents: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]AgentSummary, 0, limit)
+	for rows.Next() {
+		var a AgentSummary
+		if scanErr := rows.Scan(&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt); scanErr != nil {
+			return nil, fmt.Errorf("scan agent: %w", scanErr)
+		}
+		out = append(out, a)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate agents: %w", rErr)
+	}
+	return out, nil
+}
+
+// CountAgents returns the total distinct agent count (respecting excludeCompanies)
+// and the count matching search.
+func (s *Store) CountAgents(ctx context.Context, search string, excludeCompanies ...string) (int64, int64, error) {
+	baseWhere, baseArgs := buildAgentFilter("", excludeCompanies)
+	where, args := buildAgentFilter(search, excludeCompanies)
+	return s.countTotalAndFiltered(
+		ctx,
+		"agents",
+		"SELECT COUNT(DISTINCT LOWER(TRIM(l.username))) FROM consignment_logs l LEFT JOIN consignments c ON c.id = l.consignment_id",
+		baseWhere, baseArgs, search, where, args,
+	)
+}
+
+// GetAgentByUsername returns summary stats for a single case-insensitive agent username.
+func (s *Store) GetAgentByUsername(ctx context.Context, username string, excludeCompanies ...string) (AgentSummary, error) {
+	u := strings.TrimSpace(username)
+	if u == "" {
+		return AgentSummary{}, fmt.Errorf("%w: agent username is required", domain.ErrValidation)
+	}
+	where, args := buildAgentFilter("", excludeCompanies)
+	args = append(args, strings.ToLower(u))
+	where += fmt.Sprintf(" AND LOWER(TRIM(l.username)) = ?%d", len(args))
+
+	var a AgentSummary
+	err := s.h.Reader().QueryRowContext(ctx, `
+		SELECT MIN(TRIM(l.username)), COUNT(*), COUNT(DISTINCT l.consignment_id), MIN(l.logged_at), MAX(l.logged_at)
+		FROM consignment_logs l
+		LEFT JOIN consignments c ON c.id = l.consignment_id`+where,
+		args...,
+	).Scan(&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt)
+	if err != nil || a.Username == "" {
+		return AgentSummary{}, fmt.Errorf("%w: agent %q", domain.ErrNotFound, username)
+	}
+	return a, nil
+}
+
+// ListAgentActions returns recent logged actions performed by username (case-insensitive).
+func (s *Store) ListAgentActions(ctx context.Context, username string, limit int, excludeCompanies ...string) ([]AgentAction, error) {
+	u := strings.TrimSpace(username)
+	if u == "" {
+		return []AgentAction{}, nil
+	}
+	if limit <= 0 || limit > maxV2Limit {
+		limit = 200
+	}
+	where, args := buildAgentFilter("", excludeCompanies)
+	args = append(args, strings.ToLower(u))
+	where += fmt.Sprintf(" AND LOWER(TRIM(l.username)) = ?%d", len(args))
+	args = append(args, limit)
+
+	query := fmt.Sprintf(`
+		SELECT l.id, l.consignment_id, COALESCE(c.consignment_number, 0),
+			COALESCE(c.company_code, ''), COALESCE(c.destination_country, ''),
+			l.logged_at, l.action_type, l.info, TRIM(l.username)
+		FROM consignment_logs l
+		LEFT JOIN consignments c ON c.id = l.consignment_id
+		%s
+		ORDER BY l.logged_at DESC, l.id DESC
+		LIMIT ?%d`,
+		where, len(args),
+	)
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list agent actions: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]AgentAction, 0, limit)
+	for rows.Next() {
+		var act AgentAction
+		if scanErr := rows.Scan(
+			&act.ID, &act.ConsignmentID, &act.ConsignmentNumber,
+			&act.CompanyCode, &act.DestinationCountry,
+			&act.LoggedAt, &act.ActionType, &act.Info, &act.Username,
+		); scanErr != nil {
+			return nil, fmt.Errorf("scan agent action: %w", scanErr)
+		}
+		out = append(out, act)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate agent actions: %w", rErr)
+	}
+	return out, nil
+}
+
+func buildAgentFilter(search string, excludeCompanies []string) (string, []any) {
+	var args []any
+	conds := []string{"TRIM(l.username) != ''"}
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + q + "%"
+		args = append(args, like)
+		conds = append(conds, fmt.Sprintf("l.username LIKE ?%d", len(args)))
+	}
+	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
+		phs := make([]string, len(cleaned))
+		for i, co := range cleaned {
+			args = append(args, co)
+			phs[i] = fmt.Sprintf("?%d", len(args))
+		}
+		conds = append(conds, fmt.Sprintf("(c.company_code IS NULL OR c.company_code = '' OR c.company_code NOT IN (%s))", strings.Join(phs, ",")))
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
 }

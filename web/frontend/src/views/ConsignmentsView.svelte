@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { FileText, Paperclip, ExternalLink, MapPin, Building2 } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
-  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
+  import { formatAuditAction, formatCompany, formatCountry, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import { matchesColumnFilter, type ColumnFilterState } from '../lib/filter';
@@ -1077,9 +1077,32 @@
         {:else}
           <ul class="space-y-1.5">
             {#each activeLogs as log}
-              <li class="rounded p-2" style="background: var(--bg-card);">
-                <div class="font-semibold">{log.info}</div>
-                <div style="color: var(--text-muted);">{log.user} · {log.date}</div>
+              <li class="rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <StatusBadge
+                    label={formatAuditAction(log.action_type, log.info).title}
+                    tone={formatAuditAction(log.action_type, log.info).tone}
+                  />
+                  {#if formatAuditAction(log.action_type, log.info).detail}
+                    <span class="font-mono text-[11px] font-semibold">
+                      {formatAuditAction(log.action_type, log.info).detail}
+                    </span>
+                  {/if}
+                </div>
+                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">
+                  {#if log.user}
+                    <button
+                      type="button"
+                      onclick={() => onNavigate?.('agents', log.user)}
+                      class="font-semibold underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      {log.user}
+                    </button>
+                    <span>·</span>
+                  {/if}
+                  <span>{formatDateTime(log.date)}</span>
+                </div>
               </li>
             {/each}
           </ul>

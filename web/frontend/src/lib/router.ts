@@ -11,6 +11,7 @@ const VALID_TABS = new Set<NavTab>([
   'consignments',
   'customers',
   'products',
+  'agents',
   'packing',
   'carrier',
   'masterdata',

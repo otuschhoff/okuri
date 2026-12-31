@@ -23,6 +23,9 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/products", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProducts)))
 	mux.Handle("GET /api/products/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetProduct)))
 	mux.Handle("GET /api/products/{code}/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProductConsignments)))
+	mux.Handle("GET /api/agents", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAgents)))
+	mux.Handle("GET /api/agents/{username}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetAgent)))
+	mux.Handle("GET /api/agents/{username}/actions", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAgentActions)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
@@ -184,6 +187,56 @@ func (s *Server) handleListProductConsignments(w http.ResponseWriter, r *http.Re
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	list, err := s.deps.V2Store.ListProductConsignments(r.Context(), r.PathValue("code"), q.Get("company"), limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	searchQ := q.Get("q")
+	excl := s.excludedCompanies(r)
+
+	list, err := s.deps.V2Store.ListAgents(r.Context(), searchQ, limit, offset, excl...)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if total, matched, cErr := s.deps.V2Store.CountAgents(r.Context(), searchQ, excl...); cErr == nil {
+		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "native store not initialized")
+		return
+	}
+	agent, err := s.deps.V2Store.GetAgentByUsername(r.Context(), r.PathValue("username"), s.excludedCompanies(r)...)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, agent)
+}
+
+func (s *Server) handleListAgentActions(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	list, err := s.deps.V2Store.ListAgentActions(r.Context(), r.PathValue("username"), limit, s.excludedCompanies(r)...)
 	if err != nil {
 		writeDomainError(w, err)
 		return

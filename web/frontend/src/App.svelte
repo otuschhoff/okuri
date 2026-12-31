@@ -17,6 +17,7 @@
   import ConsignmentsView from './views/ConsignmentsView.svelte';
   import CustomersView from './views/CustomersView.svelte';
   import ProductsView from './views/ProductsView.svelte';
+  import AgentsView from './views/AgentsView.svelte';
   import PackingView from './views/PackingView.svelte';
   import CarrierBridgeView from './views/CarrierBridgeView.svelte';
   import MasterDataView from './views/MasterDataView.svelte';
@@ -176,6 +177,12 @@
         <ProductsView
           selectedId={routeObjectId}
           onSelectId={(id) => navigate('products', id)}
+          onNavigate={navigate}
+        />
+      {:else if activeTab === 'agents'}
+        <AgentsView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('agents', id)}
           onNavigate={navigate}
         />
       {:else if activeTab === 'packing'}

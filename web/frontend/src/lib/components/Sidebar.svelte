@@ -14,6 +14,7 @@
     Package,
     Building2,
     Cpu,
+    Users,
     Boxes,
     Truck,
     Database,
@@ -34,6 +35,7 @@
     | 'consignments'
     | 'customers'
     | 'products'
+    | 'agents'
     | 'packing'
     | 'carrier'
     | 'masterdata'
@@ -68,6 +70,7 @@
     { id: 'consignments', labelKey: 'nav.consignments', icon: Package },
     { id: 'customers', labelKey: 'nav.customers', icon: Building2 },
     { id: 'products', labelKey: 'nav.products', icon: Cpu },
+    { id: 'agents', labelKey: 'nav.agents', icon: Users },
     { id: 'packing', labelKey: 'nav.packing', icon: Boxes },
     { id: 'carrier', labelKey: 'nav.carrier', icon: Truck },
     { id: 'masterdata', labelKey: 'nav.masterdata', icon: Database },

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, formatNumber, formatTableCell, formatUnit, isMoneyColumn } from './labels';
+import { formatAuditAction, formatDateTime, formatMoney, formatNumber, formatTableCell, formatUnit, isMoneyColumn } from './labels';
 
 describe('number and money formatting', () => {
   it('strips unnecessary trailing decimals on general numbers', () => {
@@ -34,5 +34,17 @@ describe('number and money formatting', () => {
     expect(formatUnit('070', 'de')).toBe('Krt.');
     expect(formatUnit('047', 'en')).toBe('');
     expect(formatTableCell('ST', 'text', 'quantity_unit', 'Unit')).toBe('pcs');
+  });
+
+  it('decodes cryptic audit actions and formats timestamps cleanly', () => {
+    expect(formatAuditAction(31, 'E (T  => E )')).toEqual({
+      title: 'Workflow transition',
+      detail: 'Prepared → Exported',
+      tone: 'warn'
+    });
+    expect(formatAuditAction(20, '994-251204-170').title).toBe('Carrier order booked');
+    expect(formatAuditAction(4, '2x ZRE-Socionext').title).toBe('Document printed');
+    expect(formatAuditAction(1, '').title).toBe('Consignment created');
+    expect(formatDateTime('2025-12-04T11:20:39.894Z')).not.toContain('T11:20:39.894Z');
   });
 });
