@@ -77,6 +77,14 @@
     return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
   }
 
+  function formatQuantity(raw: string | undefined): string {
+    const trimmed = (raw ?? '').trim();
+    if (!trimmed) return '—';
+    const n = Number.parseFloat(trimmed);
+    if (!Number.isFinite(n)) return trimmed;
+    return n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+  }
+
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
     if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
@@ -85,8 +93,10 @@
 
   interface DocumentItem {
     id: number;
+    item_number?: string;
     part: string;
     description1?: string;
+    description2?: string;
     quantity?: string;
     quantity_unit?: string;
   }
@@ -894,17 +904,36 @@
         {#if activeItems.length === 0}
           <p style="color: var(--text-muted);">No document line items recorded.</p>
         {:else}
-          <ul class="space-y-1.5">
-            {#each activeItems as it}
-              <li class="rounded p-2" style="background: var(--bg-card);">
-                <div class="font-mono font-semibold">{it.part || `Item #${it.id}`}</div>
-                {#if it.description1}
-                  <div>{it.description1}</div>
-                {/if}
-                <div style="color: var(--text-muted);">Qty: {it.quantity ?? '—'} {it.quantity_unit ?? ''}</div>
-              </li>
-            {/each}
-          </ul>
+          <div class="overflow-x-auto rounded-lg border" style="border-color: var(--border-color); background: var(--bg-card);">
+            <table class="w-full border-collapse text-left text-xs">
+              <thead>
+                <tr class="border-b text-[11px] uppercase" style="border-color: var(--border-color); color: var(--text-muted);">
+                  <th class="px-2.5 py-1.5 font-semibold">#</th>
+                  <th class="px-2.5 py-1.5 font-semibold">Part</th>
+                  <th class="px-2.5 py-1.5 font-semibold">Description</th>
+                  <th class="px-2.5 py-1.5 text-right font-semibold">Qty</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each activeItems as it, idx}
+                  <tr class="border-b last:border-b-0" style="border-color: var(--border-color);">
+                    <td class="whitespace-nowrap px-2.5 py-1.5 font-mono text-[11px]" style="color: var(--text-muted);">
+                      {formatQuantity(it.item_number) !== '—' ? formatQuantity(it.item_number) : idx + 1}
+                    </td>
+                    <td class="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold">
+                      {it.part || `Item #${it.id}`}
+                    </td>
+                    <td class="px-2.5 py-1.5" style="color: var(--text-muted);">
+                      {[it.description1, it.description2].filter(Boolean).join(' · ') || '—'}
+                    </td>
+                    <td class="whitespace-nowrap px-2.5 py-1.5 text-right font-mono font-semibold">
+                      {formatQuantity(it.quantity)}{it.quantity_unit ? ` ${it.quantity_unit}` : ''}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {/if}
       </div>
 
