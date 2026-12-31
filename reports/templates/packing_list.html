@@ -11,25 +11,25 @@
 <table>
   <thead>
     <tr>
-      <th>Level</th>
-      <th>No.</th>
-      <th>Packing</th>
-      <th>Description</th>
-      <th class="num">Count</th>
-      <th class="num">Gross Weight (kg)</th>
-      <th>NVE / Tracking</th>
+      <th class="num w-xs">Level</th>
+      <th class="num w-xs">No.</th>
+      <th class="nowrap w-md">Packing</th>
+      <th class="w-xl">Description</th>
+      <th class="num w-sm">Count</th>
+      <th class="num w-md">Gross (kg)</th>
+      <th class="nowrap">NVE / Tracking</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Packages}}
     <tr>
-      <td>{{.Level}}</td>
-      <td>{{.Numeration}}</td>
-      <td>{{.PackingCode}}</td>
-      <td>{{.Description}}</td>
-      <td class="num">{{.Count}}</td>
-      <td class="num">{{.GrossWeight}}</td>
-      <td>{{.Tracking}}</td>
+      <td class="num w-xs">{{.Level}}</td>
+      <td class="num w-xs">{{.Numeration}}</td>
+      <td class="nowrap w-md">{{.PackingCode}}</td>
+      <td class="w-xl">{{.Description}}</td>
+      <td class="num w-sm">{{.Count}}</td>
+      <td class="num w-md">{{.GrossWeight}}</td>
+      <td class="nowrap">{{.Tracking}}</td>
     </tr>
     {{end}}
   </tbody>

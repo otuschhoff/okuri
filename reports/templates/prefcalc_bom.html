@@ -7,19 +7,19 @@
 <table>
   <thead>
     <tr>
-      <th>Commodity Code</th>
-      <th class="num">BOM Lines</th>
-      <th class="num">Total Value</th>
-      <th class="num">Share (%)</th>
+      <th class="nowrap">Commodity Code</th>
+      <th class="num w-md">BOM Lines</th>
+      <th class="num w-lg">Total Value</th>
+      <th class="num w-md">Share (%)</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Groups}}
     <tr>
-      <td>{{.CommodityCode}}</td>
-      <td class="num">{{.LineCount}}</td>
-      <td class="num">{{.TotalValue}}</td>
-      <td class="num">{{.SharePercent}}%</td>
+      <td class="nowrap">{{.CommodityCode}}</td>
+      <td class="num w-md">{{.LineCount}}</td>
+      <td class="num w-lg">{{.TotalValue}}</td>
+      <td class="num w-md">{{.SharePercent}}%</td>
     </tr>
     {{end}}
   </tbody>

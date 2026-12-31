@@ -13,25 +13,25 @@
 <table>
   <thead>
     <tr>
-      <th class="num">Pos</th>
-      <th class="nowrap">Part</th>
-      <th>Description</th>
-      <th class="nowrap">Commodity Code</th>
-      <th class="num">Qty</th>
-      <th class="num">Unit Price</th>
-      <th class="num">Line Total</th>
+      <th class="num w-xs">Pos</th>
+      <th class="nowrap w-lg">Part</th>
+      <th class="w-xl">Description</th>
+      <th class="nowrap w-md">Commodity</th>
+      <th class="num w-sm">Qty</th>
+      <th class="num w-md">Unit Price</th>
+      <th class="num w-md">Line Total</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Lines}}
     <tr>
-      <td class="num">{{.ItemNumber}}</td>
-      <td class="nowrap">{{.Part}}</td>
-      <td>{{.Description}}</td>
-      <td class="nowrap">{{.CommodityCode}}</td>
-      <td class="num">{{.Quantity}}</td>
-      <td class="num">{{.UnitPrice}}</td>
-      <td class="num">{{.LineTotal}}</td>
+      <td class="num w-xs">{{.ItemNumber}}</td>
+      <td class="nowrap w-lg">{{.Part}}</td>
+      <td class="w-xl">{{.Description}}</td>
+      <td class="nowrap w-md">{{.CommodityCode}}</td>
+      <td class="num w-sm">{{.Quantity}}</td>
+      <td class="num w-md">{{.UnitPrice}}</td>
+      <td class="num w-md">{{.LineTotal}}</td>
     </tr>
     {{end}}
   </tbody>

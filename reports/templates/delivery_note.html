@@ -13,22 +13,22 @@
 <table>
   <thead>
     <tr>
-      <th class="num">Pos</th>
-      <th class="nowrap">Part</th>
-      <th>Description</th>
-      <th class="num">Qty</th>
-      <th>Unit</th>
+      <th class="num w-xs">Pos</th>
+      <th class="nowrap w-lg">Part</th>
+      <th class="w-xl">Description</th>
+      <th class="num w-sm">Qty</th>
+      <th class="nowrap w-xs">Unit</th>
       <th>Serials</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Items}}
     <tr>
-      <td class="num">{{.ItemNumber}}</td>
-      <td class="nowrap">{{.Part}}</td>
-      <td>{{.Description}}</td>
-      <td class="num">{{.Quantity}}</td>
-      <td>{{.QuantityUnit}}</td>
+      <td class="num w-xs">{{.ItemNumber}}</td>
+      <td class="nowrap w-lg">{{.Part}}</td>
+      <td class="w-xl">{{.Description}}</td>
+      <td class="num w-sm">{{.Quantity}}</td>
+      <td class="nowrap w-xs">{{.QuantityUnit}}</td>
       <td>{{.Serials}}</td>
     </tr>
     {{end}}
