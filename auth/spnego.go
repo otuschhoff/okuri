@@ -154,6 +154,10 @@ func (h *SPNEGOHandler) HandleNegotiate(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("WWW-Authenticate", negotiatePrefix+base64.StdEncoding.EncodeToString(res.ReplyToken))
 	}
 	h.sessions.SetCookie(w, sessTok)
+	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
+	}
 	payload, encErr := json.Marshal(id)
 	if encErr != nil {
 		http.Error(w, "encode identity failed", http.StatusInternalServerError)
