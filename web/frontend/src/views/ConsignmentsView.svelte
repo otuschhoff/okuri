@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { FileText, Paperclip, ExternalLink } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
-  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
@@ -918,7 +918,7 @@
                       {[it.description1, it.description2].filter(Boolean).join(' · ') || '—'}
                     </td>
                     <td class="whitespace-nowrap px-2.5 py-1.5 text-right font-mono font-semibold">
-                      {formatNumber(it.quantity) || '—'}{it.quantity_unit ? ` ${it.quantity_unit}` : ''}
+                      {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
                     </td>
                   </tr>
                 {/each}

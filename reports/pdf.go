@@ -215,7 +215,7 @@ func BuildDeliveryNotePayload(
 			"Part":         it.Part,
 			keyDescription: it.Description1,
 			"Quantity":     formatCleanDecimal(it.Quantity),
-			"QuantityUnit": it.QuantityUnit,
+			"QuantityUnit": formatUnitEN(it.QuantityUnit),
 			"Serials":      strings.Join(snCodes, ", "),
 		})
 	}
@@ -398,6 +398,44 @@ func formatCleanDecimal(d domain.Decimal) string {
 		s = strings.TrimRight(s, ".")
 	}
 	return s
+}
+
+func formatUnitEN(raw string) string {
+	s := strings.ToUpper(strings.TrimRight(strings.TrimSpace(raw), "."))
+	switch s {
+	case "", "047", "092", "765":
+		return ""
+	case "0", "000", "001", "002", "005", "010", "036", "ST", "STK", "STM", "EA", "PC", "PCS", "PIECE", "PIECES", "STÜCK", "STUECK":
+		return "pcs"
+	case "003", "004", "006", "008", "020", "20", "M", "METER", "METRE":
+		return "m"
+	case "10", "KG", "KILOGRAM", "KILOGRAMM":
+		return "kg"
+	case "011", "G", "GRAM", "GRAMM":
+		return "g"
+	case "L", "LITER", "LITRE":
+		return "L"
+	case "026", "ML", "MILLILITER":
+		return "mL"
+	case "025", "080", "PCK", "PKG", "PACK", "PACKUNG":
+		return "pkg"
+	case "070", "KRT", "KT", "CRT", "KTN", "KARTON", "BOX":
+		return "ctn"
+	case "091", "PAL", "PALETTE", "PALETTE(N)":
+		return "pal"
+	case "012", "BTL", "BEUTEL", "BAG":
+		return "bag"
+	case "009", "FL", "BO", "FLASCHE", "BOTTLE":
+		return "btl"
+	case "013", "SAT", "SATZ", "SET":
+		return "set"
+	case "030", "PA", "PAAR", "PAIR", "PR":
+		return "pair"
+	case "140", "KAN", "KANISTER", "CANISTER":
+		return "can"
+	default:
+		return strings.TrimSpace(raw)
+	}
 }
 
 // formatAccountingMoney formats monetary amounts with fixed 2-decimal accounting

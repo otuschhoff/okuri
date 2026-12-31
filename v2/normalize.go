@@ -40,6 +40,58 @@ func NormalizeCountryISO2(raw string) string {
 	return s
 }
 
+// NormalizeUnitCode maps legacy tEx / SAP / German unit-of-measure codes
+// (e.g. "ST", "stk", "000", "003", "070", "Kt") to canonical uppercase unit codes
+// ("PCS", "M", "KG", "G", "L", "ML", "PKG", "CTN", "PAL", "BAG", "BTL", "SET", "PR", ...).
+func NormalizeUnitCode(raw string) string {
+	s := strings.ToUpper(strings.TrimRight(strings.TrimSpace(raw), "."))
+	switch s {
+	case "", "047", "092", "765":
+		return ""
+	case "0", "000", "001", "002", "005", "010", "036", "ST", "STK", "STM",
+		"EA", "PC", "PCS", "PIECE", "PIECES", "STÜCK", "STUECK":
+		return "PCS"
+	case "003", "004", "006", "008", "020", "20", "M", "METER", "METRE":
+		return "M"
+	case "10", "KG", "KILOGRAM", "KILOGRAMM":
+		return "KG"
+	case "011", "G", "GRAM", "GRAMM":
+		return "G"
+	case "L", "LITER", "LITRE":
+		return "L"
+	case "026", "ML", "MILLILITER":
+		return "ML"
+	case "025", "080", "PCK", "PKG", "PACK", "PACKUNG":
+		return "PKG"
+	case "070", "KRT", "KT", "CRT", "KTN", "KARTON", "BOX":
+		return "CTN"
+	case "091", "PAL", "PALETTE", "PALETTE(N)":
+		return "PAL"
+	case "012", "BTL", "BEUTEL", "BAG":
+		return "BAG"
+	case "009", "FL", "BO", "FLASCHE", "BOTTLE":
+		return "BTL"
+	case "013", "SAT", "SATZ", "SET":
+		return "SET"
+	case "030", "PA", "PAAR", "PAIR", "PR":
+		return "PR"
+	case "031", "PCM", "MODULE", "MODUL":
+		return "MOD"
+	case "032", "STE", "PCE", "ERWEITERUNGEN":
+		return "EXT"
+	case "007", "TFL", "TAFEL", "SHEET":
+		return "SHT"
+	case "140", "KAN", "KANISTER", "CANISTER":
+		return "CAN"
+	case "HRS", "HR", "H", "STD", "HOURS":
+		return "H"
+	case "100", "X", "MAL":
+		return "X"
+	default:
+		return s
+	}
+}
+
 func isASCIIAlpha(b byte) bool {
 	return b >= 'A' && b <= 'Z'
 }

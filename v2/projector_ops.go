@@ -16,6 +16,7 @@ type opsCopySpec struct {
 	dateCols    map[int]bool
 	textCols    map[int]bool
 	floatCols   map[int]bool
+	unitCols    map[int]bool
 	appendStamp bool
 }
 
@@ -30,6 +31,7 @@ func (p *Projector) projectOperationalTables(ctx context.Context, tx *sql.Tx, no
 			insertSQL: `INSERT OR REPLACE INTO document_items (id, legacy_guid, company_code, document_id, item_number, part_code, description, quantity, unit) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
 			guidCols:  map[int]bool{1: true},
 			textCols:  map[int]bool{4: true, 7: true},
+			unitCols:  map[int]bool{8: true},
 		},
 		{
 			clearSQL:  `DELETE FROM serial_numbers`,
@@ -61,6 +63,7 @@ func (p *Projector) projectOperationalTables(ctx context.Context, tx *sql.Tx, no
 			sourceSQL:   `SELECT idPart, COALESCE(sCompany,''), COALESCE(sPart,''), COALESCE(sDescription1,''), COALESCE(sQuantityUnit,''), COALESCE(fWeight,0), COALESCE(sCommodityCode,'') FROM bPart`,
 			insertSQL:   `INSERT OR REPLACE INTO parts (id, company_code, part_code, description, unit, weight, commodity_code, created_at, updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
 			textCols:    map[int]bool{5: true},
+			unitCols:    map[int]bool{4: true},
 			appendStamp: true,
 		},
 		{
@@ -81,6 +84,7 @@ func (p *Projector) projectOperationalTables(ctx context.Context, tx *sql.Tx, no
 			sourceSQL: `SELECT idBOM, COALESCE(idOwner,0), COALESCE(sCompany,''), COALESCE(sSupplier,''), COALESCE(sSupplierPart,''), COALESCE(sCommodityCode,''), COALESCE(fDemandQty,0), COALESCE(fUnitPrice,0), COALESCE(sQuantityUnit,'') FROM pBOM`,
 			insertSQL: `INSERT OR REPLACE INTO bom_lines (id, owner_id, company_code, supplier, supplier_part, commodity_code, demand_qty, unit_price, unit) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)`,
 			textCols:  map[int]bool{6: true, 7: true},
+			unitCols:  map[int]bool{8: true},
 		},
 		{
 			clearSQL:    `DELETE FROM zone_costs`,
@@ -143,7 +147,7 @@ func (p *Projector) copyOperationalTable(ctx context.Context, tx *sql.Tx, spec o
 			continue
 		}
 		for i, v := range raw {
-			args[i] = normalizeOpsArg(v, spec.guidCols[i], spec.dateCols[i], spec.textCols[i], spec.floatCols[i])
+			args[i] = normalizeOpsArg(v, spec.guidCols[i], spec.dateCols[i], spec.textCols[i], spec.floatCols[i], spec.unitCols[i])
 		}
 		if spec.appendStamp {
 			args[colCount] = nowISO
@@ -160,12 +164,15 @@ func (p *Projector) copyOperationalTable(ctx context.Context, tx *sql.Tx, spec o
 	return count, nil
 }
 
-func normalizeOpsArg(val any, isGUID, isDate, forceText, forceFloat bool) any {
+func normalizeOpsArg(val any, isGUID, isDate, forceText, forceFloat, isUnit bool) any {
 	if isGUID {
 		return formatGUID(val)
 	}
 	if isDate {
 		return formatDateStr(val)
+	}
+	if isUnit {
+		return NormalizeUnitCode(toTrimmedString(val))
 	}
 	if forceFloat {
 		return toFloat64(val)

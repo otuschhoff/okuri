@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, formatNumber, formatTableCell, isMoneyColumn } from './labels';
+import { formatMoney, formatNumber, formatTableCell, formatUnit, isMoneyColumn } from './labels';
 
 describe('number and money formatting', () => {
   it('strips unnecessary trailing decimals on general numbers', () => {
@@ -22,5 +22,17 @@ describe('number and money formatting', () => {
     expect(isMoneyColumn('value_from', 'Value From')).toBe(false);
     expect(formatTableCell('4.0000', 'number', 'quantity', 'Qty')).toBe('4');
     expect(formatTableCell('12.5', 'number', 'unit_price', 'Unit Price')).toBe('12.50');
+  });
+
+  it('normalizes and localizes legacy quantity units per locale', () => {
+    expect(formatUnit('ST', 'en')).toBe('pcs');
+    expect(formatUnit('ST', 'de')).toBe('Stk.');
+    expect(formatUnit('ST', 'jp')).toBe('個');
+    expect(formatUnit('000', 'en')).toBe('pcs');
+    expect(formatUnit('003', 'en')).toBe('m');
+    expect(formatUnit('070', 'en')).toBe('ctn');
+    expect(formatUnit('070', 'de')).toBe('Krt.');
+    expect(formatUnit('047', 'en')).toBe('');
+    expect(formatTableCell('ST', 'text', 'quantity_unit', 'Unit')).toBe('pcs');
   });
 });

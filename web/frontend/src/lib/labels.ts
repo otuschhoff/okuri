@@ -1,4 +1,4 @@
-import { intlLocale, t, type MessageKey } from './i18n.svelte';
+import { getLocale, intlLocale, t, type Locale, type MessageKey } from './i18n.svelte';
 
 const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
 
@@ -143,9 +143,77 @@ export function isMoneyColumn(key: string, header: string): boolean {
   return MONEY_COL_RE.test(combined);
 }
 
+const UNIT_ALIASES: Record<string, string> = {
+  '0': 'PCS', '000': 'PCS', '001': 'PCS', '002': 'PCS', '005': 'PCS',
+  '010': 'PCS', '036': 'PCS', ST: 'PCS', STK: 'PCS', STM: 'PCS',
+  EA: 'PCS', PC: 'PCS', PCS: 'PCS', PIECE: 'PCS', PIECES: 'PCS',
+  'STÜCK': 'PCS', STUECK: 'PCS',
+  '003': 'M', '004': 'M', '006': 'M', '008': 'M', '020': 'M', '20': 'M',
+  M: 'M', METER: 'M', METRE: 'M', MM: 'MM', CM: 'CM',
+  '10': 'KG', KG: 'KG', KILOGRAM: 'KG', KILOGRAMM: 'KG',
+  '011': 'G', G: 'G', GRAM: 'G', GRAMM: 'G',
+  L: 'L', LITER: 'L', LITRE: 'L',
+  '026': 'ML', ML: 'ML', MILLILITER: 'ML',
+  '025': 'PKG', '080': 'PKG', PCK: 'PKG', PKG: 'PKG', PACK: 'PKG', PACKUNG: 'PKG',
+  '070': 'CTN', KRT: 'CTN', KT: 'CTN', CRT: 'CTN', KTN: 'CTN', KARTON: 'CTN', BOX: 'CTN',
+  '091': 'PAL', PAL: 'PAL', PALETTE: 'PAL', 'PALETTE(N)': 'PAL',
+  '012': 'BAG', BTL: 'BAG', BEUTEL: 'BAG', BAG: 'BAG',
+  '009': 'BTL', FL: 'BTL', BO: 'BTL', FLASCHE: 'BTL', BOTTLE: 'BTL',
+  '013': 'SET', SAT: 'SET', SATZ: 'SET', SET: 'SET',
+  '030': 'PR', PA: 'PR', PAAR: 'PR', PAIR: 'PR', PR: 'PR',
+  '031': 'MOD', PCM: 'MOD', MODULE: 'MOD', MODUL: 'MOD',
+  '032': 'EXT', STE: 'EXT', PCE: 'EXT', ERWEITERUNGEN: 'EXT',
+  '007': 'SHT', TFL: 'SHT', TAFEL: 'SHT', SHEET: 'SHT',
+  '140': 'CAN', KAN: 'CAN', KANISTER: 'CAN', CANISTER: 'CAN',
+  HRS: 'H', HR: 'H', H: 'H', STD: 'H', HOURS: 'H',
+  '100': 'X', X: 'X', MAL: 'X',
+  '047': '', '092': '', '765': ''
+};
+
+const UNIT_LABELS: Record<string, Record<Locale, string>> = {
+  PCS: { en: 'pcs', de: 'Stk.', jp: '個' },
+  M:   { en: 'm', de: 'm', jp: 'm' },
+  CM:  { en: 'cm', de: 'cm', jp: 'cm' },
+  MM:  { en: 'mm', de: 'mm', jp: 'mm' },
+  KG:  { en: 'kg', de: 'kg', jp: 'kg' },
+  G:   { en: 'g', de: 'g', jp: 'g' },
+  L:   { en: 'L', de: 'L', jp: 'L' },
+  ML:  { en: 'mL', de: 'mL', jp: 'mL' },
+  PKG: { en: 'pkg', de: 'Pck.', jp: 'パック' },
+  CTN: { en: 'ctn', de: 'Krt.', jp: '箱' },
+  PAL: { en: 'pal', de: 'Pal.', jp: 'パレット' },
+  BAG: { en: 'bag', de: 'Btl.', jp: '袋' },
+  BTL: { en: 'btl', de: 'Fl.', jp: '本' },
+  SET: { en: 'set', de: 'Satz', jp: 'セット' },
+  PR:  { en: 'pair', de: 'Paar', jp: '組' },
+  MOD: { en: 'mod', de: 'Mod.', jp: 'モジュール' },
+  EXT: { en: 'ext', de: 'Erw.', jp: '拡張' },
+  SHT: { en: 'sheet', de: 'Tfl.', jp: '枚' },
+  CAN: { en: 'can', de: 'Kan.', jp: '缶' },
+  H:   { en: 'h', de: 'Std.', jp: '時間' },
+  X:   { en: '×', de: '×', jp: '回' }
+};
+
+export function normalizeUnitCode(raw: string | undefined): string {
+  const cleaned = (raw ?? '').trim().replace(/\.+$/, '').toUpperCase();
+  if (!cleaned) return '';
+  return cleaned in UNIT_ALIASES ? UNIT_ALIASES[cleaned] : cleaned;
+}
+
+export function formatUnit(raw: string | undefined, locale: Locale = getLocale()): string {
+  const code = normalizeUnitCode(raw);
+  if (!code) return '';
+  return UNIT_LABELS[code]?.[locale] ?? code;
+}
+
+const UNIT_COL_RE = /^(?:unit|quantity_?unit|squantityunit|duty_?unit|sdutyunit)$/i;
+
 export function formatTableCell(raw: string, kind: string | undefined, key: string, header: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === '—') return raw;
+  if (UNIT_COL_RE.test(key.trim()) || UNIT_COL_RE.test(header.trim())) {
+    return formatUnit(trimmed) || '—';
+  }
   if (!NUMERIC_TEXT_RE.test(trimmed)) return raw;
   if (isMoneyColumn(key, header)) {
     return formatMoney(trimmed);
