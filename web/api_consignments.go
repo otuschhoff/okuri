@@ -349,12 +349,15 @@ func (s *Server) exportConsignments(
 }
 
 func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
-	if err != nil || id <= 0 {
-		writeJSONError(w, http.StatusBadRequest, "invalid consignment id")
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
 		return
 	}
-	docType := reports.DocumentType(strings.TrimSpace(r.PathValue("docType")))
+	rawType := strings.TrimSpace(r.PathValue("docType"))
+	if rawType == "shipping_list" {
+		rawType = string(reports.DocDeliveryNote)
+	}
+	docType := reports.DocumentType(rawType)
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, err)
@@ -371,7 +374,7 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	writePDF(w, "consignment.pdf", pdfBytes)
+	writePDF(w, "consignment-"+strconv.Itoa(c.ConsignmentNumber)+"-"+string(docType)+".pdf", pdfBytes)
 }
 
 func (s *Server) buildConsignmentPDFPayload(
@@ -379,9 +382,13 @@ func (s *Server) buildConsignmentPDFPayload(
 	c domain.Consignment,
 	docType reports.DocumentType,
 ) (map[string]any, error) {
+	docID := c.MainDocumentID
+	if docID <= 0 {
+		docID = c.ID
+	}
 	switch docType {
 	case reports.DocDeliveryNote:
-		items, err := s.deps.Consignments.ListDocumentItems(ctx, c.ID)
+		items, err := s.deps.Consignments.ListDocumentItems(ctx, docID)
 		if err != nil {
 			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
 		}
@@ -404,9 +411,24 @@ func (s *Server) buildConsignmentPDFPayload(
 			}
 		}
 		return reports.BuildPackingListPayload(c, nodes, dataMap) //nolint:wrapcheck // reports error handled by writeDomainError
+	case reports.DocCommercialInvoice:
+		items, err := s.deps.Consignments.ListDocumentItems(ctx, docID)
+		if err != nil {
+			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
+		}
+		lines := make([]reports.InvoiceLine, 0, len(items))
+		for _, it := range items {
+			lines = append(lines, reports.InvoiceLine{
+				ItemNumber:  it.ItemNumber,
+				Part:        it.Part,
+				Description: it.Description1,
+				Quantity:    it.Quantity,
+			})
+		}
+		return reports.BuildCommercialInvoicePayload(c, domain.Address{}, "EUR", lines) //nolint:wrapcheck // reports error handled by writeDomainError
 	case reports.DocConsignmentManifest:
 		return reports.BuildConsignmentManifestPayload(c.Company, time.Now().UTC(), []domain.Consignment{c}), nil
-	case reports.DocCommercialInvoice, reports.DocPrefCalcBOM:
+	case reports.DocPrefCalcBOM:
 		return nil, reports.ErrUnknownDocument
 	default:
 		return nil, reports.ErrUnknownDocument

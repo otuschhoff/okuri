@@ -554,7 +554,7 @@
                   Docs &amp; Inspect
                 </button>
                 <a
-                  href={`/api/consignments/${c.id}/pdf/shipping_list`}
+                  href={`/api/consignments/${c.id}/pdf/delivery_note`}
                   target="_blank"
                   rel="noreferrer"
                   class="rounded border px-2 py-0.5 text-xs"
@@ -609,9 +609,10 @@
       </div>
 
       <div class="flex flex-wrap gap-2">
-        <a href={`/api/consignments/${activeConsignment.id}/pdf/shipping_list`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Shipping List PDF</a>
+        <a href={`/api/consignments/${activeConsignment.id}/pdf/delivery_note`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Delivery Note PDF</a>
         <a href={`/api/consignments/${activeConsignment.id}/pdf/packing_list`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Packing List PDF</a>
         <a href={`/api/consignments/${activeConsignment.id}/pdf/commercial_invoice`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Commercial Invoice PDF</a>
+        <a href={`/api/consignments/${activeConsignment.id}/pdf/consignment_manifest`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Manifest PDF</a>
       </div>
 
       <div>
