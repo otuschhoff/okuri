@@ -10,6 +10,13 @@
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
 
+  interface Props {
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
+  }
+
+  let { selectedId, onSelectId }: Props = $props();
+
   interface ConsignmentDocument {
     id: number;
     guid: string;
@@ -412,8 +419,9 @@
     }
   }
 
-  async function inspect(c: Consignment): Promise<void> {
+  async function inspect(c: Consignment, updateURL = true): Promise<void> {
     activeConsignment = c;
+    if (updateURL) onSelectId?.(String(c.id));
     activeLogs = [];
     activeDocs = [];
     activeFiles = [];
@@ -439,6 +447,50 @@
       // Partial details remain visible.
     }
   }
+
+  async function inspectByRef(ref: string): Promise<void> {
+    const num = Number.parseInt(ref, 10);
+    if (!Number.isFinite(num) || num <= 0) return;
+    // Fast path: match already-loaded list by primary key or consignment number.
+    const local = items.find((c) => c.id === num || c.consignment_number === num);
+    if (local) {
+      await inspect(local, false);
+      return;
+    }
+    // Try direct primary-key lookup first, then fall back to consignment number lookup.
+    try {
+      const detail = await apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${num}`);
+      if (detail?.consignment) {
+        await inspect(detail.consignment, false);
+        return;
+      }
+    } catch {
+      // Fallback to consignment number query below.
+    }
+    try {
+      const matches = await apiRequest<Consignment[]>(`/api/consignments?number=${num}&limit=1`);
+      if (matches && matches.length > 0) {
+        await inspect(matches[0], false);
+      }
+    } catch {
+      // Ignore missing deep-link ID.
+    }
+  }
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (!target) {
+      if (activeConsignment !== null) activeConsignment = null;
+      return;
+    }
+    if (
+      activeConsignment &&
+      (String(activeConsignment.id) === target || String(activeConsignment.consignment_number) === target)
+    ) {
+      return;
+    }
+    void inspectByRef(target);
+  });
 
   async function transition(id: number, targetState: string): Promise<void> {
     error = '';
@@ -716,7 +768,10 @@
 <DetailPane
   title={activeConsignment ? `Consignment #${activeConsignment.consignment_number}` : 'Consignment'}
   open={activeConsignment !== null}
-  onClose={() => (activeConsignment = null)}
+  onClose={() => {
+    activeConsignment = null;
+    onSelectId?.(undefined);
+  }}
 >
   {#if activeConsignment}
     <div class="space-y-5 text-xs">

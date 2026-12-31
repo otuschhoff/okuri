@@ -9,12 +9,16 @@
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
   import AddressAutocompleteForm, { type CustomerAddressFormValue } from '../lib/components/AddressAutocompleteForm.svelte';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
 
   interface Props {
     readOnly?: boolean;
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
   }
 
-  let { readOnly = false }: Props = $props();
+  let { readOnly = false, selectedId, onSelectId, onNavigate }: Props = $props();
 
   interface CustomerSummary {
     id?: number;
@@ -95,8 +99,9 @@
     }
   }
 
-  async function selectCustomer(c: CustomerSummary): Promise<void> {
+  async function selectCustomer(c: CustomerSummary, updateURL = true): Promise<void> {
     selectedCustomer = c;
+    if (updateURL && c.id) onSelectId?.(String(c.id));
     formMode = 'none';
     saveError = '';
     customerOrders = [];
@@ -113,6 +118,40 @@
     }
   }
 
+  async function selectCustomerByRef(ref: string): Promise<void> {
+    const num = Number.parseInt(ref, 10);
+    if (Number.isFinite(num) && num > 0) {
+      const local = customers.find((c) => c.id === num);
+      if (local) {
+        await selectCustomer(local, false);
+        return;
+      }
+      try {
+        const fetched = await apiRequest<CustomerSummary>(`/api/customers/${num}`);
+        if (fetched) {
+          await selectCustomer(fetched, false);
+          return;
+        }
+      } catch {
+        // Ignore missing deep-link ID.
+      }
+    }
+  }
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (!target) {
+      if (selectedCustomer !== null && formMode === 'none') {
+        selectedCustomer = null;
+      }
+      return;
+    }
+    if (selectedCustomer?.id && String(selectedCustomer.id) === target) {
+      return;
+    }
+    void selectCustomerByRef(target);
+  });
+
   function openCreateForm(): void {
     selectedCustomer = null;
     saveError = '';
@@ -123,6 +162,7 @@
     selectedCustomer = null;
     formMode = 'none';
     saveError = '';
+    onSelectId?.(undefined);
   }
 
   async function saveCustomerForm(val: CustomerAddressFormValue): Promise<void> {
@@ -354,7 +394,14 @@
               <li class="flex items-center justify-between gap-2 rounded-md p-2.5" style="background: var(--bg-card);">
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
-                    <span class="font-mono font-bold">#{o.consignment_number}</span>
+                    <button
+                      type="button"
+                      onclick={() => onNavigate?.('consignments', String(o.id))}
+                      class="font-mono font-bold underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      #{o.consignment_number}
+                    </button>
                     <StatusBadge label={formatState(o.state)} tone={stateTone(o.state)} />
                   </div>
                   <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">

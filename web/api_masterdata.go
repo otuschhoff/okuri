@@ -17,8 +17,9 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/dashboard/timeline", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardTimeline)))
 	mux.Handle("GET /api/customers", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomers)))
 	mux.Handle("POST /api/customers", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateCustomer)))
-	mux.Handle("PUT /api/customers/{id}", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleUpdateCustomer)))
 	mux.Handle("GET /api/customers/orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomerOrders)))
+	mux.Handle("GET /api/customers/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetCustomer)))
+	mux.Handle("PUT /api/customers/{id}", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleUpdateCustomer)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
@@ -113,6 +114,24 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleGetCustomer(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "optimized customer store not initialized")
+		return
+	}
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		writeJSONError(w, http.StatusBadRequest, "invalid customer id")
+		return
+	}
+	cust, err := s.deps.V2Store.GetCustomerByID(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cust)
 }
 
 func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {

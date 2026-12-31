@@ -4,6 +4,13 @@
   import type { GUITablePayload } from '../lib/tblx';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
+  interface Props {
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
+  }
+
+  let { selectedId, onSelectId }: Props = $props();
+
   interface BrowseResponse {
     table: GUITablePayload;
     total_rows: number;
@@ -106,6 +113,7 @@
     activeTableName = name;
     query = '';
     tab = 'browser';
+    onSelectId?.(name);
     void browseTable(name, true);
   }
 
@@ -117,12 +125,42 @@
     }, 250);
   }
 
+  function applyRouteSelection(id: string | undefined): void {
+    const trimmed = id?.trim();
+    if (!trimmed || trimmed === 'overview') {
+      tab = 'overview';
+      void load();
+      return;
+    }
+    if (trimmed === 'addresses' || trimmed === 'commodities') {
+      tab = trimmed;
+      void load();
+      return;
+    }
+    activeTableName = trimmed;
+    tab = 'browser';
+    void browseTable(trimmed, true);
+  }
+
   onMount(() => {
-    void load();
+    applyRouteSelection(selectedId);
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
       activeAbort?.abort();
     };
+  });
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (target === 'addresses' && tab !== 'addresses') {
+      applyRouteSelection(target);
+    } else if (target === 'commodities' && tab !== 'commodities') {
+      applyRouteSelection(target);
+    } else if (target && target !== 'overview' && target !== 'addresses' && target !== 'commodities' && (tab !== 'browser' || activeTableName !== target)) {
+      applyRouteSelection(target);
+    } else if (!target && tab !== 'overview') {
+      applyRouteSelection(undefined);
+    }
   });
 </script>
 
@@ -140,6 +178,7 @@
         type="button"
         onclick={() => {
           tab = t;
+          onSelectId?.(t === 'overview' ? undefined : t);
           void load();
         }}
         class="rounded-md border px-3 py-1.5 text-xs font-semibold capitalize"
@@ -155,6 +194,7 @@
         type="button"
         onclick={() => {
           tab = 'browser';
+          onSelectId?.(activeTableName);
           void browseTable(activeTableName, true);
         }}
         class="rounded-md border px-3 py-1.5 text-xs font-semibold font-mono"

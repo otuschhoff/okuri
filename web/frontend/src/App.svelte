@@ -8,6 +8,7 @@
     type ThemePreference
   } from './lib/theme.svelte';
   import { t } from './lib/i18n.svelte';
+  import { parseRoute, syncBrowserURL } from './lib/router';
   import Sidebar, { type NavTab } from './lib/components/Sidebar.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import LoginView from './views/LoginView.svelte';
@@ -23,12 +24,21 @@
   import AuditView from './views/AuditView.svelte';
   import SettingsView from './views/SettingsView.svelte';
 
+  const initialRoute = typeof window !== 'undefined' ? parseRoute(window.location.pathname) : { tab: 'dashboard' as NavTab };
+
   let identity = $state<Identity | null>(null);
   let checkingAuth = $state(true);
-  let activeTab = $state<NavTab>('dashboard');
+  let activeTab = $state<NavTab>(initialRoute.tab);
+  let routeObjectId = $state<string | undefined>(initialRoute.objectId);
   let paletteOpen = $state(false);
   let readOnly = $state(false);
   let themePref = $state<ThemePreference>(loadThemePreference());
+
+  function navigate(tab: NavTab, objectId?: string, replace = false): void {
+    activeTab = tab;
+    routeObjectId = objectId?.trim() || undefined;
+    syncBrowserURL(tab, routeObjectId, replace);
+  }
 
   function toggleTheme(): void {
     themePref = nextThemePreference(themePref);
@@ -78,16 +88,29 @@
 
   onMount(() => {
     applyTheme(themePref);
+    // Normalize bare "/" to "/dashboard" via replaceState without adding history noise.
+    if (window.location.pathname === '/') {
+      syncBrowserURL(activeTab, routeObjectId, true);
+    }
     void loadMe();
 
+    const onPopState = () => {
+      const parsed = parseRoute(window.location.pathname);
+      activeTab = parsed.tab;
+      routeObjectId = parsed.objectId;
+    };
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         paletteOpen = !paletteOpen;
       }
     };
+    window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+      window.removeEventListener('keydown', onKey);
+    };
   });
 </script>
 
@@ -103,7 +126,7 @@
       {activeTab}
       {identity}
       {themePref}
-      onSelect={(tab) => (activeTab = tab)}
+      onSelect={(tab) => navigate(tab)}
       onToggleTheme={toggleTheme}
       onOpenPalette={() => (paletteOpen = true)}
       onLogout={logout}
@@ -117,7 +140,7 @@
           <span>{t('app.readonlyBanner')}</span>
           <button
             type="button"
-            onclick={() => (activeTab = 'settings')}
+            onclick={() => navigate('settings')}
             class="underline font-semibold"
           >
             {t('nav.settings')}
@@ -127,15 +150,26 @@
       {#if activeTab === 'dashboard'}
         <DashboardView />
       {:else if activeTab === 'consignments'}
-        <ConsignmentsView />
+        <ConsignmentsView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('consignments', id)}
+        />
       {:else if activeTab === 'customers'}
-        <CustomersView {readOnly} />
+        <CustomersView
+          {readOnly}
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('customers', id)}
+          onNavigate={navigate}
+        />
       {:else if activeTab === 'packing'}
         <PackingView />
       {:else if activeTab === 'carrier'}
         <CarrierBridgeView />
       {:else if activeTab === 'masterdata'}
-        <MasterDataView />
+        <MasterDataView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('masterdata', id)}
+        />
       {:else if activeTab === 'routing'}
         <RoutingView />
       {:else if activeTab === 'prefcalc'}
@@ -159,6 +193,6 @@
   <CommandPalette
     open={paletteOpen}
     onClose={() => (paletteOpen = false)}
-    onSelect={(tab) => (activeTab = tab)}
+    onSelect={(tab, objectId) => navigate(tab, objectId)}
   />
 {/if}

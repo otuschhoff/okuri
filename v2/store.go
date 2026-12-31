@@ -132,6 +132,23 @@ func (s *Store) CountCustomers(ctx context.Context, search string) (int64, int64
 	return total, matched, nil
 }
 
+// GetCustomerByID returns a single normalized customer by primary key ID.
+func (s *Store) GetCustomerByID(ctx context.Context, id int64) (store.CustomerSummary, error) {
+	if id <= 0 {
+		return store.CustomerSummary{}, fmt.Errorf("%w: invalid customer id", domain.ErrValidation)
+	}
+	var cs store.CustomerSummary
+	err := s.h.Reader().QueryRowContext(
+		ctx,
+		`SELECT id, name, street, postal_code, city, country_code, order_count FROM customers WHERE id = ?1`,
+		id,
+	).Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount)
+	if err != nil {
+		return store.CustomerSummary{}, fmt.Errorf("%w: customer %d", domain.ErrNotFound, id)
+	}
+	return cs, nil
+}
+
 // CreateCustomer inserts a new normalized customer row into customers.
 func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (store.CustomerSummary, error) {
 	name := collapseSpaces(in.Name)

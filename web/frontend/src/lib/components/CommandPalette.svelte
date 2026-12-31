@@ -21,7 +21,7 @@
   interface Props {
     open: boolean;
     onClose: () => void;
-    onSelect: (tab: NavTab) => void;
+    onSelect: (tab: NavTab, objectId?: string) => void;
   }
 
   let { open, onClose, onSelect }: Props = $props();
@@ -97,8 +97,8 @@
     }
   }
 
-  function choose(tab: NavTab): void {
-    onSelect(tab);
+  function choose(tab: NavTab, objectId?: string): void {
+    onSelect(tab, objectId);
     query = '';
     hits = [];
     onClose();
@@ -106,12 +106,11 @@
 
   function openHit(hit: SearchHit): void {
     if (hit.entity_type === 'consignment') {
-      window.open(`/api/consignments/${encodeURIComponent(hit.entity_id)}/pdf/delivery_note`, '_blank', 'noreferrer');
-      choose('consignments');
+      choose('consignments', hit.entity_id);
       return;
     }
     if (hit.entity_type === 'customer') {
-      choose('customers');
+      choose('customers', hit.entity_id);
       return;
     }
     if (hit.entity_type === 'tracking' || hit.entity_type === 'serial') {
