@@ -160,6 +160,7 @@
         <ConsignmentsView
           selectedId={routeObjectId}
           onSelectId={(id) => navigate('consignments', id)}
+          onNavigate={navigate}
         />
       {:else if activeTab === 'customers'}
         <CustomersView

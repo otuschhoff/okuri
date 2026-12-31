@@ -41,6 +41,7 @@ const (
 	maxJSONDecodeBytes       = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
 	jsonKeyStatus            = "status"
 	jsonKeyReadOnly          = "read_only"
+	jsonKeyCustomer          = "customer"
 	maxPDFFilenameRunes      = 128
 
 	headerCSP  = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"

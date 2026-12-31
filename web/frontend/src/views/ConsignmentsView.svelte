@@ -1,10 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { FileText, Paperclip, ExternalLink } from '@lucide/svelte';
+  import { FileText, Paperclip, ExternalLink, MapPin, Building2 } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
-  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
@@ -13,9 +14,20 @@
   interface Props {
     selectedId?: string;
     onSelectId?: (id?: string) => void;
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
   }
 
-  let { selectedId, onSelectId }: Props = $props();
+  let { selectedId, onSelectId, onNavigate }: Props = $props();
+
+  interface LinkedCustomer {
+    id?: number;
+    name: string;
+    street: string;
+    zip: string;
+    city: string;
+    country: string;
+    record_count: number;
+  }
 
   interface ConsignmentDocument {
     id: number;
@@ -168,6 +180,7 @@
   let destCountry = $state('DE');
 
   let activeConsignment = $state<Consignment | null>(null);
+  let activeCustomer = $state<LinkedCustomer | null>(null);
   let activeLogs = $state<ConsignmentLog[]>([]);
   let activeDocs = $state<ConsignmentDocument[]>([]);
   let activeFiles = $state<StoredFile[]>([]);
@@ -439,6 +452,7 @@
   async function inspect(c: Consignment, updateURL = true): Promise<void> {
     activeConsignment = c;
     if (updateURL) onSelectId?.(String(c.id));
+    activeCustomer = null;
     activeLogs = [];
     activeDocs = [];
     activeFiles = [];
@@ -448,6 +462,7 @@
       const [detail, docsResp] = await Promise.all([
         apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${c.id}`),
         apiRequest<{
+          customer?: LinkedCustomer | null;
           documents: ConsignmentDocument[];
           files?: StoredFile[];
           items: DocumentItem[];
@@ -455,6 +470,7 @@
         }>(`/api/consignments/${c.id}/documents`)
       ]);
       activeConsignment = detail.consignment ?? c;
+      activeCustomer = docsResp.customer ?? null;
       activeLogs = detail.logs ?? [];
       activeDocs = docsResp.documents ?? [];
       activeFiles = docsResp.files ?? [];
@@ -799,6 +815,64 @@
         <div><span style="color: var(--text-muted);">Handling Units:</span> <strong>{activePackingCount}</strong></div>
       </div>
 
+      {#if activeCustomer}
+        <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Customer &amp; Destination</div>
+              <button
+                type="button"
+                onclick={() =>
+                  onNavigate?.(
+                    'customers',
+                    activeCustomer?.id ? String(activeCustomer.id) : activeCustomer?.name
+                  )}
+                class="mt-0.5 inline-flex items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
+                style="color: var(--accent);"
+              >
+                <Building2 class="h-3.5 w-3.5 shrink-0" />
+                <span>{activeCustomer.name}</span>
+              </button>
+              <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
+                {[
+                  activeCustomer.street,
+                  [activeCustomer.zip, activeCustomer.city].filter(Boolean).join(' '),
+                  formatCountry(activeCustomer.country || activeConsignment.destination_country)
+                ]
+                  .filter((v) => v && v !== '—')
+                  .join(', ')}
+              </div>
+            </div>
+          </div>
+          {#if osmMapUrl(activeCustomer)}
+            <div class="mt-2 flex flex-wrap items-center gap-2">
+              <a
+                href={osmMapUrl(activeCustomer)}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                style="border-color: var(--border-color); background: var(--bg-main);"
+              >
+                <MapPin class="h-3 w-3" />
+                {t('customers.mapOsm')}
+                <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+              </a>
+              <a
+                href={googleMapsUrl(activeCustomer)}
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                style="border-color: var(--border-color); background: var(--bg-main);"
+              >
+                <MapPin class="h-3 w-3" />
+                {t('customers.mapGoogle')}
+                <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+              </a>
+            </div>
+          {/if}
+        </div>
+      {/if}
+
       <div class="flex flex-wrap gap-2">
         <a href={`/api/consignments/${activeConsignment.id}/pdf/delivery_note`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Delivery Note PDF</a>
         <a href={`/api/consignments/${activeConsignment.id}/pdf/packing_list`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Packing List PDF</a>
@@ -928,7 +1002,18 @@
                       {formatNumber(it.item_number) || idx + 1}
                     </td>
                     <td class="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold">
-                      {it.part || `Item #${it.id}`}
+                      {#if it.part}
+                        <button
+                          type="button"
+                          onclick={() => onNavigate?.('products', it.part)}
+                          class="underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {it.part}
+                        </button>
+                      {:else}
+                        Item #{it.id}
+                      {/if}
                     </td>
                     <td class="px-2.5 py-1.5" style="color: var(--text-muted);">
                       {[it.description1, it.description2].filter(Boolean).join(' · ') || '—'}

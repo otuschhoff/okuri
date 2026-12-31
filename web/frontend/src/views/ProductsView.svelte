@@ -42,6 +42,8 @@
   let matchedProducts = $state<number | undefined>(undefined);
   let companyNames = $state<Record<string, string>>({});
   let query = $state('');
+  let selectedCompany = $state('');
+  let referencedOnly = $state(true);
   let loading = $state(false);
   let loadingMore = $state(false);
   let hasMore = $state(false);
@@ -70,6 +72,8 @@
       offset: String(offset)
     });
     if (query.trim()) qs.set('q', query.trim());
+    if (selectedCompany) qs.set('company', selectedCompany);
+    if (referencedOnly) qs.set('referenced_only', '1');
 
     try {
       const [listResp, names] = await Promise.all([
@@ -195,13 +199,32 @@
         {t('products.subtitle')}
       </p>
     </div>
-    <div class="flex items-center gap-2">
+    <div class="flex flex-wrap items-center gap-2">
+      <select
+        aria-label={t('products.col.company')}
+        bind:value={selectedCompany}
+        onchange={() => void load(true)}
+        class="text-xs"
+      >
+        <option value="">All Companies</option>
+        {#each Object.entries(companyNames).sort(([a], [b]) => a.localeCompare(b)) as [code, name]}
+          <option value={code}>{name ? `${name} (${code})` : code}</option>
+        {/each}
+      </select>
+      <label class="inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium" style="border-color: var(--border-color); background: var(--bg-card);">
+        <input
+          type="checkbox"
+          bind:checked={referencedOnly}
+          onchange={() => void load(true)}
+        />
+        <span>Shipped only</span>
+      </label>
       <input
         type="search"
         bind:value={query}
         oninput={onSearchInput}
         placeholder={t('products.searchPlaceholder')}
-        class="w-72"
+        class="w-64"
         onkeydown={(e) => e.key === 'Enter' && load(true)}
       />
       <button
@@ -225,7 +248,7 @@
     payload={productTable}
     emptyMessage={t('products.empty')}
     totalEstimate={totalProducts}
-    filteredEstimate={query.trim() ? matchedProducts : undefined}
+    filteredEstimate={query.trim() || selectedCompany || referencedOnly ? matchedProducts : undefined}
     hasMore={hasMore}
     loadingMore={loading || loadingMore}
     onLoadMore={() => void load(false)}

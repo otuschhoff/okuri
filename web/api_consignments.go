@@ -158,12 +158,30 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		writeDomainError(w, err)
 		return
 	}
+	var customer *store.CustomerSummary
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		if cs, ok := s.deps.V2Store.GetCustomerForConsignment(r.Context(), c.ID); ok {
+			customer = &cs
+		}
+	}
+	if customer == nil {
+		if rec, rErr := s.deps.MasterData.ResolveConsignmentRecipient(r.Context(), c); rErr == nil && strings.TrimSpace(rec.Name1) != "" {
+			customer = &store.CustomerSummary{
+				Name:    strings.TrimSpace(rec.Name1),
+				Street:  strings.TrimSpace(strings.TrimSpace(rec.Street1) + " " + strings.TrimSpace(rec.HouseNumber)),
+				Zip:     strings.TrimSpace(rec.Zip),
+				City:    strings.TrimSpace(rec.City),
+				Country: c.DestinationCountry,
+			}
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"consignment": c,
-		"documents":   docs,
-		"files":       files,
-		"items":       items,
-		"packing":     packing,
+		"consignment":   c,
+		jsonKeyCustomer: customer,
+		"documents":     docs,
+		"files":         files,
+		"items":         items,
+		"packing":       packing,
 	})
 }
 

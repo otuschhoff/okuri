@@ -146,13 +146,15 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	searchQ := q.Get("q")
+	companyQ := q.Get("company")
+	referencedOnly := q.Get("referenced_only") == "1" || strings.EqualFold(q.Get("referenced_only"), "true")
 
-	list, err := s.deps.V2Store.ListProducts(r.Context(), searchQ, limit, offset)
+	list, err := s.deps.V2Store.ListProducts(r.Context(), searchQ, companyQ, referencedOnly, limit, offset)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	if total, matched, cErr := s.deps.V2Store.CountProducts(r.Context(), searchQ); cErr == nil {
+	if total, matched, cErr := s.deps.V2Store.CountProducts(r.Context(), searchQ, companyQ, referencedOnly); cErr == nil {
 		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
 		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
 	}
@@ -208,7 +210,7 @@ func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {
 			Actor:      actorFromRequest(r),
 			Role:       ident.Role.String(),
 			Action:     "customer.create",
-			Resource:   "customer",
+			Resource:   jsonKeyCustomer,
 			ResourceID: strconv.FormatInt(created.ID, 10),
 			Outcome:    audit.OutcomeSuccess,
 			Detail:     created.Name,
@@ -243,7 +245,7 @@ func (s *Server) handleUpdateCustomer(w http.ResponseWriter, r *http.Request) {
 			Actor:      actorFromRequest(r),
 			Role:       ident.Role.String(),
 			Action:     "customer.update",
-			Resource:   "customer",
+			Resource:   jsonKeyCustomer,
 			ResourceID: strconv.FormatInt(updated.ID, 10),
 			Outcome:    audit.OutcomeSuccess,
 			Detail:     updated.Name,
