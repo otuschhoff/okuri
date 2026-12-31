@@ -110,6 +110,9 @@ func NewWorkerQueue(opts QueueOptions) *WorkerQueue {
 // Submit enqueues job without blocking indefinitely. Returns [ErrQueueFull] when the queue
 // is saturated or [ErrShuttingDown] once [Shutdown] has been initiated.
 func (q *WorkerQueue) Submit(job Job) error {
+	if q == nil {
+		return ErrShuttingDown
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 
@@ -134,6 +137,9 @@ func (q *WorkerQueue) Submit(job Job) error {
 
 // Shutdown stops accepting new jobs and waits for all in-flight jobs to drain until ctx expires.
 func (q *WorkerQueue) Shutdown(ctx context.Context) error {
+	if q == nil {
+		return nil
+	}
 	q.mu.Lock()
 	if !q.closed {
 		q.closed = true
@@ -147,11 +153,16 @@ func (q *WorkerQueue) Shutdown(ctx context.Context) error {
 		close(done)
 	}()
 
+	var ctxDone <-chan struct{}
+	if ctx != nil {
+		ctxDone = ctx.Done()
+	}
+
 	select {
 	case <-done:
 		q.cancel()
 		return nil
-	case <-ctx.Done():
+	case <-ctxDone:
 		q.cancel()
 		<-done
 		return fmt.Errorf("carrier queue shutdown timed out: %w", ctx.Err())

@@ -41,6 +41,12 @@ type CutoverResult struct {
 //  4. Creates a pre-cutover VACUUM INTO hot backup when BackupPath is set.
 //  5. Invokes SwitchMode to flip active traffic to pure local SQLite.
 func Cutover(ctx context.Context, syncer *Syncer, opts CutoverOptions) (CutoverResult, error) {
+	if syncer == nil {
+		return CutoverResult{}, db.ErrNilDB
+	}
+	if ctx == nil {
+		return CutoverResult{}, db.ErrNilContext
+	}
 	if opts.Drain != nil {
 		opts.Drain.SetReadOnly(true)
 	}

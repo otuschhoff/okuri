@@ -65,6 +65,12 @@ func (c *IPPClient) PrintPDF(
 	requestingUser string,
 	pdfData []byte,
 ) (uint16, error) {
+	if c == nil || c.httpClient == nil {
+		return 0, fmt.Errorf("%w: ipp client is not initialized", ErrIPPFailed)
+	}
+	if ctx == nil {
+		return 0, fmt.Errorf("%w: context is nil", ErrIPPFailed)
+	}
 	target, httpURL, err := validateAndNormalizeIPPURL(printerURL)
 	if err != nil {
 		return 0, err
