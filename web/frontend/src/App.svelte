@@ -12,6 +12,7 @@
   import LoginView from './views/LoginView.svelte';
   import DashboardView from './views/DashboardView.svelte';
   import ConsignmentsView from './views/ConsignmentsView.svelte';
+  import CustomersView from './views/CustomersView.svelte';
   import PackingView from './views/PackingView.svelte';
   import CarrierBridgeView from './views/CarrierBridgeView.svelte';
   import MasterDataView from './views/MasterDataView.svelte';
@@ -115,6 +116,8 @@
         <DashboardView />
       {:else if activeTab === 'consignments'}
         <ConsignmentsView />
+      {:else if activeTab === 'customers'}
+        <CustomersView />
       {:else if activeTab === 'packing'}
         <PackingView />
       {:else if activeTab === 'carrier'}

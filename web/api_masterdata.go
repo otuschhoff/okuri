@@ -14,6 +14,8 @@ import (
 func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/dashboard/stats", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardStats)))
 	mux.Handle("GET /api/dashboard/timeline", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardTimeline)))
+	mux.Handle("GET /api/customers", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomers)))
+	mux.Handle("GET /api/customers/orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomerOrders)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
@@ -82,6 +84,35 @@ func (s *Server) handleBrowseTable(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	list, err := s.deps.MasterData.ListCustomers(r.Context(), q.Get("q"), limit, offset)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListCustomerOrders(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	orders, err := s.deps.MasterData.ListCustomerOrders(
+		r.Context(),
+		q.Get("name"),
+		q.Get("city"),
+		q.Get("zip"),
+		limit,
+	)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, orders)
 }
 
 func (s *Server) handleListCompanies(w http.ResponseWriter, r *http.Request) {

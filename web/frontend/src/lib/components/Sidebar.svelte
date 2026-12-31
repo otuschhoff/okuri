@@ -5,6 +5,7 @@
   import {
     LayoutDashboard,
     Package,
+    Building2,
     Boxes,
     Truck,
     Database,
@@ -23,6 +24,7 @@
   export type NavTab =
     | 'dashboard'
     | 'consignments'
+    | 'customers'
     | 'packing'
     | 'carrier'
     | 'masterdata'
@@ -55,6 +57,7 @@
   const items: { id: NavTab; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'consignments', label: 'Consignments', icon: Package },
+    { id: 'customers', label: 'Customers', icon: Building2 },
     { id: 'packing', label: 'Packing & HU', icon: Boxes },
     { id: 'carrier', label: 'Carrier Bridge', icon: Truck },
     { id: 'masterdata', label: 'Master Data', icon: Database },

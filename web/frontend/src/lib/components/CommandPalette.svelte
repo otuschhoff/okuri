@@ -13,6 +13,7 @@
   const actions: { id: NavTab; title: string; subtitle: string }[] = [
     { id: 'dashboard', title: 'Dashboard', subtitle: 'KPI overview, carrier queue, and live SSE stream' },
     { id: 'consignments', title: 'Consignments', subtitle: 'Search, create, transition, and export shipping documents' },
+    { id: 'customers', title: 'Customers', subtitle: 'Browse customer companies, addresses, and their orders' },
     { id: 'packing', title: 'Packing & HU', subtitle: 'Handling unit trees, packages, and serial items' },
     { id: 'carrier', title: 'Carrier Bridge', subtitle: 'Dispatch DHL/FedEx/UPS labels, archive, and queue' },
     { id: 'masterdata', title: 'Master Data', subtitle: 'Addresses, parts, and commodity codes' },

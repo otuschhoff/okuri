@@ -446,3 +446,128 @@ func buildInClause(pb *paramBuilder, col string, vals []string) string {
 	}
 	return col + " IN (" + strings.Join(placeholders, ", ") + ")"
 }
+
+// CustomerSummary aggregates a distinct customer company and address from bAddress.
+type CustomerSummary struct {
+	Name        string `json:"name"`
+	Street      string `json:"street"`
+	Zip         string `json:"zip"`
+	City        string `json:"city"`
+	RecordCount int64  `json:"record_count"`
+}
+
+// ListCustomers returns distinct customer companies and addresses (sType IN ('D','I'))
+// ordered by activity descending, with optional substring search and bounded pagination.
+func (s *MasterDataStore) ListCustomers(
+	ctx context.Context,
+	search string,
+	limit int,
+	offset int,
+) ([]CustomerSummary, error) {
+	if limit <= 0 || limit > maxBrowseLimit {
+		limit = defaultBrowseLimit
+	}
+	offset = max(offset, 0)
+	d := s.h.Dialect()
+	pb := paramBuilder{dialect: d}
+
+	where := []string{
+		"sType IN ('D', 'I')",
+		"sName1 IS NOT NULL",
+		"sName1 <> ''",
+	}
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + q + "%"
+		p1 := pb.add(like)
+		p2 := pb.add(like)
+		p3 := pb.add(like)
+		p4 := pb.add(like)
+		where = append(where, "(sName1 LIKE "+p1+" OR sCity LIKE "+p2+" OR sZip LIKE "+p3+" OR sStreet1 LIKE "+p4+")")
+	}
+
+	pb.args = append(pb.args, limit)
+	limitIdx := len(pb.args)
+	pb.args = append(pb.args, offset)
+	offsetIdx := len(pb.args)
+
+	query := `SELECT sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), COUNT(*) AS cnt
+		FROM bAddress WHERE ` + strings.Join(where, " AND ") +
+		` GROUP BY sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, '') ` +
+		`ORDER BY cnt DESC, sName1 ASC ` + d.LimitOffset(limitIdx, offsetIdx)
+
+	return queryList(ctx, s.h.Reader(), "customers", limit, query, pb.args, func(rows *sql.Rows) (CustomerSummary, error) {
+		var cs CustomerSummary
+		if err := scanNullSafe(rows, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.RecordCount); err != nil {
+			return CustomerSummary{}, fmt.Errorf("scan: %w", err)
+		}
+		cs.Name = strings.TrimSpace(cs.Name)
+		cs.Street = strings.TrimSpace(cs.Street)
+		cs.Zip = strings.TrimSpace(cs.Zip)
+		cs.City = strings.TrimSpace(cs.City)
+		return cs, nil
+	})
+}
+
+// ListCustomerOrders returns recent consignments associated with a customer's name/city/zip.
+func (s *MasterDataStore) ListCustomerOrders(
+	ctx context.Context,
+	name string,
+	city string,
+	zip string,
+	limit int,
+) ([]domain.Consignment, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return []domain.Consignment{}, nil
+	}
+	if limit <= 0 || limit > maxBrowseLimit {
+		limit = defaultBrowseLimit
+	}
+	d := s.h.Dialect()
+	pb := paramBuilder{dialect: d}
+
+	addrConds := []string{
+		"a.sType IN ('D', 'I')",
+		"a.sName1 = " + pb.add(name),
+	}
+	if c := strings.TrimSpace(city); c != "" {
+		addrConds = append(addrConds, "COALESCE(a.sCity, '') = "+pb.add(c))
+	}
+	if z := strings.TrimSpace(zip); z != "" {
+		addrConds = append(addrConds, "COALESCE(a.sZip, '') = "+pb.add(z))
+	}
+
+	pb.args = append(pb.args, limit)
+	limitIdx := len(pb.args)
+	pb.args = append(pb.args, 0)
+	offsetIdx := len(pb.args)
+
+	// Match consignments via dDocument.xidDocument = bAddress.xidOwner (MSSQL legacy link)
+	// or direct bAddress.xidOwner = dConsignment.xidConsignment / xidGRCustomerAddress.
+	matchSubquery := `SELECT a.xidOwner FROM bAddress a WHERE ` + strings.Join(addrConds, " AND ")
+	if d == db.DialectMSSQL {
+		query := `SELECT DISTINCT c.idConsignment, c.xidConsignment, c.sTableId, c.sCompany, c.nConsignmentNumber,
+			c.dConsignmentDate, c.sState, c.idMainDocument, c.sGRCustomerVATNumber, c.xidGRCustomerAddress,
+			c.sDestinationCountry, c.sTradeType, c.sTradeCountry, c.sGRSupplierNumber, c.sDRSupplierNumber,
+			c.nDocuments, c.xsInsertUser, c.xdInsertTime, c.xbChanged, c.xsChangeUser, c.xdChangeTime, c.xRowVersion
+			FROM dConsignment c
+			LEFT JOIN dDocument doc ON doc.idDocument = c.idMainDocument
+			WHERE doc.xidDocument IN (` + matchSubquery + `)
+			   OR c.xidConsignment IN (` + matchSubquery + `)
+			ORDER BY c.dConsignmentDate DESC, c.idConsignment DESC ` + d.LimitOffset(limitIdx, offsetIdx)
+		return queryList(ctx, s.h.Reader(), "customer orders", limit, query, pb.args, func(rows *sql.Rows) (domain.Consignment, error) {
+			return scanConsignment(rows)
+		})
+	}
+
+	query := `SELECT DISTINCT c.idConsignment, c.xidConsignment, c.sTableId, c.sCompany, c.nConsignmentNumber,
+		c.dConsignmentDate, c.sState, c.idMainDocument, c.sGRCustomerVATNumber, c.xidGRCustomerAddress,
+		c.sDestinationCountry, c.sTradeType, c.sTradeCountry, c.sGRSupplierNumber, c.sDRSupplierNumber,
+		c.nDocuments, c.xsInsertUser, c.xdInsertTime, c.xbChanged, c.xsChangeUser, c.xdChangeTime, c.xRowVersion
+		FROM dConsignment c
+		WHERE c.xidConsignment IN (` + matchSubquery + `)
+		ORDER BY c.dConsignmentDate DESC, c.idConsignment DESC ` + d.LimitOffset(limitIdx, offsetIdx)
+	return queryList(ctx, s.h.Reader(), "customer orders", limit, query, pb.args, func(rows *sql.Rows) (domain.Consignment, error) {
+		return scanConsignment(rows)
+	})
+}
