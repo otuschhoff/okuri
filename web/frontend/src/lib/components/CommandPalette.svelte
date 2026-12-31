@@ -114,7 +114,7 @@
       return;
     }
     if (hit.entity_type === 'part') {
-      choose('masterdata', 'bPart', hit.title);
+      choose('products', hit.title);
       return;
     }
     if (hit.entity_type === 'tracking') {

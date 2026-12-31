@@ -20,6 +20,9 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/customers/orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomerOrders)))
 	mux.Handle("GET /api/customers/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetCustomer)))
 	mux.Handle("PUT /api/customers/{id}", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleUpdateCustomer)))
+	mux.Handle("GET /api/products", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProducts)))
+	mux.Handle("GET /api/products/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetProduct)))
+	mux.Handle("GET /api/products/{code}/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProductConsignments)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
@@ -132,6 +135,56 @@ func (s *Server) handleGetCustomer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, cust)
+}
+
+func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	searchQ := q.Get("q")
+
+	list, err := s.deps.V2Store.ListProducts(r.Context(), searchQ, limit, offset)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if total, matched, cErr := s.deps.V2Store.CountProducts(r.Context(), searchQ); cErr == nil {
+		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleGetProduct(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "native product store not initialized")
+		return
+	}
+	prod, err := s.deps.V2Store.GetProductByCode(r.Context(), r.PathValue("code"))
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, prod)
+}
+
+func (s *Server) handleListProductConsignments(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSON(w, http.StatusOK, []any{})
+		return
+	}
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	list, err := s.deps.V2Store.ListProductConsignments(r.Context(), r.PathValue("code"), q.Get("company"), limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, list)
 }
 
 func (s *Server) handleCreateCustomer(w http.ResponseWriter, r *http.Request) {

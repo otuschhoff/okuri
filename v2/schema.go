@@ -99,6 +99,7 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 		`CREATE INDEX IF NOT EXISTS idx_consignments_country ON consignments(destination_country)`,
 		`CREATE INDEX IF NOT EXISTS idx_consignments_number ON consignments(consignment_number)`,
 		`CREATE INDEX IF NOT EXISTS idx_consignments_guid ON consignments(legacy_guid)`,
+		`CREATE INDEX IF NOT EXISTS idx_consignments_main_doc ON consignments(main_document_id)`,
 
 		`CREATE TABLE IF NOT EXISTS customer_consignments (
 			customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
@@ -127,6 +128,7 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			unit TEXT NOT NULL DEFAULT ''
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS idx_document_items_document ON document_items(document_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_document_items_part ON document_items(part_code)`,
 
 		`CREATE TABLE IF NOT EXISTS serial_numbers (
 			id INTEGER PRIMARY KEY,

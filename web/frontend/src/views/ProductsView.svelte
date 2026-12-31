@@ -1,0 +1,306 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { apiRequest, apiRequestWithMeta, type Consignment } from '../lib/api';
+  import {
+    formatCompany,
+    formatCountry,
+    formatNumber,
+    formatState,
+    formatUnit,
+    stateTone
+  } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
+  import type { GUITablePayload } from '../lib/tblx';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
+  import DetailPane from '../lib/components/DetailPane.svelte';
+  import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import TblxTable from '../lib/components/TblxTable.svelte';
+
+  interface Props {
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
+  }
+
+  let { selectedId, onSelectId, onNavigate }: Props = $props();
+
+  interface ProductSummary {
+    id: number;
+    part_code: string;
+    company_code: string;
+    description: string;
+    unit: string;
+    weight: string;
+    commodity_code: string;
+    consignment_count: number;
+  }
+
+  const PAGE_SIZE = 100;
+
+  let products = $state<ProductSummary[]>([]);
+  let totalProducts = $state<number | undefined>(undefined);
+  let matchedProducts = $state<number | undefined>(undefined);
+  let companyNames = $state<Record<string, string>>({});
+  let query = $state('');
+  let loading = $state(false);
+  let loadingMore = $state(false);
+  let hasMore = $state(false);
+  let nextOffset = $state(0);
+  let error = $state('');
+
+  let selectedProduct = $state<ProductSummary | null>(null);
+  let productConsignments = $state<Consignment[]>([]);
+  let loadingConsignments = $state(false);
+
+  let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+  async function load(reset = true): Promise<void> {
+    if (!reset && (loading || loadingMore || !hasMore)) return;
+    if (reset) {
+      loading = true;
+      nextOffset = 0;
+      hasMore = false;
+    } else {
+      loadingMore = true;
+    }
+    error = '';
+    const offset = reset ? 0 : nextOffset;
+    const qs = new URLSearchParams({
+      limit: String(PAGE_SIZE),
+      offset: String(offset)
+    });
+    if (query.trim()) qs.set('q', query.trim());
+
+    try {
+      const [listResp, names] = await Promise.all([
+        apiRequestWithMeta<ProductSummary[]>(`/api/products?${qs.toString()}`),
+        reset ? apiRequest<Record<string, string>>('/api/companies').catch(() => ({})) : Promise.resolve(companyNames)
+      ]);
+      const added = listResp.data ?? [];
+      if (listResp.totalCount !== undefined) totalProducts = listResp.totalCount;
+      if (listResp.filteredCount !== undefined) matchedProducts = listResp.filteredCount;
+      if (reset) {
+        products = added;
+      } else {
+        const seen = new Set(products.map((p) => p.id));
+        const fresh = added.filter((p) => !seen.has(p.id));
+        products = [...products, ...fresh];
+      }
+      if (reset) companyNames = names ?? {};
+      nextOffset = offset + added.length;
+      hasMore = added.length >= PAGE_SIZE;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load products';
+    } finally {
+      loading = false;
+      loadingMore = false;
+    }
+  }
+
+  async function selectProduct(p: ProductSummary, updateURL = true): Promise<void> {
+    selectedProduct = p;
+    if (updateURL) onSelectId?.(p.part_code);
+    productConsignments = [];
+    loadingConsignments = true;
+    const qs = new URLSearchParams({ limit: '100' });
+    if (p.company_code) qs.set('company', p.company_code);
+    try {
+      productConsignments =
+        (await apiRequest<Consignment[]>(
+          `/api/products/${encodeURIComponent(p.part_code)}/consignments?${qs.toString()}`
+        )) ?? [];
+    } catch {
+      productConsignments = [];
+    } finally {
+      loadingConsignments = false;
+    }
+  }
+
+  async function selectProductByCode(code: string): Promise<void> {
+    const lower = code.toLowerCase();
+    const local = products.find((p) => p.part_code.toLowerCase() === lower);
+    if (local) {
+      await selectProduct(local, false);
+      return;
+    }
+    try {
+      const fetched = await apiRequest<ProductSummary>(`/api/products/${encodeURIComponent(code)}`);
+      if (fetched) {
+        await selectProduct(fetched, false);
+      }
+    } catch {
+      // Ignore missing deep-link code.
+    }
+  }
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (!target) {
+      if (selectedProduct !== null) selectedProduct = null;
+      return;
+    }
+    if (selectedProduct && selectedProduct.part_code.toLowerCase() === target.toLowerCase()) {
+      return;
+    }
+    void selectProductByCode(target);
+  });
+
+  function onSearchInput(): void {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      void load(true);
+    }, 250);
+  }
+
+  const productTable = $derived<GUITablePayload>({
+    version: 1,
+    title: t('products.title'),
+    columns: [
+      { key: 'part_code', header: t('products.col.code'), align: 'left', kind: 'text' },
+      { key: 'description', header: t('products.col.description'), align: 'left', kind: 'text' },
+      { key: 'company', header: t('products.col.company'), align: 'left', kind: 'text' },
+      { key: 'commodity_code', header: t('products.col.hsCode'), align: 'left', kind: 'text' },
+      { key: 'weight', header: t('products.col.weight'), align: 'right', kind: 'number' },
+      { key: 'unit', header: t('products.col.unit'), align: 'left', kind: 'text' },
+      { key: 'consignments', header: t('products.col.consignments'), align: 'right', kind: 'number' }
+    ],
+    rows: products.map((p) => {
+      const wNum = Number.parseFloat((p.weight ?? '').trim());
+      return [
+        p.part_code,
+        p.description || '—',
+        formatCompany(p.company_code, companyNames),
+        p.commodity_code || '—',
+        Number.isFinite(wNum) && wNum > 0 ? formatNumber(wNum, 4) : '—',
+        formatUnit(p.unit) || '—',
+        String(p.consignment_count)
+      ];
+    }),
+    stats: { totalRows: products.length }
+  });
+
+  onMount(() => {
+    void load(true);
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+    };
+  });
+</script>
+
+<div class="flex min-h-0 flex-1 flex-col gap-4">
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold">{t('products.title')}</h1>
+      <p class="text-xs" style="color: var(--text-muted);">
+        {t('products.subtitle')}
+      </p>
+    </div>
+    <div class="flex items-center gap-2">
+      <input
+        type="search"
+        bind:value={query}
+        oninput={onSearchInput}
+        placeholder={t('products.searchPlaceholder')}
+        class="w-72"
+        onkeydown={(e) => e.key === 'Enter' && load(true)}
+      />
+      <button
+        type="button"
+        onclick={() => void load(true)}
+        class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        {t('common.search')}
+      </button>
+    </div>
+  </div>
+
+  {#if error}
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
+      {error}
+    </div>
+  {/if}
+
+  <TblxTable
+    payload={productTable}
+    emptyMessage={t('products.empty')}
+    totalEstimate={totalProducts}
+    filteredEstimate={query.trim() ? matchedProducts : undefined}
+    hasMore={hasMore}
+    loadingMore={loading || loadingMore}
+    onLoadMore={() => void load(false)}
+    onRowClick={(rowIdx) => {
+      const p = products[rowIdx];
+      if (p) void selectProduct(p);
+    }}
+  />
+</div>
+
+<DetailPane
+  title={selectedProduct ? selectedProduct.part_code : t('products.title')}
+  open={selectedProduct !== null}
+  onClose={() => {
+    selectedProduct = null;
+    onSelectId?.(undefined);
+  }}
+>
+  {#if selectedProduct}
+    <div class="space-y-4 text-xs">
+      <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+        <div class="font-mono text-sm font-bold">{selectedProduct.part_code}</div>
+        {#if selectedProduct.description}
+          <div class="mt-1">{selectedProduct.description}</div>
+        {/if}
+        <div class="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]" style="color: var(--text-muted);">
+          <div>{t('products.col.company')}: <strong style="color: var(--text-main);">{formatCompany(selectedProduct.company_code, companyNames)}</strong></div>
+          <div>{t('products.col.hsCode')}: <strong class="font-mono" style="color: var(--text-main);">{selectedProduct.commodity_code || '—'}</strong></div>
+          <div>{t('products.col.unit')}: <strong style="color: var(--text-main);">{formatUnit(selectedProduct.unit) || '—'}</strong></div>
+          <div>{t('products.col.weight')}: <strong class="font-mono" style="color: var(--text-main);">{Number.parseFloat(selectedProduct.weight || '0') > 0 ? `${formatNumber(selectedProduct.weight, 4)} kg` : '—'}</strong></div>
+        </div>
+      </div>
+
+      <div>
+        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+          {t('products.referencedIn')} ({loadingConsignments ? '…' : productConsignments.length})
+        </h3>
+        {#if loadingConsignments}
+          <p style="color: var(--text-muted);">{t('app.loading')}</p>
+        {:else if productConsignments.length === 0}
+          <p style="color: var(--text-muted);">{t('products.noConsignments')}</p>
+        {:else}
+          <ul class="space-y-2">
+            {#each productConsignments as o}
+              <li class="flex items-center justify-between gap-2 rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onclick={() => onNavigate?.('consignments', String(o.id))}
+                      class="font-mono font-bold underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      #{o.consignment_number}
+                    </button>
+                    <StatusBadge label={formatState(o.state)} tone={stateTone(o.state)} />
+                  </div>
+                  <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">
+                    {(o.consignment_date ?? '').slice(0, 10)} · {formatCompany(o.company, companyNames)} · {formatCountry(o.destination_country)}
+                  </div>
+                </div>
+                <a
+                  href={`/api/consignments/${o.id}/pdf/delivery_note`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="shrink-0 rounded border px-2 py-1 text-[11px] font-semibold"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                >
+                  PDF
+                </a>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
+    </div>
+  {/if}
+</DetailPane>

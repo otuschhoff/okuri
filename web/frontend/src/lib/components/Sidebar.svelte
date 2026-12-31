@@ -7,6 +7,7 @@
     LayoutDashboard,
     Package,
     Building2,
+    Cpu,
     Boxes,
     Truck,
     Database,
@@ -26,6 +27,7 @@
     | 'dashboard'
     | 'consignments'
     | 'customers'
+    | 'products'
     | 'packing'
     | 'carrier'
     | 'masterdata'
@@ -59,6 +61,7 @@
     { id: 'dashboard', labelKey: 'nav.dashboard', icon: LayoutDashboard },
     { id: 'consignments', labelKey: 'nav.consignments', icon: Package },
     { id: 'customers', labelKey: 'nav.customers', icon: Building2 },
+    { id: 'products', labelKey: 'nav.products', icon: Cpu },
     { id: 'packing', labelKey: 'nav.packing', icon: Boxes },
     { id: 'carrier', labelKey: 'nav.carrier', icon: Truck },
     { id: 'masterdata', labelKey: 'nav.masterdata', icon: Database },

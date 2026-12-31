@@ -2,6 +2,7 @@ package v2
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
@@ -254,7 +255,10 @@ func (s *Store) ListCustomerOrders(ctx context.Context, name, city, zip string, 
 		return nil, fmt.Errorf("v2 customer orders: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	return scanConsignmentRows(rows)
+}
 
+func scanConsignmentRows(rows *sql.Rows) ([]domain.Consignment, error) {
 	var out []domain.Consignment
 	for rows.Next() {
 		var c domain.Consignment
@@ -263,7 +267,7 @@ func (s *Store) ListCustomerOrders(ctx context.Context, name, city, zip string, 
 			&c.ID, &c.GUID, &c.Company, &c.ConsignmentNumber, &dtStr,
 			&stStr, &c.MainDocumentID, &c.DestinationCountry, &c.CustomerVATNumber, &c.DocumentCount,
 		); scanErr != nil {
-			return nil, fmt.Errorf("v2 scan customer order: %w", scanErr)
+			return nil, fmt.Errorf("scan consignment row: %w", scanErr)
 		}
 		if parsed, pErr := time.Parse(time.DateOnly, dtStr); pErr == nil {
 			c.ConsignmentDate = parsed
@@ -272,7 +276,155 @@ func (s *Store) ListCustomerOrders(ctx context.Context, name, city, zip string, 
 		out = append(out, c)
 	}
 	if rErr := rows.Err(); rErr != nil {
-		return nil, fmt.Errorf("v2 iterate customer orders: %w", rErr)
+		return nil, fmt.Errorf("iterate consignment rows: %w", rErr)
 	}
 	return out, nil
+}
+
+// ProductSummary represents a catalog product (part) with its known metadata
+// and count of consignments referencing it.
+type ProductSummary struct {
+	ID               int64  `json:"id"`
+	PartCode         string `json:"part_code"`
+	CompanyCode      string `json:"company_code"`
+	Description      string `json:"description"`
+	Unit             string `json:"unit"`
+	Weight           string `json:"weight"`
+	CommodityCode    string `json:"commodity_code"`
+	ConsignmentCount int64  `json:"consignment_count"`
+}
+
+// ListProducts returns catalog products sorted alphabetically by part_code with
+// their referencing consignment counts and optional substring search.
+func (s *Store) ListProducts(ctx context.Context, search string, limit, offset int) ([]ProductSummary, error) {
+	if limit <= 0 || limit > maxV2Limit {
+		limit = defaultV2Limit
+	}
+	offset = max(offset, 0)
+
+	var args []any
+	where := ""
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + q + "%"
+		args = append(args, like, like, like, like)
+		where = ` WHERE p.part_code LIKE ?1 OR p.description LIKE ?2 OR p.commodity_code LIKE ?3 OR p.company_code LIKE ?4`
+	}
+	args = append(args, limit, offset)
+	query := fmt.Sprintf(`
+		SELECT p.id, p.part_code, p.company_code, p.description, p.unit, p.weight, p.commodity_code,
+			COUNT(DISTINCT c.id) AS consignment_cnt
+		FROM parts p
+		LEFT JOIN document_items di ON di.part_code = p.part_code
+			AND (di.company_code = '' OR di.company_code = p.company_code)
+		LEFT JOIN consignments c ON c.main_document_id = di.document_id
+		%s
+		GROUP BY p.id
+		ORDER BY p.part_code COLLATE NOCASE ASC, p.company_code ASC
+		LIMIT ?%d OFFSET ?%d`,
+		where, len(args)-1, len(args),
+	)
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list products: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]ProductSummary, 0, limit)
+	for rows.Next() {
+		var p ProductSummary
+		if scanErr := rows.Scan(
+			&p.ID, &p.PartCode, &p.CompanyCode, &p.Description,
+			&p.Unit, &p.Weight, &p.CommodityCode, &p.ConsignmentCount,
+		); scanErr != nil {
+			return nil, fmt.Errorf("scan product: %w", scanErr)
+		}
+		out = append(out, p)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate products: %w", rErr)
+	}
+	return out, nil
+}
+
+// CountProducts returns the total product count and the count matching search.
+func (s *Store) CountProducts(ctx context.Context, search string) (int64, int64, error) {
+	var total int64
+	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM parts`).Scan(&total); err != nil {
+		return 0, 0, fmt.Errorf("count products: %w", err)
+	}
+	q := strings.TrimSpace(search)
+	if q == "" {
+		return total, total, nil
+	}
+	like := "%" + q + "%"
+	var matched int64
+	err := s.h.Reader().QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM parts WHERE part_code LIKE ?1 OR description LIKE ?2 OR commodity_code LIKE ?3 OR company_code LIKE ?4`,
+		like, like, like, like,
+	).Scan(&matched)
+	if err != nil {
+		return total, 0, fmt.Errorf("count filtered products: %w", err)
+	}
+	return total, matched, nil
+}
+
+// GetProductByCode returns a single product by exact part_code (case-insensitive).
+func (s *Store) GetProductByCode(ctx context.Context, code string) (ProductSummary, error) {
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return ProductSummary{}, fmt.Errorf("%w: product code is required", domain.ErrValidation)
+	}
+	var p ProductSummary
+	err := s.h.Reader().QueryRowContext(ctx, `
+		SELECT p.id, p.part_code, p.company_code, p.description, p.unit, p.weight, p.commodity_code,
+			COUNT(DISTINCT c.id) AS consignment_cnt
+		FROM parts p
+		LEFT JOIN document_items di ON di.part_code = p.part_code
+			AND (di.company_code = '' OR di.company_code = p.company_code)
+		LEFT JOIN consignments c ON c.main_document_id = di.document_id
+		WHERE p.part_code = ?1 COLLATE NOCASE
+		GROUP BY p.id
+		ORDER BY consignment_cnt DESC
+		LIMIT 1`,
+		code,
+	).Scan(&p.ID, &p.PartCode, &p.CompanyCode, &p.Description, &p.Unit, &p.Weight, &p.CommodityCode, &p.ConsignmentCount)
+	if err != nil {
+		return ProductSummary{}, fmt.Errorf("%w: product %q", domain.ErrNotFound, code)
+	}
+	return p, nil
+}
+
+// ListProductConsignments returns consignments whose line items reference partCode.
+func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCode string, limit int) ([]domain.Consignment, error) {
+	partCode = strings.TrimSpace(partCode)
+	if partCode == "" {
+		return []domain.Consignment{}, nil
+	}
+	if limit <= 0 || limit > maxV2Limit {
+		limit = defaultV2Limit
+	}
+	args := []any{partCode}
+	companyCond := ""
+	if co := strings.TrimSpace(companyCode); co != "" {
+		args = append(args, co)
+		companyCond = fmt.Sprintf(" AND (di.company_code = '' OR di.company_code = ?%d)", len(args))
+	}
+	args = append(args, limit)
+	query := fmt.Sprintf(`
+		SELECT DISTINCT c.id, c.legacy_guid, c.company_code, c.consignment_number, c.consignment_date,
+			c.state, c.main_document_id, c.destination_country, c.customer_vat, c.document_count
+		FROM document_items di
+		JOIN consignments c ON c.main_document_id = di.document_id
+		WHERE di.part_code = ?1 COLLATE NOCASE%s
+		ORDER BY c.consignment_date DESC, c.id DESC
+		LIMIT ?%d`,
+		companyCond, len(args),
+	)
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list product consignments: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	return scanConsignmentRows(rows)
 }
