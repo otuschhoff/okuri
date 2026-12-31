@@ -23,8 +23,8 @@
 
   const visibleOptions = $derived.by(() => {
     const p = filter.pattern.trim();
-    if (!p) return options.slice(0, 120);
-    return options.filter((o) => matchesWildcard(o.value, p)).slice(0, 120);
+    if (!p) return options;
+    return options.filter((o) => matchesWildcard(o.value, p));
   });
 
   $effect(() => {
@@ -129,7 +129,7 @@
         {/if}
       </div>
 
-      <div class="max-h-48 space-y-0.5 overflow-y-auto pr-1 text-xs">
+      <div class="max-h-64 space-y-0.5 overflow-y-auto pr-1 text-xs">
         {#each visibleOptions as opt}
           <label
             class="flex cursor-pointer items-center justify-between gap-2 rounded px-1.5 py-1"

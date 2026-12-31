@@ -447,6 +447,44 @@ func buildInClause(pb *paramBuilder, col string, vals []string) string {
 	return col + " IN (" + strings.Join(placeholders, ", ") + ")"
 }
 
+// ConsignmentFacets holds complete DB-wide distinct values & counts for column filter dropdowns.
+type ConsignmentFacets struct {
+	Companies []CountBucket `json:"companies"`
+	Countries []CountBucket `json:"countries"`
+	States    []CountBucket `json:"states"`
+}
+
+// GetConsignmentFacets returns all distinct companies, destination countries, and states
+// across the entire dConsignment table (unbounded by pagination).
+func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context) (ConsignmentFacets, error) {
+	var f ConsignmentFacets
+	companyNames, _ := s.ListCompanyNames(ctx)
+
+	companies, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment GROUP BY sCompany ORDER BY COUNT(*) DESC`)
+	if err != nil {
+		return ConsignmentFacets{}, fmt.Errorf("facets companies: %w", err)
+	}
+	for i := range companies {
+		if name, ok := companyNames[strings.TrimSpace(companies[i].Code)]; ok {
+			companies[i].Name = name
+		}
+	}
+	f.Companies = companies
+
+	countries, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC`)
+	if err != nil {
+		return ConsignmentFacets{}, fmt.Errorf("facets countries: %w", err)
+	}
+	f.Countries = countries
+
+	states, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment GROUP BY sState ORDER BY COUNT(*) DESC`)
+	if err != nil {
+		return ConsignmentFacets{}, fmt.Errorf("facets states: %w", err)
+	}
+	f.States = states
+	return f, nil
+}
+
 // CustomerSummary aggregates a distinct customer company and address from bAddress.
 type CustomerSummary struct {
 	Name        string `json:"name"`

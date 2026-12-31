@@ -19,6 +19,7 @@ import (
 func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListConsignments)))
 	mux.Handle("POST /api/consignments", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateConsignment)))
+	mux.Handle("GET /api/consignments/facets", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleConsignmentFacets)))
 	mux.Handle("GET /api/consignments/export.xlsx", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsXLSX)))
 	mux.Handle("GET /api/consignments/export.csv", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsCSV)))
 	mux.Handle("GET /api/consignments/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetConsignment)))
@@ -67,6 +68,15 @@ func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
 		f.DateTo = &to
 	}
 	return f
+}
+
+func (s *Server) handleConsignmentFacets(w http.ResponseWriter, r *http.Request) {
+	facets, err := s.deps.MasterData.GetConsignmentFacets(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, facets)
 }
 
 func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) {

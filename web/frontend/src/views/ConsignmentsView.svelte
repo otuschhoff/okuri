@@ -41,8 +41,21 @@
   const ROW_HEIGHT = 36;
   const OVERSCAN = 12;
 
+  interface FacetBucket {
+    code: string;
+    name?: string;
+    count: number;
+  }
+
+  interface ConsignmentFacets {
+    companies: FacetBucket[];
+    countries: FacetBucket[];
+    states: FacetBucket[];
+  }
+
   let items = $state<Consignment[]>([]);
   let companyNames = $state<Record<string, string>>({});
+  let facets = $state<ConsignmentFacets | null>(null);
   let selectedStates = $state<string[]>([]);
   let dateFrom = $state('');
   let dateTo = $state('');
@@ -113,6 +126,27 @@
   const distinctByCol = $derived.by(() => {
     const map: Record<string, DistinctOption[]> = {};
     for (const col of visibleCols) {
+      if (facets && col.key === 'company' && facets.companies.length > 0) {
+        map[col.key] = facets.companies.map((b) => ({
+          value: b.name ? `${b.name} (${b.code})` : formatCompany(b.code, companyNames),
+          count: b.count
+        }));
+        continue;
+      }
+      if (facets && col.key === 'dest' && facets.countries.length > 0) {
+        map[col.key] = facets.countries.map((b) => ({
+          value: formatCountry(b.code),
+          count: b.count
+        }));
+        continue;
+      }
+      if (facets && col.key === 'state' && facets.states.length > 0) {
+        map[col.key] = facets.states.map((b) => ({
+          value: formatState(b.code),
+          count: b.count
+        }));
+        continue;
+      }
       const counts = new Map<string, number>();
       for (const c of items) {
         const val = cellText(c, col.key);
@@ -257,12 +291,14 @@
     nextOffset = 0;
     hasMore = true;
     try {
-      const [cResp, namesResp] = await Promise.all([
+      const [cResp, namesResp, facetsResp] = await Promise.all([
         apiRequest<Consignment[]>(buildListURL(0)),
-        apiRequest<Record<string, string>>('/api/companies').catch(() => ({}))
+        apiRequest<Record<string, string>>('/api/companies').catch(() => ({})),
+        apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
       ]);
       items = cResp ?? [];
       companyNames = namesResp ?? {};
+      facets = facetsResp;
       nextOffset = items.length;
       hasMore = items.length >= PAGE_SIZE;
     } catch (e) {
