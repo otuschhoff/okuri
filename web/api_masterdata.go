@@ -186,7 +186,7 @@ func (s *Server) handleListProductConsignments(w http.ResponseWriter, r *http.Re
 	}
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
-	list, err := s.deps.V2Store.ListProductConsignments(r.Context(), r.PathValue("code"), q.Get("company"), limit)
+	list, err := s.deps.V2Store.ListProductConsignments(r.Context(), r.PathValue("code"), q.Get("company"), limit, s.excludedCompanies(r)...)
 	if err != nil {
 		writeDomainError(w, err)
 		return

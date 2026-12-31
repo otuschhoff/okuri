@@ -486,8 +486,9 @@ func (s *Store) GetProductByCode(ctx context.Context, code string) (ProductSumma
 	return p, nil
 }
 
-// ListProductConsignments returns consignments whose line items reference partCode.
-func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCode string, limit int) ([]domain.Consignment, error) {
+// ListProductConsignments returns consignments whose line items reference partCode,
+// respecting optional companyCode and excludeCompanies filters.
+func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCode string, limit int, excludeCompanies ...string) ([]domain.Consignment, error) {
 	partCode = strings.TrimSpace(partCode)
 	if partCode == "" {
 		return []domain.Consignment{}, nil
@@ -496,10 +497,18 @@ func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCo
 		limit = defaultV2Limit
 	}
 	args := []any{partCode}
-	companyCond := ""
+	conds := []string{"di.part_code = ?1 COLLATE NOCASE"}
 	if co := strings.TrimSpace(companyCode); co != "" {
 		args = append(args, co)
-		companyCond = fmt.Sprintf(" AND (di.company_code = '' OR di.company_code = ?%d)", len(args))
+		conds = append(conds, fmt.Sprintf("(c.company_code = ?%d)", len(args)))
+	}
+	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
+		phs := make([]string, len(cleaned))
+		for i, co := range cleaned {
+			args = append(args, co)
+			phs[i] = fmt.Sprintf("?%d", len(args))
+		}
+		conds = append(conds, fmt.Sprintf("c.company_code NOT IN (%s)", strings.Join(phs, ",")))
 	}
 	args = append(args, limit)
 	query := fmt.Sprintf(`
@@ -507,10 +516,10 @@ func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCo
 			c.state, c.main_document_id, c.destination_country, c.customer_vat, c.document_count
 		FROM document_items di
 		JOIN consignments c ON c.main_document_id = di.document_id
-		WHERE di.part_code = ?1 COLLATE NOCASE%s
+		WHERE %s
 		ORDER BY c.consignment_date DESC, c.id DESC
 		LIMIT ?%d`,
-		companyCond, len(args),
+		strings.Join(conds, " AND "), len(args),
 	)
 	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
 	if err != nil {

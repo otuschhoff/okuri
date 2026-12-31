@@ -414,14 +414,19 @@
               <li class="flex items-center justify-between gap-2 rounded-md p-2.5" style="background: var(--bg-card);">
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onclick={() => onNavigate?.('consignments', String(o.id))}
-                      class="font-mono font-bold underline-offset-2 hover:underline"
+                    <a
+                      href={`/consignments/${o.id}`}
+                      onclick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          onNavigate?.('consignments', String(o.id));
+                        }
+                      }}
+                      class="select-text font-mono font-bold underline-offset-2 hover:underline"
                       style="color: var(--accent);"
                     >
                       #{o.consignment_number}
-                    </button>
+                    </a>
                     <StatusBadge label={formatState(o.state)} tone={stateTone(o.state)} />
                   </div>
                   <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">

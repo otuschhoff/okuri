@@ -843,19 +843,23 @@
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
               <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Customer &amp; Destination</div>
-              <button
-                type="button"
-                onclick={() =>
-                  onNavigate?.(
-                    'customers',
-                    activeCustomer?.id ? String(activeCustomer.id) : activeCustomer?.name
-                  )}
-                class="mt-0.5 inline-flex items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
+              <a
+                href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    onNavigate?.(
+                      'customers',
+                      activeCustomer?.id ? String(activeCustomer.id) : activeCustomer?.name
+                    );
+                  }
+                }}
+                class="mt-0.5 inline-flex select-text items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
                 style="color: var(--accent);"
               >
                 <Building2 class="h-3.5 w-3.5 shrink-0" />
                 <span>{activeCustomer.name}</span>
-              </button>
+              </a>
               <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
                 {[
                   activeCustomer.street,
@@ -1026,14 +1030,19 @@
                     </td>
                     <td class="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold">
                       {#if it.part}
-                        <button
-                          type="button"
-                          onclick={() => onNavigate?.('products', it.part)}
-                          class="underline-offset-2 hover:underline"
+                        <a
+                          href={`/products/${encodeURIComponent(it.part)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('products', it.part);
+                            }
+                          }}
+                          class="select-text underline-offset-2 hover:underline"
                           style="color: var(--accent);"
                         >
                           {it.part}
-                        </button>
+                        </a>
                       {:else}
                         Item #{it.id}
                       {/if}
@@ -1091,14 +1100,19 @@
                 </div>
                 <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">
                   {#if log.user}
-                    <button
-                      type="button"
-                      onclick={() => onNavigate?.('agents', log.user)}
-                      class="font-semibold underline-offset-2 hover:underline"
+                    <a
+                      href={`/agents/${encodeURIComponent(log.user)}`}
+                      onclick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          onNavigate?.('agents', log.user);
+                        }
+                      }}
+                      class="select-text font-semibold underline-offset-2 hover:underline"
                       style="color: var(--accent);"
                     >
                       {log.user}
-                    </button>
+                    </a>
                     <span>·</span>
                   {/if}
                   <span>{formatDateTime(log.date)}</span>

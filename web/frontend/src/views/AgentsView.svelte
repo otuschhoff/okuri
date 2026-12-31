@@ -270,14 +270,19 @@
                     {/if}
                   </div>
                   {#if act.consignment_id > 0}
-                    <button
-                      type="button"
-                      onclick={() => onNavigate?.('consignments', String(act.consignment_id))}
-                      class="shrink-0 font-mono text-[11px] font-bold underline-offset-2 hover:underline"
+                    <a
+                      href={`/consignments/${act.consignment_id}`}
+                      onclick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                          e.preventDefault();
+                          onNavigate?.('consignments', String(act.consignment_id));
+                        }
+                      }}
+                      class="shrink-0 select-text font-mono text-[11px] font-bold underline-offset-2 hover:underline"
                       style="color: var(--accent);"
                     >
                       #{act.consignment_number || act.consignment_id}
-                    </button>
+                    </a>
                   {/if}
                 </div>
                 <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px]" style="color: var(--text-muted);">
