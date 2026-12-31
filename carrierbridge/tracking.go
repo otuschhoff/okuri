@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +22,8 @@ const (
 	trackingHTTPTimeout     = 8 * time.Second
 	trackingMaxBody         = 512 << 10 // 512 KiB
 	jsonFieldTrackingNumber = "trackingNumber"
+	hdrAuthorization        = "Authorization"
+	hdrContentType          = "Content-Type"
 )
 
 // ErrTrackingNotConfigured is returned when no REST credentials exist for the requested carrier.
@@ -123,13 +126,21 @@ type dhlTrackResp struct {
 
 func (c *TrackingClient) fetchDHL(ctx context.Context, cfg config.CarrierProviderConfig, trackingID string) ([]TrackingEvent, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	apiKey := resolveSecret(cfg.APIKey, cfg.APIKeyEnv)
+	clientID := resolveSecret(cfg.ClientID, cfg.ClientIDEnv)
+	clientSecret := resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)
+
+	// MyDHL Express SOAP-over-REST endpoint (wsbexpress.dhl.com) uses HTTP Basic Auth.
+	if (strings.Contains(strings.ToLower(base), "wsbexpress") || (apiKey == "" && clientID != "" && clientSecret != "")) && clientID != "" && clientSecret != "" {
+		return c.fetchDHLWSBExpress(ctx, base, clientID, clientSecret, trackingID)
+	}
+
 	if base == "" {
 		base = "https://api-eu.dhl.com"
 	}
 	u := fmt.Sprintf("%s/track/shipments?trackingNumber=%s", base, url.QueryEscape(trackingID))
-	apiKey := resolveSecret(cfg.APIKey, cfg.APIKeyEnv)
 	if apiKey == "" {
-		apiKey = resolveSecret(cfg.ClientID, cfg.ClientIDEnv)
+		apiKey = clientID
 	}
 	var payload dhlTrackResp
 	if err := c.doReq(ctx, http.MethodGet, u, nil, map[string]string{"DHL-API-Key": apiKey}, &payload); err != nil {
@@ -147,6 +158,95 @@ func (c *TrackingClient) fetchDHL(ctx context.Context, cfg config.CarrierProvide
 				Description: strings.TrimSpace(ev.Description),
 				Location:    loc,
 				Source:      "dhl_api",
+			})
+		}
+	}
+	return out, nil
+}
+
+type dhlWSBTrackResp struct {
+	TrackShipmentRequestResponse struct {
+		TrackingResponse struct {
+			TrackingResponse struct {
+				AWBInfo struct {
+					ArrayOfAWBInfoItem []struct {
+						ShipmentInfo struct {
+							ShipmentEvent struct {
+								ArrayOfShipmentEventItem []struct {
+									Date         string `json:"Date"`
+									Time         string `json:"Time"`
+									ServiceEvent struct {
+										EventCode   string `json:"EventCode"`
+										Description string `json:"Description"`
+									} `json:"ServiceEvent"`
+									ServiceArea struct {
+										ServiceAreaCode string `json:"ServiceAreaCode"`
+										Description     string `json:"Description"`
+									} `json:"ServiceArea"`
+								} `json:"ArrayOfShipmentEventItem"`
+							} `json:"ShipmentEvent"`
+						} `json:"ShipmentInfo"`
+					} `json:"ArrayOfAWBInfoItem"`
+				} `json:"AWBInfo"`
+			} `json:"TrackingResponse"`
+		} `json:"trackingResponse"`
+	} `json:"trackShipmentRequestResponse"`
+}
+
+func (c *TrackingClient) fetchDHLWSBExpress(ctx context.Context, base, siteID, password, trackingID string) ([]TrackingEvent, error) {
+	if base == "" {
+		base = "https://wsbexpress.dhl.com/rest/gbl"
+	}
+	reqPayload := map[string]any{
+		"trackShipmentRequest": map[string]any{
+			"trackingRequest": map[string]any{
+				"TrackingRequest": map[string]any{
+					"Request": map[string]any{
+						"ServiceHeader": map[string]any{
+							"MessageTime":      time.Now().UTC().Format("2006-01-02T15:04:05Z"),
+							"MessageReference": "okuri-track-" + trackingID,
+						},
+					},
+					"AWBNumber": map[string]any{
+						"ArrayOfAWBNumberItem": []string{trackingID},
+					},
+					"LevelOfDetails": "ALL_CHECK_POINTS",
+					"PiecesEnabled":  "S",
+				},
+			},
+		},
+	}
+	body, err := json.Marshal(reqPayload)
+	if err != nil {
+		return nil, fmt.Errorf("marshal dhl wsb track req: %w", err)
+	}
+	basic := base64.StdEncoding.EncodeToString([]byte(siteID + ":" + password))
+	var payload dhlWSBTrackResp
+	if err := c.doReq(ctx, http.MethodPost, base+"/TrackingRequest", body, map[string]string{
+		hdrAuthorization: "Basic " + basic,
+		hdrContentType:   "application/json",
+	}, &payload); err != nil {
+		return nil, fmt.Errorf("dhl wsbexpress track %q: %w", trackingID, err)
+	}
+	var out []TrackingEvent
+	for _, item := range payload.TrackShipmentRequestResponse.TrackingResponse.TrackingResponse.AWBInfo.ArrayOfAWBInfoItem {
+		for _, ev := range item.ShipmentInfo.ShipmentEvent.ArrayOfShipmentEventItem {
+			ts := strings.TrimSpace(ev.Date)
+			if t := strings.TrimSpace(ev.Time); t != "" {
+				ts = ts + "T" + t + "Z"
+			}
+			loc := strings.TrimSpace(ev.ServiceArea.Description)
+			if loc == "" {
+				loc = strings.TrimSpace(ev.ServiceArea.ServiceAreaCode)
+			}
+			out = append(out, TrackingEvent{
+				TrackingID:  trackingID,
+				Carrier:     "DHL",
+				EventTime:   ts,
+				StatusCode:  strings.TrimSpace(ev.ServiceEvent.EventCode),
+				Description: strings.TrimSpace(ev.ServiceEvent.Description),
+				Location:    loc,
+				Source:      "dhl_wsbexpress",
 			})
 		}
 	}
@@ -191,8 +291,8 @@ func (c *TrackingClient) fetchFedEx(ctx context.Context, cfg config.CarrierProvi
 	}
 	var payload fedexTrackResp
 	if err := c.doReq(ctx, http.MethodPost, base+"/track/v1/trackingnumbers", body, map[string]string{
-		"Authorization": "Bearer " + tok,
-		"Content-Type":  "application/json",
+		hdrAuthorization: "Bearer " + tok,
+		hdrContentType:   "application/json",
 	}, &payload); err != nil {
 		return nil, fmt.Errorf("fedex track %q: %w", trackingID, err)
 	}
@@ -251,7 +351,7 @@ func (c *TrackingClient) fetchUPS(ctx context.Context, cfg config.CarrierProvide
 	u := fmt.Sprintf("%s/api/track/v1/details/%s", base, url.PathEscape(trackingID))
 	var payload upsTrackResp
 	if err := c.doReq(ctx, http.MethodGet, u, nil, map[string]string{
-		"Authorization":  "Bearer " + tok,
+		hdrAuthorization: "Bearer " + tok,
 		"transId":        trackingID,
 		"transactionSrc": "okuri",
 	}, &payload); err != nil {
@@ -291,7 +391,7 @@ func (c *TrackingClient) fetchOAuthToken(ctx context.Context, cfg config.Carrier
 		AccessToken string `json:"access_token"`
 	}
 	if err := c.doReq(ctx, http.MethodPost, tokenURL, []byte(form.Encode()), map[string]string{
-		"Content-Type": "application/x-www-form-urlencoded",
+		hdrContentType: "application/x-www-form-urlencoded",
 	}, &resp); err != nil {
 		return "", err
 	}

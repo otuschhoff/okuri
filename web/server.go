@@ -288,11 +288,16 @@ func securityHeadersMiddleware(tlsEnabled bool, next http.Handler) http.Handler 
 	})
 }
 
+func isTrackingSyncPath(path string) bool {
+	return strings.HasPrefix(path, "/api/tracking-ids/") && strings.HasSuffix(path, "/sync")
+}
+
 func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if s.readOnly.Load() &&
 			strings.HasPrefix(r.URL.Path, "/api/") &&
 			!strings.HasPrefix(r.URL.Path, "/api/migrate/") &&
+			!isTrackingSyncPath(r.URL.Path) &&
 			r.URL.Path != "/api/settings/read-only" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:

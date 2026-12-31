@@ -14,6 +14,8 @@ func TestTrackingClientDHLFedExUPS(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/TrackingRequest":
+			_, _ = w.Write([]byte(`{"trackShipmentRequestResponse":{"trackingResponse":{"TrackingResponse":{"AWBInfo":{"ArrayOfAWBInfoItem":[{"ShipmentInfo":{"ShipmentEvent":{"ArrayOfShipmentEventItem":[{"Date":"2026-12-22","Time":"14:10:00","ServiceEvent":{"EventCode":"OK","Description":"Delivered"},"ServiceArea":{"ServiceAreaCode":"FRA","Description":"Frankfurt - Germany"}}]}}}]}}}}}`))
 		case strings.HasPrefix(r.URL.Path, "/track/shipments"):
 			_, _ = w.Write([]byte(`{"shipments":[{"events":[{"timestamp":"2026-12-22T14:10:00Z","statusCode":"delivered","description":"Delivered - Signed for by Receiver","location":{"address":{"addressLocality":"Yokohama","countryCode":"JP"}}}]}]}`))
 		case strings.HasSuffix(r.URL.Path, "/oauth/token"):
@@ -50,5 +52,14 @@ func TestTrackingClientDHLFedExUPS(t *testing.T) {
 	upsEvents, err := tc.FetchEvents(ctx, "UPS", "1Z999AA10123456784")
 	if err != nil || len(upsEvents) != 1 || upsEvents[0].EventTime != "2026-07-14T10:15:00Z" || upsEvents[0].Location != "London, GB" {
 		t.Fatalf("unexpected UPS events: %+v err=%v", upsEvents, err)
+	}
+
+	wsbTC := NewTrackingClient(map[string]config.CarrierProviderConfig{
+		"dhl": {BaseURL: srv.URL, ClientID: "site-id", ClientSecret: "site-pass"},
+	})
+	wsbTC.httpClient = srv.Client()
+	wsbEvents, err := wsbTC.FetchEvents(ctx, "DHL", "7127086735")
+	if err != nil || len(wsbEvents) != 1 || wsbEvents[0].StatusCode != "OK" || wsbEvents[0].Location != "Frankfurt - Germany" {
+		t.Fatalf("unexpected DHL WSBExpress events: %+v err=%v", wsbEvents, err)
 	}
 }
