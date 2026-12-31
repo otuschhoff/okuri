@@ -55,6 +55,17 @@
     }
   }
 
+  async function handleAuthenticated(me: Identity): Promise<void> {
+    identity = me;
+    setCSRFToken(me.csrf_token);
+    try {
+      const settings = await apiRequest<{ read_only: boolean }>('/api/settings');
+      readOnly = Boolean(settings.read_only);
+    } catch {
+      // Ignore settings preload error.
+    }
+  }
+
   async function logout(): Promise<void> {
     try {
       await apiRequest('/auth/logout', { method: 'POST' });
@@ -85,7 +96,7 @@
     {t('app.loading')}
   </main>
 {:else if !identity}
-  <LoginView {themePref} onToggleTheme={toggleTheme} />
+  <LoginView {themePref} onToggleTheme={toggleTheme} onAuthenticated={(id) => void handleAuthenticated(id)} />
 {:else}
   <div class="flex h-screen overflow-hidden" style="background: var(--bg-canvas);">
     <Sidebar

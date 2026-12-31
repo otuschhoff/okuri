@@ -1,20 +1,69 @@
 <script lang="ts">
+  import { LoaderCircle } from '@lucide/svelte';
   import OkuriLogo from '../lib/components/OkuriLogo.svelte';
+  import type { Identity } from '../lib/api';
   import type { ThemePreference } from '../lib/theme.svelte';
   import { getLocale, setLocale, t, type Locale } from '../lib/i18n.svelte';
 
   interface Props {
     themePref: ThemePreference;
     onToggleTheme: () => void;
+    onAuthenticated: (identity: Identity) => void;
     errorMessage?: string;
   }
 
-  let { themePref, onToggleTheme, errorMessage = '' }: Props = $props();
+  let { themePref, onToggleTheme, onAuthenticated, errorMessage = '' }: Props = $props();
+
+  let spnegoBusy = $state(false);
+  let spnegoFailed = $state(false);
+  let localError = $state('');
+
+  const displayError = $derived(localError || errorMessage);
+
   const locales: { code: Locale; label: string }[] = [
     { code: 'en', label: 'EN' },
     { code: 'de', label: 'DE' },
     { code: 'jp', label: 'JP' }
   ];
+
+  async function loginWithSPNEGO(): Promise<void> {
+    if (spnegoBusy) return;
+    spnegoBusy = true;
+    spnegoFailed = false;
+    localError = '';
+    try {
+      const resp = await fetch('/auth/negotiate', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        credentials: 'include'
+      });
+      if (resp.ok) {
+        const id = (await resp.json()) as Identity;
+        onAuthenticated(id);
+        return;
+      }
+      spnegoFailed = true;
+      const bodyText = (await resp.text()).trim().toLowerCase();
+      if (resp.status === 401) {
+        if (bodyText.includes('invalid') || bodyText.includes('expired')) {
+          localError = t('login.errInvalidTicket');
+        } else {
+          localError = t('login.errNoTicket');
+        }
+      } else if (resp.status === 403) {
+        localError = t('login.errForbidden');
+      } else if (resp.status === 503) {
+        localError = t('login.errUnavailable');
+      } else {
+        localError = `SPNEGO HTTP ${resp.status}${bodyText ? `: ${bodyText}` : ''}`;
+      }
+    } catch {
+      spnegoFailed = true;
+      localError = t('login.errNetwork');
+    } finally {
+      spnegoBusy = false;
+    }
+  }
 </script>
 
 <main class="flex min-h-screen items-center justify-center p-6" style="background: var(--bg-canvas);">
@@ -57,12 +106,13 @@
       </div>
     </div>
 
-    {#if errorMessage}
+    {#if displayError}
       <div
-        class="mb-4 rounded-lg px-3 py-2 text-xs font-medium"
-        style="background: var(--status-err-bg); color: var(--status-err-fg);"
+        class="mb-4 rounded-lg border px-3 py-2.5 text-xs font-medium leading-relaxed"
+        style="background: var(--status-err-bg); color: var(--status-err-fg); border-color: var(--status-err-fg);"
+        role="alert"
       >
-        {errorMessage}
+        {displayError}
       </div>
     {/if}
 
@@ -78,13 +128,22 @@
       >
         {t('login.oidc')}
       </a>
-      <a
-        href="/auth/negotiate"
-        class="block w-full rounded-lg border px-4 py-2.5 text-center text-sm font-semibold"
-        style="border-color: var(--border-color); background: var(--bg-card); color: var(--text-main);"
+      <button
+        type="button"
+        disabled={spnegoBusy}
+        onclick={loginWithSPNEGO}
+        class="flex w-full items-center justify-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-semibold transition-colors disabled:opacity-70"
+        style={spnegoFailed
+          ? 'border-color: var(--status-err-fg); background: var(--status-err-bg); color: var(--status-err-fg);'
+          : 'border-color: var(--border-color); background: var(--bg-card); color: var(--text-main);'}
       >
-        {t('login.spnego')}
-      </a>
+        {#if spnegoBusy}
+          <LoaderCircle size={16} class="animate-spin" />
+          <span>{t('login.spnegoBusy')}</span>
+        {:else}
+          <span>{t('login.spnego')}</span>
+        {/if}
+      </button>
     </div>
   </div>
 </main>
