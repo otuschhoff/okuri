@@ -2,7 +2,19 @@
   import { onMount } from 'svelte';
   import { apiRequest, type Identity } from '../lib/api';
   import type { ThemePreference } from '../lib/theme.svelte';
-  import { getLocale, setLocale, t, type Locale } from '../lib/i18n.svelte';
+  import {
+    detectBrowserLocale,
+    getLocalePreference,
+    setLocalePreference,
+    t,
+    type LocalePreference
+  } from '../lib/i18n.svelte';
+  import {
+    getHiddenCompanies,
+    getIncludeHidden,
+    hasHiddenCompanies,
+    setIncludeHidden
+  } from '../lib/visibility.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
   interface SettingsResponse {
@@ -137,12 +149,17 @@
         role="group"
         aria-label={t('settings.languageTitle')}
       >
-        {#each ([{ code: 'en', label: 'English (EN)' }, { code: 'de', label: 'Deutsch (DE)' }, { code: 'jp', label: '日本語 (JP)' }] as { code: Locale; label: string }[]) as opt}
+        {#each ([
+          { code: 'auto', label: `Auto (${detectBrowserLocale().toUpperCase()})` },
+          { code: 'en', label: 'English (EN)' },
+          { code: 'de', label: 'Deutsch (DE)' },
+          { code: 'jp', label: '日本語 (JP)' }
+        ] as { code: LocalePreference; label: string }[]) as opt}
           <button
             type="button"
-            onclick={() => setLocale(opt.code)}
+            onclick={() => setLocalePreference(opt.code)}
             class="rounded px-3 py-1 transition-colors"
-            style={getLocale() === opt.code ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+            style={getLocalePreference() === opt.code ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
           >
             {opt.label}
           </button>
@@ -150,6 +167,42 @@
       </div>
     </div>
   </section>
+
+  {#if hasHiddenCompanies()}
+    <section class="okuri-surface rounded-xl p-5">
+      <div class="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h2 class="text-sm font-bold">Demo / Template Data</h2>
+          <p class="text-xs" style="color: var(--text-muted);">
+            Include records from hidden legacy/template companies ({getHiddenCompanies().join(', ')}) in Dashboard, Consignments, Customers, Products, and Agents.
+          </p>
+        </div>
+        <div
+          class="inline-flex rounded-md border p-0.5 text-xs font-semibold"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+          role="group"
+          aria-label="Show demo or template data"
+        >
+          <button
+            type="button"
+            onclick={() => setIncludeHidden(false)}
+            class="rounded px-3 py-1 transition-colors"
+            style={!getIncludeHidden() ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+          >
+            No
+          </button>
+          <button
+            type="button"
+            onclick={() => setIncludeHidden(true)}
+            class="rounded px-3 py-1 transition-colors"
+            style={getIncludeHidden() ? 'background: var(--status-warn-bg); color: var(--status-warn-fg);' : 'color: var(--text-muted);'}
+          >
+            Yes
+          </button>
+        </div>
+      </div>
+    </section>
+  {/if}
 
   <section class="okuri-surface rounded-xl p-5">
     <div class="flex items-center justify-between gap-4">

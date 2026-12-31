@@ -2,13 +2,7 @@
   import OkuriLogo from './OkuriLogo.svelte';
   import type { Identity } from '../api';
   import type { ThemePreference } from '../theme.svelte';
-  import { getLocale, setLocale, t, type Locale, type MessageKey } from '../i18n.svelte';
-  import {
-    getHiddenCompanies,
-    getIncludeHidden,
-    hasHiddenCompanies,
-    toggleIncludeHidden
-  } from '../visibility.svelte';
+  import { t, type MessageKey } from '../i18n.svelte';
   import {
     LayoutDashboard,
     Package,
@@ -78,12 +72,6 @@
     { id: 'prefcalc', labelKey: 'nav.prefcalc', icon: Calculator },
     { id: 'migration', labelKey: 'nav.migration', icon: ArrowLeftRight },
     { id: 'audit', labelKey: 'nav.audit', icon: FileClock }
-  ];
-
-  const locales: { code: Locale; label: string }[] = [
-    { code: 'en', label: 'EN' },
-    { code: 'de', label: 'DE' },
-    { code: 'jp', label: 'JP' }
   ];
 
   const SIDEBAR_WIDTH_KEY = 'okuri_sidebar_width_v1';
@@ -194,45 +182,10 @@
   </nav>
 
   <div class="border-t p-3 text-xs" style="border-color: var(--border-color);">
-    {#if hasHiddenCompanies()}
-      <label
-        class="mb-2.5 flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-[11px]"
-        style={getIncludeHidden()
-          ? 'border-color: var(--status-warn-fg); background: var(--status-warn-bg); color: var(--status-warn-fg);'
-          : 'border-color: var(--border-color); background: var(--bg-card); color: var(--text-muted);'}
-        title={`Hidden template/demo companies: ${getHiddenCompanies().join(', ')}`}
-      >
-        <span class="truncate font-medium">Show demo data ({getHiddenCompanies().join(', ')})</span>
-        <input
-          type="checkbox"
-          checked={getIncludeHidden()}
-          onchange={toggleIncludeHidden}
-        />
-      </label>
-    {/if}
-    <div class="mb-2 flex items-center justify-between gap-2">
-      <div class="truncate">
-        <div class="truncate font-semibold">{identity.display_name || identity.username}</div>
-        <div class="uppercase tracking-wider" style="color: var(--text-muted);">
-          {identity.role} · {identity.provider}
-        </div>
-      </div>
-      <div
-        class="inline-flex shrink-0 rounded border p-0.5 text-[10px] font-bold"
-        style="border-color: var(--border-color); background: var(--bg-card);"
-        role="group"
-        aria-label="Language"
-      >
-        {#each locales as loc}
-          <button
-            type="button"
-            onclick={() => setLocale(loc.code)}
-            class="rounded px-1.5 py-0.5"
-            style={getLocale() === loc.code ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
-          >
-            {loc.label}
-          </button>
-        {/each}
+    <div class="mb-2 truncate">
+      <div class="truncate font-semibold">{identity.display_name || identity.username}</div>
+      <div class="uppercase tracking-wider" style="color: var(--text-muted);">
+        {identity.role} · {identity.provider}
       </div>
     </div>
     <div class="flex items-center gap-2">

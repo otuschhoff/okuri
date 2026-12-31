@@ -455,36 +455,67 @@ export function normalizeLocale(raw: string | null | undefined): Locale {
   return 'en';
 }
 
-function loadInitialLocale(): Locale {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) return normalizeLocale(saved);
-  } catch {
-    // Ignore storage errors.
+export type LocalePreference = 'auto' | Locale;
+
+export function detectBrowserLocale(): Locale {
+  if (typeof navigator === 'undefined') return 'en';
+  const candidates: string[] = [];
+  if (Array.isArray(navigator.languages)) {
+    candidates.push(...navigator.languages);
+  }
+  if (navigator.language) {
+    candidates.push(navigator.language);
+  }
+  for (const raw of candidates) {
+    const v = raw.trim().toLowerCase();
+    if (v === 'de' || v.startsWith('de-')) return 'de';
+    if (v === 'jp' || v === 'ja' || v.startsWith('ja-')) return 'jp';
+    if (v === 'en' || v.startsWith('en-')) return 'en';
   }
   return 'en';
 }
 
-let currentLocale = $state<Locale>(loadInitialLocale());
+function loadInitialPreference(): LocalePreference {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved && saved !== 'auto') return normalizeLocale(saved);
+  } catch {
+    // Ignore storage errors.
+  }
+  return 'auto';
+}
+
+let localePref = $state<LocalePreference>(loadInitialPreference());
+const currentLocale = $derived<Locale>(
+  localePref === 'auto' ? detectBrowserLocale() : localePref
+);
 
 export function getLocale(): Locale {
   return currentLocale;
+}
+
+export function getLocalePreference(): LocalePreference {
+  return localePref;
 }
 
 export function intlLocale(): string {
   return currentLocale === 'jp' ? 'ja' : currentLocale;
 }
 
-export function setLocale(next: Locale): void {
-  currentLocale = normalizeLocale(next);
+export function setLocalePreference(pref: LocalePreference): void {
+  localePref = pref === 'auto' ? 'auto' : normalizeLocale(pref);
   if (typeof document !== 'undefined') {
     document.documentElement.lang = intlLocale();
   }
   try {
-    localStorage.setItem(STORAGE_KEY, currentLocale);
+    localStorage.setItem(STORAGE_KEY, localePref);
   } catch {
     // Ignore storage errors.
   }
+}
+
+export function setLocale(next: Locale): void {
+  setLocalePreference(normalizeLocale(next));
 }
 
 export function t(key: MessageKey): string {
