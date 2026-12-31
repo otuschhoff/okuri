@@ -111,6 +111,7 @@ type ServerConfig struct {
 	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
 	MaxBodyBytes    int64         `yaml:"max_body_bytes"`
 	DevMode         bool          `yaml:"dev_mode"`
+	ReadOnly        bool          `yaml:"read_only"`
 }
 
 // StorageConfig selects the storage mode and configures MSSQL and/or pure-Go SQLite.

@@ -100,6 +100,7 @@ func NewServer(deps Dependencies) *Server {
 		deps:         deps,
 		maxBodyBytes: maxBody,
 	}
+	s.readOnly.Store(deps.Config.Server.ReadOnly)
 	s.handler = s.buildHandler()
 	return s
 }
