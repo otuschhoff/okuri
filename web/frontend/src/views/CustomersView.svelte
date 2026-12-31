@@ -4,6 +4,7 @@
   import { apiRequest, apiRequestWithMeta, type Consignment } from '../lib/api';
   import { formatCompany, formatCountry, formatState, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
+  import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
@@ -67,16 +68,18 @@
     }
     error = '';
     const offset = reset ? 0 : nextOffset;
-    const qs = new URLSearchParams({
-      limit: String(PAGE_SIZE),
-      offset: String(offset)
-    });
+    const qs = appendVisibilityParam(
+      new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(offset)
+      })
+    );
     if (query.trim()) qs.set('q', query.trim());
 
     try {
       const [listResp, names] = await Promise.all([
         apiRequestWithMeta<CustomerSummary[]>(`/api/customers?${qs.toString()}`),
-        reset ? apiRequest<Record<string, string>>('/api/companies').catch(() => ({})) : Promise.resolve(companyNames)
+        reset ? apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({})) : Promise.resolve(companyNames)
       ]);
       const added = listResp.data ?? [];
       if (listResp.totalCount !== undefined) totalCustomers = listResp.totalCount;
@@ -239,6 +242,15 @@
       String(c.record_count)
     ]),
     stats: { totalRows: customers.length }
+  });
+
+  let lastIncludeHidden: boolean | undefined;
+  $effect(() => {
+    const cur = getIncludeHidden();
+    if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
+      void load(true);
+    }
+    lastIncludeHidden = cur;
   });
 
   onMount(() => {

@@ -3,6 +3,7 @@
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import { formatCountry, formatState } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
+  import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import PieChart from '../lib/components/PieChart.svelte';
   import StackedTimelineChart, { type TimelinePoint } from '../lib/components/StackedTimelineChart.svelte';
@@ -54,7 +55,7 @@
   }
 
   async function loadTimeline(): Promise<void> {
-    const qs = new URLSearchParams();
+    const qs = appendVisibilityParam(new URLSearchParams());
     if (tlCountries.length > 0) qs.set('country', tlCountries.join(','));
     if (tlStates.length > 0) qs.set('state', tlStates.join(','));
     try {
@@ -70,7 +71,7 @@
     error = '';
     try {
       const [sResp, evResp] = await Promise.all([
-        apiRequest<DashboardStats>('/api/dashboard/stats'),
+        apiRequest<DashboardStats>(withVisibilityQuery('/api/dashboard/stats')),
         apiRequest<CarrierEvent[]>('/api/carrier/events?limit=20')
       ]);
       stats = sResp;
@@ -82,6 +83,15 @@
       loading = false;
     }
   }
+
+  let lastIncludeHidden: boolean | undefined;
+  $effect(() => {
+    const cur = getIncludeHidden();
+    if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
+      void load();
+    }
+    lastIncludeHidden = cur;
+  });
 
   onMount(() => {
     try {

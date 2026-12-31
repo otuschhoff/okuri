@@ -16,6 +16,7 @@ import (
 // ConsignmentFilter constrains consignment list queries.
 type ConsignmentFilter struct {
 	Company            string
+	ExcludeCompanies   []string
 	State              domain.ConsignmentState
 	DestinationCountry string
 	ConsignmentNumber  int
@@ -47,6 +48,9 @@ func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuil
 
 	if v := strings.TrimSpace(f.Company); v != "" {
 		where = append(where, "sCompany = "+pb.add(v))
+	}
+	if clause := buildNotInClause(&pb, "sCompany", f.ExcludeCompanies); clause != "" {
+		where = append(where, clause)
 	}
 	if f.State != "" {
 		where = append(where, "sState = "+pb.add(string(f.State)))
@@ -103,14 +107,17 @@ func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFi
 	})
 }
 
-// CountConsignments returns the unfiltered total consignment count and the count matching f.
+// CountConsignments returns the unfiltered total consignment count (respecting ExcludeCompanies)
+// and the count matching all active filter criteria in f.
 func (s *ConsignmentStore) CountConsignments(ctx context.Context, f ConsignmentFilter) (int64, int64, error) {
+	baseFilter := ConsignmentFilter{ExcludeCompanies: f.ExcludeCompanies}
+	baseWhere, basePB := buildConsignmentWhere(s.h.Dialect(), baseFilter)
 	var total int64
-	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM dConsignment`).Scan(&total); err != nil {
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM dConsignment"+baseWhere, basePB.args...).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("count consignments: %w", err)
 	}
 	whereSQL, pb := buildConsignmentWhere(s.h.Dialect(), f)
-	if whereSQL == "" {
+	if whereSQL == baseWhere {
 		return total, total, nil
 	}
 	var matched int64

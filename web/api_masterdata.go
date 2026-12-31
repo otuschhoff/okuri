@@ -39,7 +39,7 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.deps.MasterData.GetDashboardStats(r.Context())
+	stats, err := s.deps.MasterData.GetDashboardStats(r.Context(), s.excludedCompanies(r)...)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -56,7 +56,7 @@ func (s *Server) handleDashboardTimeline(w http.ResponseWriter, r *http.Request)
 	if raw := strings.TrimSpace(q.Get("state")); raw != "" {
 		states = strings.Split(raw, ",")
 	}
-	points, err := s.deps.MasterData.GetConsignmentTimeline(r.Context(), countries, states)
+	points, err := s.deps.MasterData.GetConsignmentTimeline(r.Context(), countries, states, s.excludedCompanies(r)...)
 	if err != nil {
 		writeDomainError(w, err)
 		return
@@ -98,13 +98,14 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	searchQ := q.Get("q")
+	excl := s.excludedCompanies(r)
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		list, err := s.deps.V2Store.ListCustomers(r.Context(), searchQ, limit, offset)
+		list, err := s.deps.V2Store.ListCustomers(r.Context(), searchQ, limit, offset, excl...)
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
-		if total, matched, cErr := s.deps.V2Store.CountCustomers(r.Context(), searchQ); cErr == nil {
+		if total, matched, cErr := s.deps.V2Store.CountCustomers(r.Context(), searchQ, excl...); cErr == nil {
 			w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
 			w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
 		}
@@ -148,13 +149,14 @@ func (s *Server) handleListProducts(w http.ResponseWriter, r *http.Request) {
 	searchQ := q.Get("q")
 	companyQ := q.Get("company")
 	referencedOnly := q.Get("referenced_only") == "1" || strings.EqualFold(q.Get("referenced_only"), "true")
+	excl := s.excludedCompanies(r)
 
-	list, err := s.deps.V2Store.ListProducts(r.Context(), searchQ, companyQ, referencedOnly, limit, offset)
+	list, err := s.deps.V2Store.ListProducts(r.Context(), searchQ, companyQ, referencedOnly, limit, offset, excl...)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	if total, matched, cErr := s.deps.V2Store.CountProducts(r.Context(), searchQ, companyQ, referencedOnly); cErr == nil {
+	if total, matched, cErr := s.deps.V2Store.CountProducts(r.Context(), searchQ, companyQ, referencedOnly, excl...); cErr == nil {
 		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
 		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
 	}
@@ -284,6 +286,20 @@ func (s *Server) handleListCompanies(w http.ResponseWriter, r *http.Request) {
 	names, err := s.deps.MasterData.ListCompanyNames(r.Context())
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	if excl := s.excludedCompanies(r); len(excl) > 0 {
+		filtered := make(map[string]string, len(names))
+		exclSet := make(map[string]struct{}, len(excl))
+		for _, co := range excl {
+			exclSet[strings.TrimSpace(co)] = struct{}{}
+		}
+		for code, name := range names {
+			if _, hidden := exclSet[strings.TrimSpace(code)]; !hidden {
+				filtered[code] = name
+			}
+		}
+		writeJSON(w, http.StatusOK, filtered)
 		return
 	}
 	writeJSON(w, http.StatusOK, names)

@@ -307,20 +307,27 @@ type DashboardStats struct {
 }
 
 // GetDashboardStats computes consignment volume breakdowns via fast GROUP BY queries.
-func (s *MasterDataStore) GetDashboardStats(ctx context.Context) (DashboardStats, error) {
+func (s *MasterDataStore) GetDashboardStats(ctx context.Context, excludeCompanies ...string) (DashboardStats, error) {
+	d := s.h.Dialect()
+	pb := paramBuilder{dialect: d}
+	whereSQL := ""
+	if clause := buildNotInClause(&pb, "sCompany", excludeCompanies); clause != "" {
+		whereSQL = " WHERE " + clause
+	}
+
 	var stats DashboardStats
-	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM dConsignment`).Scan(&stats.TotalConsignments); err != nil {
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM dConsignment"+whereSQL, pb.args...).Scan(&stats.TotalConsignments); err != nil {
 		return DashboardStats{}, fmt.Errorf("count consignments: %w", err)
 	}
 
-	byState, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment GROUP BY sState ORDER BY COUNT(*) DESC`)
+	byState, err := s.queryCountBuckets(ctx, "SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment"+whereSQL+" GROUP BY sState ORDER BY COUNT(*) DESC", pb.args...)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("consignments by state: %w", err)
 	}
 	stats.ByState = byState
 
 	companyNames, _ := s.ListCompanyNames(ctx)
-	byCompany, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment GROUP BY sCompany ORDER BY COUNT(*) DESC`)
+	byCompany, err := s.queryCountBuckets(ctx, "SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment"+whereSQL+" GROUP BY sCompany ORDER BY COUNT(*) DESC", pb.args...)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("consignments by company: %w", err)
 	}
@@ -331,11 +338,11 @@ func (s *MasterDataStore) GetDashboardStats(ctx context.Context) (DashboardStats
 	}
 	stats.ByCompany = byCompany
 
-	countryQuery := fmt.Sprintf(`SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC LIMIT %d`, topCountryLimit)
-	if s.h.Dialect() == db.DialectMSSQL {
-		countryQuery = fmt.Sprintf(`SELECT TOP %d COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC`, topCountryLimit)
+	countryQuery := fmt.Sprintf("SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment%s GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC LIMIT %d", whereSQL, topCountryLimit)
+	if d == db.DialectMSSQL {
+		countryQuery = fmt.Sprintf("SELECT TOP %d COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment%s GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC", topCountryLimit, whereSQL)
 	}
-	byCountry, err := s.queryCountBuckets(ctx, countryQuery)
+	byCountry, err := s.queryCountBuckets(ctx, countryQuery, pb.args...)
 	if err != nil {
 		return DashboardStats{}, fmt.Errorf("consignments by country: %w", err)
 	}
@@ -343,8 +350,8 @@ func (s *MasterDataStore) GetDashboardStats(ctx context.Context) (DashboardStats
 	return stats, nil
 }
 
-func (s *MasterDataStore) queryCountBuckets(ctx context.Context, query string) ([]CountBucket, error) {
-	return queryList(ctx, s.h.Reader(), "count buckets", topCountryLimit, query, nil, func(rows *sql.Rows) (CountBucket, error) {
+func (s *MasterDataStore) queryCountBuckets(ctx context.Context, query string, args ...any) ([]CountBucket, error) {
+	return queryList(ctx, s.h.Reader(), "count buckets", topCountryLimit, query, args, func(rows *sql.Rows) (CountBucket, error) {
 		var b CountBucket
 		if err := scanNullSafe(rows, &b.Code, &b.Count); err != nil {
 			return CountBucket{}, fmt.Errorf("scan: %w", err)
@@ -352,6 +359,23 @@ func (s *MasterDataStore) queryCountBuckets(ctx context.Context, query string) (
 		b.Code = strings.TrimSpace(b.Code)
 		return b, nil
 	})
+}
+
+func buildNotInClause(pb *paramBuilder, col string, vals []string) string {
+	var cleaned []string
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			cleaned = append(cleaned, s)
+		}
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	placeholders := make([]string, len(cleaned))
+	for i, v := range cleaned {
+		placeholders[i] = pb.add(v)
+	}
+	return fmt.Sprintf("COALESCE(%s, '') NOT IN (%s)", col, strings.Join(placeholders, ","))
 }
 
 // TimelinePoint represents one calendar month ("YYYY-MM") of consignments stacked by state.
@@ -367,6 +391,7 @@ func (s *MasterDataStore) GetConsignmentTimeline(
 	ctx context.Context,
 	countries []string,
 	states []string,
+	excludeCompanies ...string,
 ) ([]TimelinePoint, error) {
 	d := s.h.Dialect()
 	periodExpr := "substr(dConsignmentDate, 1, 7)"
@@ -380,6 +405,9 @@ func (s *MasterDataStore) GetConsignmentTimeline(
 		where = append(where, clause)
 	}
 	if clause := buildInClause(&pb, "sState", states); clause != "" {
+		where = append(where, clause)
+	}
+	if clause := buildNotInClause(&pb, "sCompany", excludeCompanies); clause != "" {
 		where = append(where, clause)
 	}
 

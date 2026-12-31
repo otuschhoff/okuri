@@ -71,20 +71,15 @@ func (s *Store) Ready(ctx context.Context) bool {
 	return s != nil && s.Status(ctx).Ready
 }
 
-// ListCustomers returns deduplicated, junk-filtered customers sorted alphabetically by name.
-func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset int) ([]store.CustomerSummary, error) {
+// ListCustomers returns deduplicated, junk-filtered customers sorted alphabetically by name,
+// optionally excluding customers belonging exclusively to excludeCompanies.
+func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset int, excludeCompanies ...string) ([]store.CustomerSummary, error) {
 	if limit <= 0 || limit > maxV2Limit {
 		limit = defaultV2Limit
 	}
 	offset = max(offset, 0)
 
-	var args []any
-	where := ""
-	if q := strings.TrimSpace(search); q != "" {
-		like := "%" + q + "%"
-		args = append(args, like, like, like, like, like)
-		where = ` WHERE name LIKE ?1 OR street LIKE ?2 OR postal_code LIKE ?3 OR city LIKE ?4 OR country_code LIKE ?5`
-	}
+	where, args := buildCustomerFilter(search, excludeCompanies)
 	args = append(args, limit, offset)
 	query := fmt.Sprintf(
 		`SELECT id, name, street, postal_code, city, country_code, order_count FROM customers%s ORDER BY name COLLATE NOCASE ASC, order_count DESC LIMIT ?%d OFFSET ?%d`,
@@ -110,27 +105,59 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	return out, nil
 }
 
-// CountCustomers returns the unfiltered total customer count and the count matching search.
-func (s *Store) CountCustomers(ctx context.Context, search string) (int64, int64, error) {
+// CountCustomers returns the unfiltered total customer count (respecting excludeCompanies)
+// and the count matching search.
+func (s *Store) CountCustomers(ctx context.Context, search string, excludeCompanies ...string) (int64, int64, error) {
+	baseWhere, baseArgs := buildCustomerFilter("", excludeCompanies)
 	var total int64
-	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM customers`).Scan(&total); err != nil {
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM customers"+baseWhere, baseArgs...).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("count customers: %w", err)
 	}
-	q := strings.TrimSpace(search)
-	if q == "" {
+	if strings.TrimSpace(search) == "" {
 		return total, total, nil
 	}
-	like := "%" + q + "%"
+	where, args := buildCustomerFilter(search, excludeCompanies)
 	var matched int64
-	err := s.h.Reader().QueryRowContext(
-		ctx,
-		`SELECT COUNT(*) FROM customers WHERE name LIKE ?1 OR street LIKE ?2 OR postal_code LIKE ?3 OR city LIKE ?4 OR country_code LIKE ?5`,
-		like, like, like, like, like,
-	).Scan(&matched)
-	if err != nil {
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM customers"+where, args...).Scan(&matched); err != nil {
 		return total, 0, fmt.Errorf("count filtered customers: %w", err)
 	}
 	return total, matched, nil
+}
+
+func buildCustomerFilter(search string, excludeCompanies []string) (string, []any) {
+	var args []any
+	var conds []string
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + q + "%"
+		args = append(args, like)
+		p := len(args)
+		conds = append(conds, fmt.Sprintf("(name LIKE ?%d OR street LIKE ?%d OR postal_code LIKE ?%d OR city LIKE ?%d OR country_code LIKE ?%d)", p, p, p, p, p))
+	}
+	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
+		phs := make([]string, len(cleaned))
+		for i, co := range cleaned {
+			args = append(args, co)
+			phs[i] = fmt.Sprintf("?%d", len(args))
+		}
+		conds = append(conds, fmt.Sprintf(
+			`(NOT EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = customers.id) OR EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = customers.id AND cc.company_code NOT IN (%s)))`,
+			strings.Join(phs, ","),
+		))
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
+}
+
+func cleanNonEmptyStrings(vals []string) []string {
+	var out []string
+	for _, v := range vals {
+		if s := strings.TrimSpace(v); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // GetCustomerByID returns a single normalized customer by primary key ID.
@@ -318,29 +345,14 @@ type ProductSummary struct {
 }
 
 // ListProducts returns catalog products sorted by referencing consignment count descending
-// (then part_code alphabetically), with optional search, company, and referencedOnly filters.
-func (s *Store) ListProducts(ctx context.Context, search, company string, referencedOnly bool, limit, offset int) ([]ProductSummary, error) {
+// (then part_code alphabetically), with optional search, company, referencedOnly, and excludeCompanies filters.
+func (s *Store) ListProducts(ctx context.Context, search, company string, referencedOnly bool, limit, offset int, excludeCompanies ...string) ([]ProductSummary, error) {
 	if limit <= 0 || limit > maxV2Limit {
 		limit = defaultV2Limit
 	}
 	offset = max(offset, 0)
 
-	var args []any
-	var conds []string
-	if q := strings.TrimSpace(search); q != "" {
-		like := "%" + q + "%"
-		args = append(args, like)
-		p := len(args)
-		conds = append(conds, fmt.Sprintf("(p.part_code LIKE ?%d OR p.description LIKE ?%d OR p.commodity_code LIKE ?%d OR p.company_code LIKE ?%d)", p, p, p, p))
-	}
-	if co := strings.TrimSpace(company); co != "" {
-		args = append(args, co)
-		conds = append(conds, fmt.Sprintf("p.company_code = ?%d", len(args)))
-	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
-	}
+	where, args := buildProductFilter(search, company, excludeCompanies)
 	having := ""
 	if referencedOnly {
 		having = " HAVING COUNT(DISTINCT c.id) > 0"
@@ -383,33 +395,18 @@ func (s *Store) ListProducts(ctx context.Context, search, company string, refere
 	return out, nil
 }
 
-// CountProducts returns the total product count and the count matching search/company/referencedOnly.
-func (s *Store) CountProducts(ctx context.Context, search, company string, referencedOnly bool) (int64, int64, error) {
+// CountProducts returns the total product count (respecting excludeCompanies)
+// and the count matching search/company/referencedOnly.
+func (s *Store) CountProducts(ctx context.Context, search, company string, referencedOnly bool, excludeCompanies ...string) (int64, int64, error) {
+	baseWhere, baseArgs := buildProductFilter("", "", excludeCompanies)
 	var total int64
-	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM parts`).Scan(&total); err != nil {
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM parts p"+baseWhere, baseArgs...).Scan(&total); err != nil {
 		return 0, 0, fmt.Errorf("count products: %w", err)
 	}
-	q := strings.TrimSpace(search)
-	co := strings.TrimSpace(company)
-	if q == "" && co == "" && !referencedOnly {
+	if strings.TrimSpace(search) == "" && strings.TrimSpace(company) == "" && !referencedOnly {
 		return total, total, nil
 	}
-	var args []any
-	var conds []string
-	if q != "" {
-		like := "%" + q + "%"
-		args = append(args, like)
-		p := len(args)
-		conds = append(conds, fmt.Sprintf("(p.part_code LIKE ?%d OR p.description LIKE ?%d OR p.commodity_code LIKE ?%d OR p.company_code LIKE ?%d)", p, p, p, p))
-	}
-	if co != "" {
-		args = append(args, co)
-		conds = append(conds, fmt.Sprintf("p.company_code = ?%d", len(args)))
-	}
-	where := ""
-	if len(conds) > 0 {
-		where = " WHERE " + strings.Join(conds, " AND ")
-	}
+	where, args := buildProductFilter(search, company, excludeCompanies)
 	var countSQL string
 	if referencedOnly {
 		countSQL = `SELECT COUNT(DISTINCT p.id) FROM parts p
@@ -424,6 +421,33 @@ func (s *Store) CountProducts(ctx context.Context, search, company string, refer
 		return total, 0, fmt.Errorf("count filtered products: %w", err)
 	}
 	return total, matched, nil
+}
+
+func buildProductFilter(search, company string, excludeCompanies []string) (string, []any) {
+	var args []any
+	var conds []string
+	if q := strings.TrimSpace(search); q != "" {
+		like := "%" + q + "%"
+		args = append(args, like)
+		p := len(args)
+		conds = append(conds, fmt.Sprintf("(p.part_code LIKE ?%d OR p.description LIKE ?%d OR p.commodity_code LIKE ?%d OR p.company_code LIKE ?%d)", p, p, p, p))
+	}
+	if co := strings.TrimSpace(company); co != "" {
+		args = append(args, co)
+		conds = append(conds, fmt.Sprintf("p.company_code = ?%d", len(args)))
+	}
+	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
+		phs := make([]string, len(cleaned))
+		for i, co := range cleaned {
+			args = append(args, co)
+			phs[i] = fmt.Sprintf("?%d", len(args))
+		}
+		conds = append(conds, fmt.Sprintf("p.company_code NOT IN (%s)", strings.Join(phs, ",")))
+	}
+	if len(conds) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(conds, " AND "), args
 }
 
 // GetProductByCode returns a single product by exact part_code (case-insensitive).

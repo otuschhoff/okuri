@@ -4,6 +4,7 @@
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
+  import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
@@ -373,16 +374,27 @@
   }
 
   function buildListURL(offset: number): string {
-    const qs = new URLSearchParams({
-      limit: String(PAGE_SIZE),
-      offset: String(offset),
-      sort_by: 'date',
-      sort_dir: 'desc'
-    });
+    const qs = appendVisibilityParam(
+      new URLSearchParams({
+        limit: String(PAGE_SIZE),
+        offset: String(offset),
+        sort_by: 'date',
+        sort_dir: 'desc'
+      })
+    );
     if (dateFrom) qs.set('date_from', dateFrom);
     if (dateTo) qs.set('date_to', dateTo);
     return `/api/consignments?${qs.toString()}`;
   }
+
+  let lastIncludeHidden: boolean | undefined;
+  $effect(() => {
+    const cur = getIncludeHidden();
+    if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
+      void load();
+    }
+    lastIncludeHidden = cur;
+  });
 
   async function load(): Promise<void> {
     loading = true;
@@ -392,7 +404,7 @@
     try {
       const [cResp, namesResp, facetsResp] = await Promise.all([
         apiRequestWithMeta<Consignment[]>(buildListURL(0)),
-        apiRequest<Record<string, string>>('/api/companies').catch(() => ({})),
+        apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({})),
         apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
       ]);
       items = cResp.data ?? [];

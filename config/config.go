@@ -112,6 +112,7 @@ type ServerConfig struct {
 	MaxBodyBytes    int64         `yaml:"max_body_bytes"`
 	DevMode         bool          `yaml:"dev_mode"`
 	ReadOnly        bool          `yaml:"read_only"`
+	HiddenCompanies []string      `yaml:"hidden_companies"`
 }
 
 // StorageConfig selects the storage mode and configures MSSQL and/or pure-Go SQLite.

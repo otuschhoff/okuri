@@ -107,6 +107,12 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			PRIMARY KEY (customer_id, consignment_id)
 		) STRICT, WITHOUT ROWID`,
 
+		`CREATE TABLE IF NOT EXISTS customer_companies (
+			customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
+			company_code TEXT NOT NULL,
+			PRIMARY KEY (customer_id, company_code)
+		) STRICT, WITHOUT ROWID`,
+
 		`CREATE TABLE IF NOT EXISTS notes (
 			id INTEGER PRIMARY KEY,
 			owner_guid TEXT NOT NULL,

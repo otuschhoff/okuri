@@ -81,6 +81,7 @@ func (s *Server) handleConsignmentFacets(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) {
 	f := parseConsignmentFilter(r)
+	f.ExcludeCompanies = s.excludedCompanies(r)
 	items, err := s.deps.Consignments.ListConsignments(r.Context(), f)
 	if err != nil {
 		writeDomainError(w, err)

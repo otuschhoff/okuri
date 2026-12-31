@@ -2,6 +2,9 @@
 server:
   listen_addr: "127.0.0.1:8080"
   dev_mode: false
+  read_only: false
+  # Optional company codes (e.g. legacy demo/template companies) hidden by default in UI views.
+  hidden_companies: []
   read_timeout: 15s
   write_timeout: 60s
   idle_timeout: 120s

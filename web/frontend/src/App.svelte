@@ -9,6 +9,7 @@
   } from './lib/theme.svelte';
   import { t } from './lib/i18n.svelte';
   import { parseRoute, syncBrowserURL } from './lib/router';
+  import { setHiddenCompanies } from './lib/visibility.svelte';
   import Sidebar, { type NavTab } from './lib/components/Sidebar.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import LoginView from './views/LoginView.svelte';
@@ -58,8 +59,9 @@
       identity = me;
       setCSRFToken(me.csrf_token);
       try {
-        const settings = await apiRequest<{ read_only: boolean }>('/api/settings');
+        const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
         readOnly = Boolean(settings.read_only);
+        setHiddenCompanies(settings.hidden_companies);
       } catch {
         // Ignore settings preload error.
       }
@@ -75,8 +77,9 @@
     identity = me;
     setCSRFToken(me.csrf_token);
     try {
-      const settings = await apiRequest<{ read_only: boolean }>('/api/settings');
+      const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
       readOnly = Boolean(settings.read_only);
+      setHiddenCompanies(settings.hidden_companies);
     } catch {
       // Ignore settings preload error.
     }

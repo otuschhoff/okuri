@@ -337,11 +337,24 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) excludedCompanies(r *http.Request) []string {
+	raw := strings.TrimSpace(r.URL.Query().Get("include_hidden"))
+	if raw == "1" || strings.EqualFold(raw, "true") {
+		return nil
+	}
+	return s.deps.Config.Server.HiddenCompanies
+}
+
 func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+	hidden := s.deps.Config.Server.HiddenCompanies
+	if hidden == nil {
+		hidden = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		jsonKeyReadOnly: s.readOnly.Load(),
-		"storage_mode":  string(s.deps.Config.Storage.Mode),
-		"carrier_mode":  string(s.deps.Config.CarrierBridge.Mode),
+		jsonKeyReadOnly:    s.readOnly.Load(),
+		"hidden_companies": hidden,
+		"storage_mode":     string(s.deps.Config.Storage.Mode),
+		"carrier_mode":     string(s.deps.Config.CarrierBridge.Mode),
 	})
 }
 

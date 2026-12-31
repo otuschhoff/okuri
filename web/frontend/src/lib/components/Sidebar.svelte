@@ -4,6 +4,12 @@
   import type { ThemePreference } from '../theme.svelte';
   import { getLocale, setLocale, t, type Locale, type MessageKey } from '../i18n.svelte';
   import {
+    getHiddenCompanies,
+    getIncludeHidden,
+    hasHiddenCompanies,
+    toggleIncludeHidden
+  } from '../visibility.svelte';
+  import {
     LayoutDashboard,
     Package,
     Building2,
@@ -124,6 +130,22 @@
   </nav>
 
   <div class="border-t p-3 text-xs" style="border-color: var(--border-color);">
+    {#if hasHiddenCompanies()}
+      <label
+        class="mb-2.5 flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2 py-1.5 text-[11px]"
+        style={getIncludeHidden()
+          ? 'border-color: var(--status-warn-fg); background: var(--status-warn-bg); color: var(--status-warn-fg);'
+          : 'border-color: var(--border-color); background: var(--bg-card); color: var(--text-muted);'}
+        title={`Hidden template/demo companies: ${getHiddenCompanies().join(', ')}`}
+      >
+        <span class="truncate font-medium">Show demo data ({getHiddenCompanies().join(', ')})</span>
+        <input
+          type="checkbox"
+          checked={getIncludeHidden()}
+          onchange={toggleIncludeHidden}
+        />
+      </label>
+    {/if}
     <div class="mb-2 flex items-center justify-between gap-2">
       <div class="truncate">
         <div class="truncate font-semibold">{identity.display_name || identity.username}</div>

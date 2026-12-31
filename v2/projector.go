@@ -86,6 +86,7 @@ type rawCustomerAgg struct {
 	city         string
 	country      string
 	owners       map[string]struct{}
+	companies    map[string]struct{}
 	rawVariants  int64
 }
 
@@ -197,6 +198,7 @@ func writeV2Snapshot(
 ) error {
 	clearStmts := []string{
 		`DELETE FROM customer_consignments`,
+		`DELETE FROM customer_companies`,
 		`DELETE FROM consignments`,
 		`DELETE FROM customers`,
 		`DELETE FROM companies`,
@@ -254,6 +256,15 @@ func insertV2Customers(
 	}
 	defer func() { _ = stmt.Close() }()
 
+	ccStmt, err := tx.PrepareContext(
+		ctx,
+		`INSERT OR IGNORE INTO customer_companies (customer_id, company_code) VALUES (?1, ?2)`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("prepare customer_companies: %w", err)
+	}
+	defer func() { _ = ccStmt.Close() }()
+
 	keyToID := make(map[string]int64, len(custMap))
 	for k, agg := range custMap {
 		res, eErr := stmt.ExecContext(
@@ -267,6 +278,11 @@ func insertV2Customers(
 			return nil, fmt.Errorf("customer last insert id: %w", idErr)
 		}
 		keyToID[k] = id
+		for co := range agg.companies {
+			if _, cErr := ccStmt.ExecContext(ctx, id, co); cErr != nil {
+				return nil, fmt.Errorf("insert customer_company (%d,%q): %w", id, co, cErr)
+			}
+		}
 	}
 	return keyToID, nil
 }
@@ -435,7 +451,7 @@ func (p *Projector) loadAndCoalesceCustomers(
 	if p.source.Dialect() == db.DialectMSSQL {
 		countryCol = "COALESCE(sCountry, '')"
 	}
-	q := `SELECT xidOwner, COALESCE(sName1, ''), COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` +
+	q := `SELECT xidOwner, COALESCE(sCompany, ''), COALESCE(sName1, ''), COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` +
 		countryCol + ` FROM bAddress WHERE sType IN ('D', 'I')`
 	rows, err := p.source.Reader().QueryContext(ctx, q)
 	if err != nil {
@@ -449,8 +465,8 @@ func (p *Projector) loadAndCoalesceCustomers(
 
 	for rows.Next() {
 		var rawOwner any
-		var name, street, zip, city, country string
-		if rows.Scan(&rawOwner, &name, &street, &zip, &city, &country) != nil {
+		var company, name, street, zip, city, country string
+		if rows.Scan(&rawOwner, &company, &name, &street, &zip, &city, &country) != nil {
 			continue
 		}
 		rawRows++
@@ -459,6 +475,7 @@ func (p *Projector) loadAndCoalesceCustomers(
 			continue
 		}
 		owner := formatGUID(rawOwner)
+		company = strings.TrimSpace(company)
 		normCountry := NormalizeCountryISO2(country)
 		key := CanonicalCustomerKey(name, street, zip, city, normCountry)
 
@@ -472,16 +489,14 @@ func (p *Projector) loadAndCoalesceCustomers(
 				city:         collapseSpaces(city),
 				country:      normCountry,
 				owners:       make(map[string]struct{}),
+				companies:    make(map[string]struct{}),
 			}
 			custMap[key] = agg
 		} else {
-			agg.name = ChoosePreferredDisplay(agg.name, name)
-			agg.street = ChoosePreferredDisplay(agg.street, street)
-			agg.zip = ChoosePreferredDisplay(agg.zip, zip)
-			agg.city = ChoosePreferredDisplay(agg.city, city)
-			if agg.country == "" && normCountry != "" {
-				agg.country = normCountry
-			}
+			mergeCustomerDisplay(agg, name, street, zip, city, normCountry)
+		}
+		if company != "" {
+			agg.companies[company] = struct{}{}
 		}
 		agg.rawVariants++
 		if owner != "" {
@@ -493,6 +508,16 @@ func (p *Projector) loadAndCoalesceCustomers(
 	}
 	_ = rows.Err()
 	return custMap, ownerToKeys, rawRows, junkRows
+}
+
+func mergeCustomerDisplay(agg *rawCustomerAgg, name, street, zip, city, normCountry string) {
+	agg.name = ChoosePreferredDisplay(agg.name, name)
+	agg.street = ChoosePreferredDisplay(agg.street, street)
+	agg.zip = ChoosePreferredDisplay(agg.zip, zip)
+	agg.city = ChoosePreferredDisplay(agg.city, city)
+	if agg.country == "" && normCountry != "" {
+		agg.country = normCountry
+	}
 }
 
 func (p *Projector) loadConsignments(ctx context.Context) ([]rawConsignment, error) {
