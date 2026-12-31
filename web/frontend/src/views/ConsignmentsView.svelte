@@ -37,8 +37,8 @@
 
   const PREFS_KEY = 'okuri_consignments_cols_v1';
   const PAGE_SIZE = 100;
-  const ROW_HEIGHT = 38;
-  const OVERSCAN = 10;
+  const ROW_HEIGHT = 36;
+  const OVERSCAN = 12;
 
   let items = $state<Consignment[]>([]);
   let companyNames = $state<Record<string, string>>({});
@@ -59,7 +59,9 @@
   let nextOffset = $state(0);
   let scrollTop = $state(0);
   let viewportHeight = $state(520);
+  let scrollEl = $state<HTMLDivElement | null>(null);
   let sentinelEl = $state<HTMLDivElement | null>(null);
+  let scrollRAF = 0;
   let error = $state('');
 
   let company = $state('318');
@@ -162,15 +164,25 @@
     };
   });
 
+  function handleScroll(e: Event): void {
+    const el = e.currentTarget as HTMLDivElement;
+    if (scrollRAF) return;
+    scrollRAF = requestAnimationFrame(() => {
+      scrollRAF = 0;
+      scrollTop = el.scrollTop;
+      viewportHeight = el.clientHeight || 520;
+    });
+  }
+
   $effect(() => {
-    if (!sentinelEl || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    if (!sentinelEl || !scrollEl || !hasMore || typeof IntersectionObserver === 'undefined') return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && hasMore && !loadingMore && !loading) {
           void loadNextPage();
         }
       },
-      { rootMargin: '240px' }
+      { root: scrollEl, rootMargin: '160px' }
     );
     obs.observe(sentinelEl);
     return () => obs.disconnect();
@@ -485,13 +497,10 @@
   </div>
 
   <div
+    bind:this={scrollEl}
     class="max-h-[68vh] overflow-auto rounded-lg border"
-    style="border-color: var(--border-color);"
-    onscroll={(e) => {
-      const el = e.currentTarget as HTMLDivElement;
-      scrollTop = el.scrollTop;
-      viewportHeight = el.clientHeight || 520;
-    }}
+    style="border-color: var(--border-color); overflow-anchor: none;"
+    onscroll={handleScroll}
   >
     <table class="w-full border-collapse text-left text-xs">
       <thead class="sticky top-0 z-10">

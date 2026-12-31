@@ -27,7 +27,7 @@
     onRowClick
   }: Props = $props();
 
-  const ROW_HEIGHT = 33;
+  const ROW_HEIGHT = 32;
   const OVERSCAN = 12;
   const VIRTUAL_THRESHOLD = 80;
 
@@ -41,19 +41,31 @@
   let dragKey = $state('');
   let scrollTop = $state(0);
   let viewportHeight = $state(520);
+  let scrollEl = $state<HTMLDivElement | null>(null);
   let sentinelEl = $state<HTMLDivElement | null>(null);
+  let scrollRAF = 0;
 
   const storageKey = $derived(`okuri_tblx_prefs_${payload.title}`);
 
+  function handleScroll(e: Event): void {
+    const el = e.currentTarget as HTMLDivElement;
+    if (scrollRAF) return;
+    scrollRAF = requestAnimationFrame(() => {
+      scrollRAF = 0;
+      scrollTop = el.scrollTop;
+      viewportHeight = el.clientHeight || 520;
+    });
+  }
+
   $effect(() => {
-    if (!sentinelEl || !onLoadMore || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    if (!sentinelEl || !scrollEl || !onLoadMore || !hasMore || typeof IntersectionObserver === 'undefined') return;
     const obs = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting) && hasMore && !loadingMore) {
           onLoadMore();
         }
       },
-      { rootMargin: '200px' }
+      { root: scrollEl, rootMargin: '160px' }
     );
     obs.observe(sentinelEl);
     return () => obs.disconnect();
@@ -309,12 +321,10 @@
   </div>
 
   <div
+    bind:this={scrollEl}
     class="max-h-[66vh] overflow-auto"
-    onscroll={(e) => {
-      const el = e.currentTarget as HTMLDivElement;
-      scrollTop = el.scrollTop;
-      viewportHeight = el.clientHeight || 520;
-    }}
+    style="overflow-anchor: none;"
+    onscroll={handleScroll}
   >
     <table class="w-full border-collapse text-xs">
       <thead class="sticky top-0 z-10">
