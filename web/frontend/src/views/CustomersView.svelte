@@ -23,7 +23,7 @@
   let query = $state('');
   let loading = $state(false);
   let loadingMore = $state(false);
-  let hasMore = $state(true);
+  let hasMore = $state(false);
   let nextOffset = $state(0);
   let error = $state('');
 
@@ -33,11 +33,16 @@
 
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+  function customerKey(c: CustomerSummary): string {
+    return `${c.name}|${c.street}|${c.zip}|${c.city}`;
+  }
+
   async function load(reset = true): Promise<void> {
+    if (!reset && (loading || loadingMore || !hasMore)) return;
     if (reset) {
       loading = true;
       nextOffset = 0;
-      hasMore = true;
+      hasMore = false;
     } else {
       loadingMore = true;
     }
@@ -55,7 +60,13 @@
         reset ? apiRequest<Record<string, string>>('/api/companies').catch(() => ({})) : Promise.resolve(companyNames)
       ]);
       const added = list ?? [];
-      customers = reset ? added : [...customers, ...added];
+      if (reset) {
+        customers = added;
+      } else {
+        const seen = new Set(customers.map(customerKey));
+        const fresh = added.filter((c) => !seen.has(customerKey(c)));
+        customers = [...customers, ...fresh];
+      }
       if (reset) companyNames = names ?? {};
       nextOffset = offset + added.length;
       hasMore = added.length >= PAGE_SIZE;
@@ -150,7 +161,7 @@
     payload={customerTable}
     emptyMessage={t('customers.empty')}
     hasMore={hasMore}
-    loadingMore={loadingMore}
+    loadingMore={loading || loadingMore}
     onLoadMore={() => void load(false)}
     onRowClick={(rowIdx) => {
       const c = customers[rowIdx];
