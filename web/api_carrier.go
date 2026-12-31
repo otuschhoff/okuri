@@ -10,6 +10,7 @@ import (
 
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/carrierbridge"
+	"github.com/otuschhoff/okuri/domain"
 )
 
 func (s *Server) registerCarrierRoutes(mux *http.ServeMux) {
@@ -26,6 +27,10 @@ func (s *Server) handleListCarrierEvents(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {
+	if s.IsReadOnly() {
+		writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
+		return
+	}
 	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
 		return
@@ -63,6 +68,10 @@ func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSubmitClosingJob(w http.ResponseWriter, r *http.Request) {
+	if s.IsReadOnly() {
+		writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
+		return
+	}
 	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
 		return

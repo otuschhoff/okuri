@@ -4,8 +4,8 @@
   import type { GUITablePayload } from '../lib/tblx';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
-  type MasterTab = 'addresses' | 'commodities';
-  let tab = $state<MasterTab>('addresses');
+  type MasterTab = 'overview' | 'addresses' | 'commodities';
+  let tab = $state<MasterTab>('overview');
   let query = $state('');
   let table = $state<GUITablePayload | null>(null);
   let error = $state('');
@@ -13,9 +13,11 @@
   async function load(): Promise<void> {
     error = '';
     const endpoint =
-      tab === 'addresses'
-        ? `/api/addresses?format=tblx&search=${encodeURIComponent(query)}`
-        : `/api/commodity-codes/${encodeURIComponent(query.trim() || '8542')}?format=tblx`;
+      tab === 'overview'
+        ? '/api/tables/overview?format=tblx&limit=100'
+        : tab === 'addresses'
+          ? `/api/addresses?format=tblx&limit=200&search=${encodeURIComponent(query)}`
+          : `/api/commodity-codes/${encodeURIComponent(query.trim() || '8542')}?format=tblx`;
     try {
       table = await apiRequest<GUITablePayload>(endpoint);
     } catch (e) {
@@ -38,7 +40,7 @@
   </div>
 
   <div class="flex flex-wrap items-center gap-2">
-    {#each (['addresses', 'commodities'] as MasterTab[]) as t}
+    {#each (['overview', 'addresses', 'commodities'] as MasterTab[]) as t}
       <button
         type="button"
         onclick={() => {
@@ -50,7 +52,7 @@
           ? 'background: var(--accent-strong); border-color: var(--accent-strong); color: #ffffff;'
           : 'background: var(--bg-card); border-color: var(--border-color);'}
       >
-        {t}
+        {t === 'overview' ? 'DB Content Overview' : t}
       </button>
     {/each}
     <input

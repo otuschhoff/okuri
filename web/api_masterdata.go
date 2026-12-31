@@ -12,6 +12,8 @@ import (
 )
 
 func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
+	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
+	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/addresses", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAddresses)))
 	mux.Handle("POST /api/addresses", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateAddress)))
 	mux.Handle("GET /api/parts/{company}/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetPart)))
@@ -22,6 +24,29 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/routing", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateRouting)))
 	mux.Handle("GET /api/zone-costs/resolve", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleResolveZoneCost)))
 	mux.Handle("POST /api/zone-costs", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleCreateZoneCost)))
+}
+
+func (s *Server) handleListCompanies(w http.ResponseWriter, r *http.Request) {
+	names, err := s.deps.MasterData.ListCompanyNames(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, names)
+}
+
+func (s *Server) handleListPopulatedTables(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	tables, err := s.deps.MasterData.ListPopulatedTables(r.Context(), limit)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if wantsTblx(r) {
+		writeJSON(w, http.StatusOK, buildPopulatedTablesTable(tables))
+		return
+	}
+	writeJSON(w, http.StatusOK, tables)
 }
 
 func (s *Server) handleListAddresses(w http.ResponseWriter, r *http.Request) {

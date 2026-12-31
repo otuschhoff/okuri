@@ -21,6 +21,7 @@ func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/consignments/export.xlsx", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsXLSX)))
 	mux.Handle("GET /api/consignments/export.csv", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleExportConsignmentsCSV)))
 	mux.Handle("GET /api/consignments/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetConsignment)))
+	mux.Handle("GET /api/consignments/{id}/documents", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListConsignmentDocuments)))
 	mux.Handle("POST /api/consignments/{id}/transition", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleTransitionConsignment)))
 	mux.Handle("GET /api/consignments/{id}/items", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListDocumentItems)))
 	mux.Handle("POST /api/consignments/{id}/items", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateDocumentItem)))
@@ -40,6 +41,12 @@ func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	num, _ := strconv.Atoi(q.Get("number"))
 
+	sortBy := strings.TrimSpace(q.Get("sort_by"))
+	sortDir := strings.TrimSpace(q.Get("sort_dir"))
+	if sortBy == "" {
+		sortBy = "date"
+		sortDir = "desc"
+	}
 	f := store.ConsignmentFilter{
 		Company:            q.Get("company"),
 		State:              domain.ConsignmentState(strings.TrimSpace(q.Get("state"))),
@@ -48,8 +55,8 @@ func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
 		Page: store.PageRequest{
 			Limit:   limit,
 			Offset:  offset,
-			SortBy:  q.Get("sort_by"),
-			SortDir: q.Get("sort_dir"),
+			SortBy:  sortBy,
+			SortDir: sortDir,
 		},
 	}
 	if from, err := time.Parse("2006-01-02", strings.TrimSpace(q.Get("date_from"))); err == nil {
@@ -102,6 +109,43 @@ func (s *Server) handleGetConsignment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"consignment": c,
 		"logs":        logs,
+	})
+}
+
+func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
+		return
+	}
+	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	docs, err := s.deps.MasterData.ListConsignmentDocuments(r.Context(), c.MainDocumentID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	docID := c.MainDocumentID
+	if docID <= 0 {
+		docID = c.ID
+	}
+	items, err := s.deps.Consignments.ListDocumentItems(r.Context(), docID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	packing, err := s.deps.Packing.ListPackingByOwner(r.Context(), c.GUID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"consignment": c,
+		"documents":   docs,
+		"items":       items,
+		"packing":     packing,
 	})
 }
 

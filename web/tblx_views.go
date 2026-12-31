@@ -11,7 +11,10 @@ import (
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/jobs"
 	"github.com/otuschhoff/okuri/migrate"
+	"github.com/otuschhoff/okuri/store"
 )
+
+const tblxFooterTotal = "Total"
 
 func wantsTblx(r *http.Request) bool {
 	return r.URL.Query().Get("format") == "tblx"
@@ -102,7 +105,7 @@ func buildBOMRollupTable(rollup domain.OriginRollup) guimodel.Payload {
 		},
 		Rows: rows,
 		Footer: tblx.Row{
-			"Total",
+			tblxFooterTotal,
 			len(rollup.Groups),
 			rollup.TotalValue.String(),
 			"100%",
@@ -142,11 +145,29 @@ func buildVerifyReportTable(report migrate.VerifyReport) guimodel.Payload {
 		},
 		Rows: rows,
 		Footer: tblx.Row{
-			"Total",
+			tblxFooterTotal,
 			report.TotalSourceRows,
 			report.TotalTargetRows,
 			summaryCell,
 		},
+	})
+}
+
+func buildPopulatedTablesTable(tables []store.TableRowCount) guimodel.Payload {
+	rows := make([]tblx.Row, 0, len(tables))
+	var total int64
+	for _, tr := range tables {
+		total += tr.RowCount
+		rows = append(rows, tblx.Row{tr.TableName, tr.RowCount})
+	}
+	return guimodel.PayloadFor(tblx.Table{
+		Title: "Database Content Overview (Populated Tables)",
+		Columns: []tblx.Column{
+			{Key: "table", Header: "Table", Kind: tblx.KindText},
+			{Key: "rows", Header: "Rows", Kind: tblx.KindNumber},
+		},
+		Rows:   rows,
+		Footer: tblx.Row{tblxFooterTotal, total},
 	})
 }
 

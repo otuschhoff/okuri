@@ -24,6 +24,131 @@ func NewMasterDataStore(h *db.Handle) *MasterDataStore {
 	return &MasterDataStore{h: h, now: time.Now}
 }
 
+// ListCompanyNames returns a map of trimmed sCompany code to human-readable company name
+// resolved via bCompany -> bAddress.sName1. Returns an empty map if bCompany is absent.
+func (s *MasterDataStore) ListCompanyNames(ctx context.Context) (map[string]string, error) {
+	query := `SELECT c.sCompany, a.sName1
+		FROM bCompany c
+		LEFT JOIN bAddress a ON c.xidAddress = a.xidAddress`
+	rows, err := s.h.Reader().QueryContext(ctx, query)
+	if err != nil {
+		// Minimal SQLite schemas without legacy bCompany gracefully return an empty map.
+		return map[string]string{}, nil
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]string)
+	for rows.Next() {
+		var code, name string
+		if scanErr := scanNullSafe(rows, &code, &name); scanErr != nil {
+			return nil, fmt.Errorf("scan company name: %w", scanErr)
+		}
+		code = strings.TrimSpace(code)
+		name = strings.TrimSpace(name)
+		if code != "" && name != "" {
+			out[code] = name
+		}
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate company names: %w", rErr)
+	}
+	return out, nil
+}
+
+// TableRowCount describes a populated database table and its approximate/exact row count.
+type TableRowCount struct {
+	TableName string `json:"table_name"`
+	RowCount  int64  `json:"row_count"`
+}
+
+// ListPopulatedTables returns all tables with at least 1 row ordered by descending row count.
+func (s *MasterDataStore) ListPopulatedTables(ctx context.Context, limit int) ([]TableRowCount, error) {
+	if limit <= 0 || limit > MaxPageLimit {
+		limit = DefaultPageLimit
+	}
+	if s.h.Dialect() == db.DialectMSSQL {
+		query := fmt.Sprintf(`SELECT TOP %d t.name, SUM(p.rows) AS cnt
+			FROM sys.tables t
+			JOIN sys.partitions p ON t.object_id = p.object_id AND p.index_id IN (0, 1)
+			GROUP BY t.name
+			HAVING SUM(p.rows) > 0
+			ORDER BY cnt DESC, t.name ASC`, limit)
+		return queryList(ctx, s.h.Reader(), "populated tables", limit, query, nil, func(rows *sql.Rows) (TableRowCount, error) {
+			var tr TableRowCount
+			if err := rows.Scan(&tr.TableName, &tr.RowCount); err != nil {
+				return TableRowCount{}, fmt.Errorf("scan: %w", err)
+			}
+			return tr, nil
+		})
+	}
+	rows, err := s.h.Reader().QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("list sqlite tables: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var names []string
+	for rows.Next() {
+		var name string
+		if scanErr := rows.Scan(&name); scanErr != nil {
+			return nil, fmt.Errorf("scan sqlite table name: %w", scanErr)
+		}
+		names = append(names, name)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate sqlite tables: %w", rErr)
+	}
+	out := make([]TableRowCount, 0, len(names))
+	for _, name := range names {
+		var cnt int64
+		q := "SELECT COUNT(*) FROM " + db.DialectSQLite.QuoteIdent(name)
+		if qErr := s.h.Reader().QueryRowContext(ctx, q).Scan(&cnt); qErr == nil && cnt > 0 {
+			out = append(out, TableRowCount{TableName: name, RowCount: cnt})
+		}
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+// ConsignmentDocument describes a referenced dDocument header associated with a consignment.
+type ConsignmentDocument struct {
+	ID           int    `json:"id"`
+	GUID         string `json:"guid"`
+	Company      string `json:"company"`
+	DocumentType string `json:"document_type"`
+	DocNumber    string `json:"doc_number"`
+}
+
+// ListConsignmentDocuments returns referenced dDocument rows for a consignment's main document ID.
+func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, mainDocumentID int) ([]ConsignmentDocument, error) {
+	if mainDocumentID <= 0 {
+		return []ConsignmentDocument{}, nil
+	}
+	d := s.h.Dialect()
+	query := `SELECT idDocument, xidDocument, sCompany, sDocumentType, sDocNumber
+		FROM dDocument WHERE idDocument = ` + d.Placeholder(1)
+	rows, err := s.h.Reader().QueryContext(ctx, query, mainDocumentID)
+	if err != nil {
+		// Minimal SQLite test schemas without legacy dDocument return an empty slice.
+		return []ConsignmentDocument{}, nil
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []ConsignmentDocument
+	for rows.Next() {
+		var doc ConsignmentDocument
+		if scanErr := scanNullSafe(rows, &doc.ID, &doc.GUID, &doc.Company, &doc.DocumentType, &doc.DocNumber); scanErr != nil {
+			return nil, fmt.Errorf("scan consignment document: %w", scanErr)
+		}
+		out = append(out, doc)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate consignment documents: %w", rErr)
+	}
+	return out, nil
+}
+
 // CreateAddress inserts an address into bAddress.
 func (s *MasterDataStore) CreateAddress(
 	ctx context.Context,
