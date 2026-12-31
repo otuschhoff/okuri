@@ -1,0 +1,362 @@
+package carrierbridge
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/otuschhoff/okuri/config"
+)
+
+const (
+	trackingHTTPTimeout     = 8 * time.Second
+	trackingMaxBody         = 512 << 10 // 512 KiB
+	jsonFieldTrackingNumber = "trackingNumber"
+)
+
+// ErrTrackingNotConfigured is returned when no REST credentials exist for the requested carrier.
+var ErrTrackingNotConfigured = errors.New("carrier tracking API credentials are not configured")
+
+// TrackingEvent is a normalized milestone fetched from a carrier tracking API.
+type TrackingEvent struct {
+	TrackingID  string `json:"tracking_id"`
+	Carrier     string `json:"carrier"`
+	EventTime   string `json:"event_time"`
+	StatusCode  string `json:"status_code"`
+	Description string `json:"description"`
+	Location    string `json:"location"`
+	Source      string `json:"source"`
+}
+
+// TrackingClient queries DHL, FedEx, or UPS native tracking APIs when configured.
+type TrackingClient struct {
+	httpClient *http.Client
+	providers  map[string]config.CarrierProviderConfig
+}
+
+// NewTrackingClient constructs a TLS 1.2+ [TrackingClient] from configured carrier providers.
+func NewTrackingClient(providers map[string]config.CarrierProviderConfig) *TrackingClient {
+	norm := make(map[string]config.CarrierProviderConfig, len(providers))
+	for k, v := range providers {
+		norm[strings.ToLower(strings.TrimSpace(k))] = v
+	}
+	return &TrackingClient{
+		httpClient: &http.Client{
+			Timeout: trackingHTTPTimeout,
+			Transport: &http.Transport{
+				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+			},
+		},
+		providers: norm,
+	}
+}
+
+func resolveSecret(direct, envName string) string {
+	if v := strings.TrimSpace(direct); v != "" {
+		return v
+	}
+	if e := strings.TrimSpace(envName); e != "" {
+		return strings.TrimSpace(os.Getenv(e))
+	}
+	return ""
+}
+
+// HasProvider reports whether tracking API credentials exist for carrier ("DHL", "FedEx", "UPS").
+func (c *TrackingClient) HasProvider(carrier string) bool {
+	if c == nil {
+		return false
+	}
+	cfg, ok := c.providers[strings.ToLower(strings.TrimSpace(carrier))]
+	if !ok {
+		return false
+	}
+	return resolveSecret(cfg.ClientID, cfg.ClientIDEnv) != "" ||
+		resolveSecret(cfg.APIKey, cfg.APIKeyEnv) != ""
+}
+
+// FetchEvents retrieves normalized tracking events from the carrier's official REST API.
+func (c *TrackingClient) FetchEvents(ctx context.Context, carrier, trackingID string) ([]TrackingEvent, error) {
+	if c == nil {
+		return nil, ErrTrackingNotConfigured
+	}
+	code := strings.ToLower(strings.TrimSpace(carrier))
+	cfg, ok := c.providers[code]
+	if !ok || (resolveSecret(cfg.ClientID, cfg.ClientIDEnv) == "" && resolveSecret(cfg.APIKey, cfg.APIKeyEnv) == "") {
+		return nil, fmt.Errorf("%w for carrier %q", ErrTrackingNotConfigured, carrier)
+	}
+	switch code {
+	case "dhl":
+		return c.fetchDHL(ctx, cfg, trackingID)
+	case "fedex", "fdx", "fed":
+		return c.fetchFedEx(ctx, cfg, trackingID)
+	case "ups":
+		return c.fetchUPS(ctx, cfg, trackingID)
+	default:
+		return nil, fmt.Errorf("%w: unsupported carrier %q", ErrInvalidCarrier, carrier)
+	}
+}
+
+type dhlTrackResp struct {
+	Shipments []struct {
+		Events []struct {
+			Timestamp   string `json:"timestamp"`
+			StatusCode  string `json:"statusCode"`
+			Description string `json:"description"`
+			Location    struct {
+				Address struct {
+					AddressLocality string `json:"addressLocality"`
+					CountryCode     string `json:"countryCode"`
+				} `json:"address"`
+			} `json:"location"`
+		} `json:"events"`
+	} `json:"shipments"`
+}
+
+func (c *TrackingClient) fetchDHL(ctx context.Context, cfg config.CarrierProviderConfig, trackingID string) ([]TrackingEvent, error) {
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if base == "" {
+		base = "https://api-eu.dhl.com"
+	}
+	u := fmt.Sprintf("%s/track/shipments?trackingNumber=%s", base, url.QueryEscape(trackingID))
+	apiKey := resolveSecret(cfg.APIKey, cfg.APIKeyEnv)
+	if apiKey == "" {
+		apiKey = resolveSecret(cfg.ClientID, cfg.ClientIDEnv)
+	}
+	var payload dhlTrackResp
+	if err := c.doReq(ctx, http.MethodGet, u, nil, map[string]string{"DHL-API-Key": apiKey}, &payload); err != nil {
+		return nil, fmt.Errorf("dhl track %q: %w", trackingID, err)
+	}
+	var out []TrackingEvent
+	for _, s := range payload.Shipments {
+		for _, ev := range s.Events {
+			loc := joinTrackLoc(ev.Location.Address.AddressLocality, ev.Location.Address.CountryCode)
+			out = append(out, TrackingEvent{
+				TrackingID:  trackingID,
+				Carrier:     "DHL",
+				EventTime:   strings.TrimSpace(ev.Timestamp),
+				StatusCode:  strings.TrimSpace(ev.StatusCode),
+				Description: strings.TrimSpace(ev.Description),
+				Location:    loc,
+				Source:      "dhl_api",
+			})
+		}
+	}
+	return out, nil
+}
+
+type fedexTrackResp struct {
+	Output struct {
+		CompleteTrackResults []struct {
+			TrackResults []struct {
+				ScanEvents []struct {
+					Date             string `json:"date"`
+					EventType        string `json:"eventType"`
+					EventDescription string `json:"eventDescription"`
+					ScanLocation     struct {
+						City        string `json:"city"`
+						CountryCode string `json:"countryCode"`
+					} `json:"scanLocation"`
+				} `json:"scanEvents"`
+			} `json:"trackResults"`
+		} `json:"completeTrackResults"`
+	} `json:"output"`
+}
+
+func (c *TrackingClient) fetchFedEx(ctx context.Context, cfg config.CarrierProviderConfig, trackingID string) ([]TrackingEvent, error) {
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if base == "" {
+		base = "https://apis.fedex.com"
+	}
+	tok, err := c.fetchOAuthToken(ctx, cfg, base+"/oauth/token")
+	if err != nil {
+		return nil, fmt.Errorf("fedex oauth: %w", err)
+	}
+	body, err := json.Marshal(map[string]any{
+		"includeDetailedScans": true,
+		"trackingInfo": []map[string]any{
+			{"trackingNumberInfo": map[string]string{jsonFieldTrackingNumber: trackingID}},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("marshal fedex track req: %w", err)
+	}
+	var payload fedexTrackResp
+	if err := c.doReq(ctx, http.MethodPost, base+"/track/v1/trackingnumbers", body, map[string]string{
+		"Authorization": "Bearer " + tok,
+		"Content-Type":  "application/json",
+	}, &payload); err != nil {
+		return nil, fmt.Errorf("fedex track %q: %w", trackingID, err)
+	}
+	var out []TrackingEvent
+	for _, ctr := range payload.Output.CompleteTrackResults {
+		for _, tr := range ctr.TrackResults {
+			for _, ev := range tr.ScanEvents {
+				loc := joinTrackLoc(ev.ScanLocation.City, ev.ScanLocation.CountryCode)
+				out = append(out, TrackingEvent{
+					TrackingID:  trackingID,
+					Carrier:     "FedEx",
+					EventTime:   strings.TrimSpace(ev.Date),
+					StatusCode:  strings.TrimSpace(ev.EventType),
+					Description: strings.TrimSpace(ev.EventDescription),
+					Location:    loc,
+					Source:      "fedex_api",
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+type upsTrackResp struct {
+	TrackResponse struct {
+		Shipment []struct {
+			Package []struct {
+				Activity []struct {
+					Date     string `json:"date"`
+					Time     string `json:"time"`
+					Location struct {
+						Address struct {
+							City        string `json:"city"`
+							CountryCode string `json:"countryCode"`
+						} `json:"address"`
+					} `json:"location"`
+					Status struct {
+						Code        string `json:"code"`
+						Description string `json:"description"`
+					} `json:"status"`
+				} `json:"activity"`
+			} `json:"package"`
+		} `json:"shipment"`
+	} `json:"trackResponse"`
+}
+
+func (c *TrackingClient) fetchUPS(ctx context.Context, cfg config.CarrierProviderConfig, trackingID string) ([]TrackingEvent, error) {
+	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	if base == "" {
+		base = "https://onlinetools.ups.com"
+	}
+	tok, err := c.fetchOAuthToken(ctx, cfg, base+"/security/v1/oauth/token")
+	if err != nil {
+		return nil, fmt.Errorf("ups oauth: %w", err)
+	}
+	u := fmt.Sprintf("%s/api/track/v1/details/%s", base, url.PathEscape(trackingID))
+	var payload upsTrackResp
+	if err := c.doReq(ctx, http.MethodGet, u, nil, map[string]string{
+		"Authorization":  "Bearer " + tok,
+		"transId":        trackingID,
+		"transactionSrc": "okuri",
+	}, &payload); err != nil {
+		return nil, fmt.Errorf("ups track %q: %w", trackingID, err)
+	}
+	var out []TrackingEvent
+	for _, s := range payload.TrackResponse.Shipment {
+		for _, pkg := range s.Package {
+			for _, act := range pkg.Activity {
+				loc := joinTrackLoc(act.Location.Address.City, act.Location.Address.CountryCode)
+				out = append(out, TrackingEvent{
+					TrackingID:  trackingID,
+					Carrier:     "UPS",
+					EventTime:   formatUPSDateTime(act.Date, act.Time),
+					StatusCode:  strings.TrimSpace(act.Status.Code),
+					Description: strings.TrimSpace(act.Status.Description),
+					Location:    loc,
+					Source:      "ups_api",
+				})
+			}
+		}
+	}
+	return out, nil
+}
+
+func (c *TrackingClient) fetchOAuthToken(ctx context.Context, cfg config.CarrierProviderConfig, defaultURL string) (string, error) {
+	tokenURL := strings.TrimSpace(cfg.TokenURL)
+	if tokenURL == "" {
+		tokenURL = defaultURL
+	}
+	form := url.Values{
+		"grant_type":    {"client_credentials"},
+		"client_id":     {resolveSecret(cfg.ClientID, cfg.ClientIDEnv)},
+		"client_secret": {resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)},
+	}
+	var resp struct {
+		AccessToken string `json:"access_token"`
+	}
+	if err := c.doReq(ctx, http.MethodPost, tokenURL, []byte(form.Encode()), map[string]string{
+		"Content-Type": "application/x-www-form-urlencoded",
+	}, &resp); err != nil {
+		return "", err
+	}
+	if resp.AccessToken == "" {
+		return "", errors.New("empty access_token from carrier oauth endpoint")
+	}
+	return resp.AccessToken, nil
+}
+
+func (c *TrackingClient) doReq(
+	ctx context.Context,
+	method, rawURL string,
+	body []byte,
+	headers map[string]string,
+	dst any,
+) error {
+	var r io.Reader
+	if len(body) > 0 {
+		r = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, r)
+	if err != nil {
+		return fmt.Errorf("build tracking request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("execute tracking request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("carrier tracking HTTP %d", resp.StatusCode)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, trackingMaxBody))
+	if err != nil {
+		return fmt.Errorf("read tracking response: %w", err)
+	}
+	if err := json.Unmarshal(data, dst); err != nil {
+		return fmt.Errorf("decode tracking json: %w", err)
+	}
+	return nil
+}
+
+func joinTrackLoc(city, cc string) string {
+	city, cc = strings.TrimSpace(city), strings.TrimSpace(cc)
+	if city != "" && cc != "" {
+		return city + ", " + cc
+	}
+	if city != "" {
+		return city
+	}
+	return cc
+}
+
+func formatUPSDateTime(d, t string) string {
+	const (
+		upsDateLen = 8
+		upsTimeLen = 6
+	)
+	d, t = strings.TrimSpace(d), strings.TrimSpace(t)
+	if len(d) == upsDateLen && len(t) >= upsTimeLen {
+		return fmt.Sprintf("%s-%s-%sT%s:%s:%sZ", d[0:4], d[4:6], d[6:8], t[0:2], t[2:4], t[4:6])
+	}
+	return strings.TrimSpace(d + " " + t)
+}

@@ -7,6 +7,7 @@
   import type { GUITablePayload } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
+  import ShipmentContextSection from '../lib/components/ShipmentContextSection.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
   interface Props {
@@ -290,6 +291,14 @@
           </div>
         {/if}
       </dl>
+
+      {#if selected.consignment_id > 0}
+        <ShipmentContextSection
+          consignmentId={selected.consignment_id}
+          destinationCountry={selected.destination_country}
+          {onNavigate}
+        />
+      {/if}
     </div>
   {/if}
 </DetailPane>

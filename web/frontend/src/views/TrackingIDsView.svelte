@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ExternalLink } from '@lucide/svelte';
+  import { ExternalLink, RefreshCw } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta } from '../lib/api';
   import { formatCompany, formatCountry, formatDateTime } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -8,6 +8,7 @@
   import type { GUITablePayload } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
+  import ShipmentContextSection from '../lib/components/ShipmentContextSection.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
@@ -48,7 +49,71 @@
   let nextOffset = $state(0);
   let error = $state('');
 
+  interface TrackingEventRow {
+    id: number;
+    tracking_id: string;
+    carrier: string;
+    event_time: string;
+    status_code: string;
+    description: string;
+    location: string;
+    source: string;
+    fetched_at: string;
+  }
+
   let selected = $state<TrackingSummary | null>(null);
+  let carrierEvents = $state<TrackingEventRow[]>([]);
+  let carrierConfigured = $state(false);
+  let loadingEvents = $state(false);
+  let syncingEvents = $state(false);
+  let syncNotice = $state('');
+
+  async function loadCarrierEvents(trackingId: string): Promise<void> {
+    loadingEvents = true;
+    syncNotice = '';
+    carrierEvents = [];
+    try {
+      const resp = await apiRequest<{
+        carrier_configured: boolean;
+        events: TrackingEventRow[];
+      }>(`/api/tracking-ids/${encodeURIComponent(trackingId)}/events`);
+      carrierConfigured = Boolean(resp.carrier_configured);
+      carrierEvents = resp.events ?? [];
+    } catch {
+      carrierEvents = [];
+      carrierConfigured = false;
+    } finally {
+      loadingEvents = false;
+    }
+  }
+
+  async function syncFromCarrier(trackingId: string, carrier: string): Promise<void> {
+    syncingEvents = true;
+    syncNotice = '';
+    try {
+      const qs = carrier ? `?carrier=${encodeURIComponent(carrier)}` : '';
+      const resp = await apiRequest<{ inserted: number; events: TrackingEventRow[] }>(
+        `/api/tracking-ids/${encodeURIComponent(trackingId)}/sync${qs}`,
+        { method: 'POST' }
+      );
+      carrierEvents = resp.events ?? [];
+      syncNotice = `Synced ${carrierEvents.length} events (${resp.inserted} new) into okuri.db.`;
+    } catch (e) {
+      syncNotice = e instanceof Error ? e.message : 'Carrier sync failed';
+    } finally {
+      syncingEvents = false;
+    }
+  }
+
+  $effect(() => {
+    const tid = selected?.tracking_id;
+    if (!tid) {
+      carrierEvents = [];
+      syncNotice = '';
+      return;
+    }
+    void loadCarrierEvents(tid);
+  });
 
   function externalTrackingUrl(carrier: string, id: string): string {
     const enc = encodeURIComponent(id);
@@ -322,6 +387,67 @@
           </div>
         {/if}
       </dl>
+
+      {#if selected.consignment_id > 0}
+        <ShipmentContextSection
+          consignmentId={selected.consignment_id}
+          destinationCountry={selected.destination_country}
+          {onNavigate}
+        />
+      {/if}
+
+      <div>
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Carrier Tracking Events ({loadingEvents ? '…' : carrierEvents.length})
+          </h3>
+          <button
+            type="button"
+            disabled={syncingEvents || !carrierConfigured}
+            onclick={() => selected && void syncFromCarrier(selected.tracking_id, selected.carrier_guess)}
+            title={carrierConfigured
+              ? `Fetch latest ${selected.carrier_guess || 'carrier'} events into okuri.db`
+              : `Configure carrier_bridge.providers.${(selected.carrier_guess || 'dhl').toLowerCase()} API credentials to enable native carrier event import`}
+            class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
+            <RefreshCw class="h-3 w-3 {syncingEvents ? 'animate-spin' : ''}" />
+            {syncingEvents ? 'Syncing…' : 'Sync from Carrier'}
+          </button>
+        </div>
+        {#if syncNotice}
+          <div class="mb-2 rounded px-2.5 py-1.5 text-[11px]" style="background: var(--bg-card); color: var(--text-muted);">
+            {syncNotice}
+          </div>
+        {/if}
+        {#if loadingEvents}
+          <p style="color: var(--text-muted);">{t('app.loading')}</p>
+        {:else if carrierEvents.length === 0}
+          <p class="text-[11px]" style="color: var(--text-muted);">
+            {#if carrierConfigured}
+              No carrier milestones imported yet — click <strong>Sync from Carrier</strong> to fetch and store them in okuri.db.
+            {:else}
+              No carrier milestones stored yet. Add <code>carrier_bridge.providers.{(selected.carrier_guess || 'dhl').toLowerCase()}</code> API credentials in config to import live carrier events into okuri.db.
+            {/if}
+          </p>
+        {:else}
+          <ul class="space-y-1.5">
+            {#each carrierEvents as ev}
+              <li class="rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="flex items-start justify-between gap-2">
+                  <span class="font-semibold">{ev.description || ev.status_code || 'Milestone'}</span>
+                  {#if ev.status_code}
+                    <StatusBadge label={ev.status_code} tone="neutral" />
+                  {/if}
+                </div>
+                <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
+                  {[formatDateTime(ev.event_time), ev.location].filter(Boolean).join(' · ')}
+                </div>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+      </div>
     </div>
   {/if}
 </DetailPane>

@@ -1,0 +1,54 @@
+package carrierbridge
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/otuschhoff/okuri/config"
+)
+
+func TestTrackingClientDHLFedExUPS(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasPrefix(r.URL.Path, "/track/shipments"):
+			_, _ = w.Write([]byte(`{"shipments":[{"events":[{"timestamp":"2026-12-22T14:10:00Z","statusCode":"delivered","description":"Delivered - Signed for by Receiver","location":{"address":{"addressLocality":"Yokohama","countryCode":"JP"}}}]}]}`))
+		case strings.HasSuffix(r.URL.Path, "/oauth/token"):
+			_, _ = w.Write([]byte(`{"access_token":"tok-123"}`))
+		case r.URL.Path == "/track/v1/trackingnumbers":
+			_, _ = w.Write([]byte(`{"output":{"completeTrackResults":[{"trackResults":[{"scanEvents":[{"date":"2026-12-15T18:00:00Z","eventType":"DL","eventDescription":"Delivered","scanLocation":{"city":"Munich","countryCode":"DE"}}]}]}]}}`))
+		case strings.HasPrefix(r.URL.Path, "/api/track/v1/details/"):
+			_, _ = w.Write([]byte(`{"trackResponse":{"shipment":[{"package":[{"activity":[{"date":"20260714","time":"101500","location":{"address":{"city":"London","countryCode":"GB"}},"status":{"code":"D","description":"Delivered"}}]}]}]}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tc := NewTrackingClient(map[string]config.CarrierProviderConfig{
+		"dhl":   {BaseURL: srv.URL, APIKey: "dhl-key"},
+		"fedex": {BaseURL: srv.URL, ClientID: "fx-id", ClientSecret: "fx-sec"},
+		"ups":   {BaseURL: srv.URL, ClientID: "ups-id", ClientSecret: "ups-sec"},
+	})
+	tc.httpClient = srv.Client()
+
+	ctx := context.Background()
+
+	dhlEvents, err := tc.FetchEvents(ctx, "DHL", "7127086735")
+	if err != nil || len(dhlEvents) != 1 || dhlEvents[0].Location != "Yokohama, JP" {
+		t.Fatalf("unexpected DHL events: %+v err=%v", dhlEvents, err)
+	}
+
+	fdxEvents, err := tc.FetchEvents(ctx, "FedEx", "386788142629")
+	if err != nil || len(fdxEvents) != 1 || fdxEvents[0].Location != "Munich, DE" {
+		t.Fatalf("unexpected FedEx events: %+v err=%v", fdxEvents, err)
+	}
+
+	upsEvents, err := tc.FetchEvents(ctx, "UPS", "1Z999AA10123456784")
+	if err != nil || len(upsEvents) != 1 || upsEvents[0].EventTime != "2026-07-14T10:15:00Z" || upsEvents[0].Location != "London, GB" {
+		t.Fatalf("unexpected UPS events: %+v err=%v", upsEvents, err)
+	}
+}

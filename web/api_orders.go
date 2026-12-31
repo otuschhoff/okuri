@@ -2,17 +2,28 @@ package web
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/otuschhoff/okuri/auth"
+	"github.com/otuschhoff/okuri/carrierbridge"
+	v2 "github.com/otuschhoff/okuri/v2"
 )
 
 func (s *Server) registerOrderRoutes(mux *http.ServeMux) {
-	mux.Handle("GET /api/carrier-orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCarrierOrders)))
-	mux.Handle("GET /api/tracking-ids", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListTrackingIDs)))
-	mux.Handle("GET /api/customer-orders", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCustomerOrdersTable)))
-	mux.Handle("GET /api/customer-orders/{order}/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListConsignmentsByCustomerOrder)))
+	viewerRoutes := map[string]http.HandlerFunc{
+		"GET /api/carrier-orders":                       s.handleListCarrierOrders,
+		"GET /api/tracking-ids":                         s.handleListTrackingIDs,
+		"GET /api/tracking-ids/{id}/events":             s.handleListTrackingEvents,
+		"GET /api/customer-orders":                      s.handleListCustomerOrdersTable,
+		"GET /api/customer-orders/{order}/consignments": s.handleListConsignmentsByCustomerOrder,
+	}
+	for pattern, h := range viewerRoutes {
+		mux.Handle(pattern, s.guard(auth.RoleViewer, h))
+	}
+	mux.Handle("POST /api/tracking-ids/{id}/sync", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleSyncTrackingEvents)))
 }
 
 func serveV2PagedList[T any](
@@ -69,4 +80,77 @@ func (s *Server) handleListConsignmentsByCustomerOrder(w http.ResponseWriter, r 
 		return
 	}
 	writeJSON(w, http.StatusOK, list)
+}
+
+func (s *Server) handleListTrackingEvents(w http.ResponseWriter, r *http.Request) {
+	trackingID := r.PathValue("id")
+	carrier := v2.GuessCarrier(trackingID)
+	tc := carrierbridge.NewTrackingClient(s.deps.Config.CarrierBridge.Providers)
+	var events []v2.TrackingEventRow
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		if list, err := s.deps.V2Store.ListTrackingEvents(r.Context(), trackingID); err == nil {
+			events = list
+		}
+	}
+	if events == nil {
+		events = []v2.TrackingEventRow{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tracking_id":        trackingID,
+		"carrier":            carrier,
+		"carrier_configured": tc.HasProvider(carrier),
+		"events":             events,
+	})
+}
+
+func (s *Server) handleSyncTrackingEvents(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil || !s.deps.V2Store.Ready(r.Context()) {
+		writeJSONError(w, http.StatusServiceUnavailable, "native store not initialized")
+		return
+	}
+	trackingID := r.PathValue("id")
+	carrier := r.URL.Query().Get("carrier")
+	if carrier == "" {
+		carrier = v2.GuessCarrier(trackingID)
+	}
+	tc := carrierbridge.NewTrackingClient(s.deps.Config.CarrierBridge.Providers)
+	fetched, err := tc.FetchEvents(r.Context(), carrier, trackingID)
+	if err != nil {
+		if errors.Is(err, carrierbridge.ErrTrackingNotConfigured) {
+			writeJSONError(w, http.StatusPreconditionFailed, err.Error())
+			return
+		}
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	nowISO := time.Now().UTC().Format(time.RFC3339)
+	rows := make([]v2.TrackingEventRow, 0, len(fetched))
+	for _, ev := range fetched {
+		rows = append(rows, v2.TrackingEventRow{
+			TrackingID:  ev.TrackingID,
+			Carrier:     ev.Carrier,
+			EventTime:   ev.EventTime,
+			StatusCode:  ev.StatusCode,
+			Description: ev.Description,
+			Location:    ev.Location,
+			Source:      ev.Source,
+			FetchedAt:   nowISO,
+		})
+	}
+	inserted, err := s.deps.V2Store.UpsertTrackingEvents(r.Context(), rows)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	events, err := s.deps.V2Store.ListTrackingEvents(r.Context(), trackingID)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"tracking_id": trackingID,
+		"carrier":     carrier,
+		"inserted":    inserted,
+		"events":      events,
+	})
 }

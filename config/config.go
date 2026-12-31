@@ -183,16 +183,30 @@ type SPNEGOConfig struct {
 	AdminGroups      []string `yaml:"admin_groups"`
 }
 
-// CarrierBridgeConfig configures Mode A (SOAP 1.1) or Mode B (native REST) carrier integration.
+// CarrierProviderConfig holds REST/OAuth2 credentials or env-var names for a native carrier API
+// (DHL, FedEx, UPS) used for Mode B shipping and native tracking event sync.
+type CarrierProviderConfig struct {
+	BaseURL         string `yaml:"base_url"`
+	TokenURL        string `yaml:"token_url"`
+	APIKey          string `yaml:"api_key"`
+	APIKeyEnv       string `yaml:"api_key_env"`
+	ClientID        string `yaml:"client_id"`
+	ClientIDEnv     string `yaml:"client_id_env"`
+	ClientSecret    string `yaml:"client_secret"`
+	ClientSecretEnv string `yaml:"client_secret_env"`
+}
+
+// CarrierBridgeConfig configures Mode A SOAP and/or Mode B native carrier integrations.
 type CarrierBridgeConfig struct {
-	Mode          CarrierMode   `yaml:"mode"`
-	Workers       int           `yaml:"workers"`
-	QueueSize     int           `yaml:"queue_size"`
-	Timeout       time.Duration `yaml:"timeout"`
-	SOAPEndpoint  string        `yaml:"soap_endpoint"`
-	ArchiveDir    string        `yaml:"archive_dir"`
-	PDFRootDir    string        `yaml:"pdf_root_dir"`
-	EnabledNative []string      `yaml:"enabled_native"`
+	Mode          CarrierMode                      `yaml:"mode"`
+	Workers       int                              `yaml:"workers"`
+	QueueSize     int                              `yaml:"queue_size"`
+	Timeout       time.Duration                    `yaml:"timeout"`
+	SOAPEndpoint  string                           `yaml:"soap_endpoint"`
+	ArchiveDir    string                           `yaml:"archive_dir"`
+	PDFRootDir    string                           `yaml:"pdf_root_dir"`
+	EnabledNative []string                         `yaml:"enabled_native"`
+	Providers     map[string]CarrierProviderConfig `yaml:"providers"`
 }
 
 // InfluxDBConfig configures an optional InfluxDB v2 Line Protocol HTTP sender

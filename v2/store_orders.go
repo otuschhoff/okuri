@@ -373,6 +373,84 @@ func (s *Store) ListConsignmentsByCustomerOrder(ctx context.Context, orderNumber
 	return scanConsignmentRows(rows)
 }
 
+// TrackingEventRow represents a cached carrier tracking milestone stored in okuri.db.
+type TrackingEventRow struct {
+	ID          int64  `json:"id"`
+	TrackingID  string `json:"tracking_id"`
+	Carrier     string `json:"carrier"`
+	EventTime   string `json:"event_time"`
+	StatusCode  string `json:"status_code"`
+	Description string `json:"description"`
+	Location    string `json:"location"`
+	Source      string `json:"source"`
+	FetchedAt   string `json:"fetched_at"`
+}
+
+// ListTrackingEvents returns persisted carrier tracking milestones for trackingID newest first.
+func (s *Store) ListTrackingEvents(ctx context.Context, trackingID string) ([]TrackingEventRow, error) {
+	id := strings.TrimSpace(trackingID)
+	if id == "" {
+		return []TrackingEventRow{}, nil
+	}
+	rows, err := s.h.Reader().QueryContext(ctx, `
+		SELECT id, tracking_id, carrier, event_time, status_code, description, location, source, fetched_at
+		FROM tracking_events
+		WHERE tracking_id = ?1 COLLATE NOCASE
+		ORDER BY event_time DESC, id DESC`,
+		id,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list tracking events: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]TrackingEventRow, 0)
+	for rows.Next() {
+		var ev TrackingEventRow
+		if scanErr := rows.Scan(
+			&ev.ID, &ev.TrackingID, &ev.Carrier, &ev.EventTime,
+			&ev.StatusCode, &ev.Description, &ev.Location, &ev.Source, &ev.FetchedAt,
+		); scanErr != nil {
+			return nil, fmt.Errorf("scan tracking event: %w", scanErr)
+		}
+		out = append(out, ev)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate tracking events: %w", rErr)
+	}
+	return out, nil
+}
+
+// UpsertTrackingEvents idempotently stores carrier tracking milestones into tracking_events.
+func (s *Store) UpsertTrackingEvents(ctx context.Context, events []TrackingEventRow) (int64, error) {
+	if len(events) == 0 {
+		return 0, nil
+	}
+	var inserted int64
+	for _, ev := range events {
+		res, err := s.h.Writer().ExecContext(ctx, `
+			INSERT OR IGNORE INTO tracking_events
+				(tracking_id, carrier, event_time, status_code, description, location, source, fetched_at)
+			VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+			strings.TrimSpace(ev.TrackingID),
+			strings.TrimSpace(ev.Carrier),
+			strings.TrimSpace(ev.EventTime),
+			strings.TrimSpace(ev.StatusCode),
+			strings.TrimSpace(ev.Description),
+			strings.TrimSpace(ev.Location),
+			strings.TrimSpace(ev.Source),
+			strings.TrimSpace(ev.FetchedAt),
+		)
+		if err != nil {
+			return inserted, fmt.Errorf("upsert tracking event: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			inserted += n
+		}
+	}
+	return inserted, nil
+}
+
 func buildCustomerOrderTableFilter(search string, excludeCompanies []string) (string, []any) {
 	var args []any
 	var conds []string

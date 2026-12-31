@@ -196,6 +196,20 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 		`CREATE INDEX IF NOT EXISTS idx_customer_orders_consignment ON customer_orders(consignment_id)`,
 		`CREATE INDEX IF NOT EXISTS idx_customer_orders_customer ON customer_orders(customer_id)`,
 
+		`CREATE TABLE IF NOT EXISTS tracking_events (
+			id INTEGER PRIMARY KEY,
+			tracking_id TEXT NOT NULL,
+			carrier TEXT NOT NULL DEFAULT '',
+			event_time TEXT NOT NULL DEFAULT '',
+			status_code TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			location TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL DEFAULT 'carrier_api',
+			fetched_at TEXT NOT NULL DEFAULT '',
+			UNIQUE(tracking_id, event_time, status_code, description)
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_tracking_events_id ON tracking_events(tracking_id, event_time DESC)`,
+
 		`CREATE TABLE IF NOT EXISTS parts (
 			id INTEGER PRIMARY KEY,
 			company_code TEXT NOT NULL DEFAULT '',
