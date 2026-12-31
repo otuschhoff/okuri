@@ -1,26 +1,38 @@
 {{define "document"}}
-<div class="header">
-  <div class="doc-title">Consignment Manifest</div>
-  <div class="doc-subtitle">Company {{.Source.Company}} | Generated {{.Source.GeneratedDate}} | Total Consignments: {{.Source.Count}}</div>
-</div>
+<table class="doc-meta">
+  <tbody>
+    <tr>
+      <td class="doc-meta-title">CONSIGNMENT MANIFEST:</td>
+      <td>{{.Source.Company}}</td>
+    </tr>
+    <tr>
+      <td class="doc-meta-label">Date:</td>
+      <td>{{.Source.GeneratedDate}}</td>
+    </tr>
+    <tr>
+      <td class="doc-meta-label">Consignments:</td>
+      <td>{{.Source.Count}}</td>
+    </tr>
+  </tbody>
+</table>
 
-<table>
+<table class="items-table">
   <thead>
     <tr>
-      <th class="num w-xs">ID</th>
-      <th class="num w-sm">Number</th>
-      <th class="nowrap w-md">Date</th>
-      <th class="nowrap w-md">State</th>
-      <th class="nowrap w-md">Destination</th>
-      <th class="nowrap">Customer VAT</th>
+      <th class="w-xs">ID</th>
+      <th class="w-sm">Number</th>
+      <th class="w-md">Date</th>
+      <th class="w-md">State</th>
+      <th class="w-md">Destination</th>
+      <th>Customer VAT</th>
       <th class="num w-xs">Docs</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Consignments}}
     <tr>
-      <td class="num w-xs">{{.ID}}</td>
-      <td class="num w-sm">{{.ConsignmentNumber}}</td>
+      <td class="nowrap w-xs">{{.ID}}</td>
+      <td class="nowrap w-sm">{{.ConsignmentNumber}}</td>
       <td class="nowrap w-md">{{.ConsignmentDate}}</td>
       <td class="nowrap w-md">{{.State}}</td>
       <td class="nowrap w-md">{{.DestinationCountry}}</td>
@@ -31,4 +43,16 @@
   </tbody>
 </table>
 
+<table class="details-band">
+  <tbody>
+    <tr>
+      <td class="details-label">Company:</td>
+      <td>{{.Source.Company}}</td>
+    </tr>
+    <tr>
+      <td class="details-label">Total Consignments:</td>
+      <td>{{.Source.Count}}</td>
+    </tr>
+  </tbody>
+</table>
 {{end}}

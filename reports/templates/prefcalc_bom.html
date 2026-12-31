@@ -1,13 +1,21 @@
 {{define "document"}}
-<div class="header">
-  <div class="doc-title">Preference BOM Rollup Summary</div>
-  <div class="doc-subtitle">Part {{.Source.PartCode}} (ID {{.Source.PartID}}) | Total BOM Value: {{.Source.TotalValue}}</div>
-</div>
+<table class="doc-meta">
+  <tbody>
+    <tr>
+      <td class="doc-meta-title">PREFERENCE BOM SUMMARY:</td>
+      <td>{{.Source.PartCode}}</td>
+    </tr>
+    <tr>
+      <td class="doc-meta-label">Part ID:</td>
+      <td>{{.Source.PartID}}</td>
+    </tr>
+  </tbody>
+</table>
 
-<table>
+<table class="items-table">
   <thead>
     <tr>
-      <th class="nowrap">Commodity Code</th>
+      <th>Commodity Code</th>
       <th class="num w-md">BOM Lines</th>
       <th class="num w-lg">Total Value</th>
       <th class="num w-md">Share (%)</th>
@@ -25,5 +33,5 @@
   </tbody>
 </table>
 
-<div class="summary">Grand Total: {{.Source.TotalValue}}</div>
+<div class="total-line">GRAND TOTAL: {{.Source.TotalValue}}</div>
 {{end}}

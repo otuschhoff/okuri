@@ -1,37 +1,80 @@
 {{define "document"}}
-<div class="header">
-  <div class="doc-title">Delivery Note</div>
-  <div class="doc-subtitle">Consignment #{{.Source.ConsignmentNumber}} | Company {{.Source.Company}} | Date {{.Source.ConsignmentDate}}</div>
-</div>
+<table class="doc-meta">
+  <tbody>
+    <tr>
+      <td class="doc-meta-title">DELIVERY NOTE:</td>
+      <td>{{.Source.ConsignmentNumber}}</td>
+    </tr>
+    <tr>
+      <td class="doc-meta-label">Date:</td>
+      <td>{{.Source.ConsignmentDate}}</td>
+    </tr>
+    <tr>
+      <td class="doc-meta-label">Company:</td>
+      <td>{{.Source.Company}}</td>
+    </tr>
+  </tbody>
+</table>
 
-<div class="meta-box">
-  <div class="meta-row"><span class="meta-label">Recipient:</span> {{.Source.RecipientName}}</div>
-  <div class="meta-row"><span class="meta-label">Address:</span> {{.Source.RecipientAddress}}</div>
-  <div class="meta-row"><span class="meta-label">Destination Country:</span> {{.Source.DestinationCountry}} | <span class="meta-label">State:</span> {{.Source.State}}</div>
-</div>
-
-<table>
+<table class="addr-grid">
   <thead>
     <tr>
-      <th class="num w-xs">Pos</th>
-      <th class="nowrap w-lg">Part</th>
-      <th class="w-xl">Description</th>
-      <th class="num w-sm">Qty</th>
-      <th class="nowrap w-xs">Unit</th>
-      <th>Serials</th>
+      <th>Shipping Address</th>
+      <th>Delivery Details</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>
+        <div>{{.Source.RecipientName}}</div>
+        <div>{{.Source.RecipientAddress}}</div>
+      </td>
+      <td>
+        <div>Destination: {{.Source.DestinationCountry}}</div>
+        <div>State: {{.Source.State}}</div>
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<table class="items-table">
+  <thead>
+    <tr>
+      <th class="w-xs">Pos.</th>
+      <th class="w-xl">Item</th>
+      <th class="num w-md">Quantity</th>
+      <th>Serial Numbers</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Items}}
     <tr>
-      <td class="num w-xs">{{.ItemNumber}}</td>
-      <td class="nowrap w-lg">{{.Part}}</td>
-      <td class="w-xl">{{.Description}}</td>
-      <td class="num w-sm">{{.Quantity}}</td>
-      <td class="nowrap w-xs">{{.QuantityUnit}}</td>
+      <td class="nowrap w-xs">{{.ItemNumber}}</td>
+      <td class="w-xl">
+        <div>{{.Part}}</div>
+        {{if .Description}}<div class="item-sub">{{.Description}}</div>{{end}}
+      </td>
+      <td class="num w-md">{{.Quantity}}{{if .QuantityUnit}} {{.QuantityUnit}}{{end}}</td>
       <td>{{.Serials}}</td>
     </tr>
     {{end}}
+  </tbody>
+</table>
+
+<table class="details-band">
+  <tbody>
+    <tr>
+      <td class="details-label">Consignment:</td>
+      <td>#{{.Source.ConsignmentNumber}}</td>
+    </tr>
+    <tr>
+      <td class="details-label">Destination Country:</td>
+      <td>{{.Source.DestinationCountry}}</td>
+    </tr>
+    <tr>
+      <td class="details-label">Status:</td>
+      <td>{{.Source.State}}</td>
+    </tr>
   </tbody>
 </table>
 {{end}}
