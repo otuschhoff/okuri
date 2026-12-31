@@ -15,6 +15,7 @@ import (
 	"github.com/otuschhoff/okuri/store"
 )
 
+//nolint:dupl // distinct domain route registration table.
 func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListConsignments)))
 	mux.Handle("POST /api/consignments", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateConsignment)))
