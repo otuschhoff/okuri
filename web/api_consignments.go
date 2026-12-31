@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -137,11 +138,12 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		writeDomainError(w, err)
 		return
 	}
-	docs, err := s.deps.MasterData.ListConsignmentDocuments(r.Context(), c.MainDocumentID)
+	docs, err := s.deps.MasterData.ListConsignmentDocuments(r.Context(), c.ID, c.MainDocumentID)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
+	files, _ := s.deps.MasterData.ListFilesByOwner(r.Context(), c.GUID)
 	docID := c.MainDocumentID
 	if docID <= 0 {
 		docID = c.ID
@@ -159,9 +161,43 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{
 		"consignment": c,
 		"documents":   docs,
+		"files":       files,
 		"items":       items,
 		"packing":     packing,
 	})
+}
+
+func (s *Server) handleDownloadStoredFile(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePositivePathID(w, r, "invalid file id")
+	if !ok {
+		return
+	}
+	name, data, err := s.deps.MasterData.GetFileContent(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if name == "" {
+		name = fmt.Sprintf("attachment-%d.bin", id)
+	}
+	safeName := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == '"' || r == '\\' || r == '/' {
+			return '_'
+		}
+		return r
+	}, name)
+	ct := http.DetectContentType(data)
+	if strings.HasSuffix(strings.ToLower(safeName), ".pdf") {
+		ct = "application/pdf"
+	} else if strings.HasPrefix(ct, "text/html") {
+		ct = "application/octet-stream"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, safeName))
+	w.WriteHeader(http.StatusOK)
+	//nolint:gosec // G705: binary attachment served with non-HTML Content-Type and nosniff.
+	_, _ = w.Write(data)
 }
 
 type transitionRequest struct {

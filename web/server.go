@@ -228,6 +228,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	// Domain REST routes.
 	s.registerConsignmentRoutes(mux)
+	mux.Handle("GET /api/files/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDownloadStoredFile)))
 	s.registerMasterDataRoutes(mux)
 	s.registerAddressLookupRoutes(mux)
 	s.registerCarrierRoutes(mux)

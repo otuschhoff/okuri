@@ -113,11 +113,33 @@ func (s *MasterDataStore) ListPopulatedTables(ctx context.Context, limit int) ([
 
 // ConsignmentDocument describes a referenced dDocument header associated with a consignment.
 type ConsignmentDocument struct {
-	ID           int    `json:"id"`
-	GUID         string `json:"guid"`
-	Company      string `json:"company"`
-	DocumentType string `json:"document_type"`
-	DocNumber    string `json:"doc_number"`
+	ID              int    `json:"id"`
+	GUID            string `json:"guid"`
+	Company         string `json:"company"`
+	DocumentType    string `json:"document_type"`
+	DocNumber       string `json:"doc_number"`
+	DocDate         string `json:"doc_date,omitempty"`
+	OrderNumber     string `json:"order_number,omitempty"`
+	CustomerOrderNr string `json:"customer_order_nr,omitempty"`
+	DeliveryNoteNo  string `json:"delivery_note_number,omitempty"`
+	InvoiceNumber   string `json:"invoice_number,omitempty"`
+	ReferenceNumber string `json:"reference_number,omitempty"`
+	Incoterm        string `json:"incoterm,omitempty"`
+	Currency        string `json:"currency,omitempty"`
+	TotalSum        string `json:"total_sum,omitempty"`
+	GrossWeight     string `json:"gross_weight,omitempty"`
+	Forwarder       string `json:"forwarder,omitempty"`
+	SalesExecutive  string `json:"sales_executive,omitempty"`
+	Printed         bool   `json:"printed,omitempty"`
+}
+
+// StoredFile holds metadata for an archived binary attachment in dFile.
+type StoredFile struct {
+	ID        int    `json:"id"`
+	FileName  string `json:"file_name"`
+	Category  string `json:"category,omitempty"`
+	SizeBytes int64  `json:"size_bytes"`
+	CreatedAt string `json:"created_at,omitempty"`
 }
 
 // ResolveConsignmentRecipient looks up the Delivery ('D') or Invoice ('I') recipient
@@ -182,15 +204,27 @@ func (s *MasterDataStore) queryFirstAddress(ctx context.Context, query string, a
 	return a, true
 }
 
-// ListConsignmentDocuments returns referenced dDocument rows for a consignment's main document ID.
-func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, mainDocumentID int) ([]ConsignmentDocument, error) {
-	if mainDocumentID <= 0 {
+// ListConsignmentDocuments returns referenced dDocument rows for a consignment
+// (matching either its idConsignment or its MainDocumentID) with relevant business metadata.
+func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, consignmentID, mainDocumentID int) ([]ConsignmentDocument, error) {
+	if consignmentID <= 0 && mainDocumentID <= 0 {
 		return []ConsignmentDocument{}, nil
 	}
 	d := s.h.Dialect()
-	query := `SELECT idDocument, xidDocument, sCompany, sDocumentType, sDocNumber
-		FROM dDocument WHERE idDocument = ` + d.Placeholder(1)
-	rows, err := s.h.Reader().QueryContext(ctx, query, mainDocumentID)
+	pb := paramBuilder{dialect: d}
+	var conds []string
+	if mainDocumentID > 0 {
+		conds = append(conds, "idDocument = "+pb.add(mainDocumentID))
+	}
+	if consignmentID > 0 {
+		conds = append(conds, "idConsignment = "+pb.add(consignmentID))
+	}
+	query := `SELECT idDocument, xidDocument, sCompany, sDocumentType, sDocNumber,
+		dDocDate, sOrderNumber, sCustomerOrderNr, sDeliveryNoteNumber, sInvoiceNumber,
+		sReferenceNumber, sIncoterm, sCurrency, fTotalSumFC, fTotalGrossWeight,
+		sForwarder, sSalesExecutive, bPrinted
+		FROM dDocument WHERE ` + strings.Join(conds, " OR ") + ` ORDER BY idDocument ASC`
+	rows, err := s.h.Reader().QueryContext(ctx, query, pb.args...)
 	if err != nil {
 		// Minimal SQLite test schemas without legacy dDocument return an empty slice.
 		return []ConsignmentDocument{}, nil
@@ -200,8 +234,18 @@ func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, mainDocu
 	var out []ConsignmentDocument
 	for rows.Next() {
 		var doc ConsignmentDocument
-		if scanErr := scanNullSafe(rows, &doc.ID, &doc.GUID, &doc.Company, &doc.DocumentType, &doc.DocNumber); scanErr != nil {
+		var docDate time.Time
+		if scanErr := scanNullSafe(
+			rows,
+			&doc.ID, &doc.GUID, &doc.Company, &doc.DocumentType, &doc.DocNumber,
+			&docDate, &doc.OrderNumber, &doc.CustomerOrderNr, &doc.DeliveryNoteNo, &doc.InvoiceNumber,
+			&doc.ReferenceNumber, &doc.Incoterm, &doc.Currency, &doc.TotalSum, &doc.GrossWeight,
+			&doc.Forwarder, &doc.SalesExecutive, &doc.Printed,
+		); scanErr != nil {
 			return nil, fmt.Errorf("scan consignment document: %w", scanErr)
+		}
+		if !docDate.IsZero() {
+			doc.DocDate = docDate.Format(time.DateOnly)
 		}
 		out = append(out, doc)
 	}
@@ -209,6 +253,61 @@ func (s *MasterDataStore) ListConsignmentDocuments(ctx context.Context, mainDocu
 		return nil, fmt.Errorf("iterate consignment documents: %w", rErr)
 	}
 	return out, nil
+}
+
+// ListFilesByOwner returns archived binary file metadata from dFile linked to ownerGUID.
+func (s *MasterDataStore) ListFilesByOwner(ctx context.Context, ownerGUID string) ([]StoredFile, error) {
+	ownerGUID = strings.TrimSpace(ownerGUID)
+	if ownerGUID == "" {
+		return []StoredFile{}, nil
+	}
+	d := s.h.Dialect()
+	lenExpr := "DATALENGTH(iData)"
+	if d == db.DialectSQLite {
+		lenExpr = "LENGTH(iData)"
+	}
+	query := `SELECT idFile, sOriginalFileName, sCategory, COALESCE(` + lenExpr + `, 0), xdInsertTime
+		FROM dFile WHERE xidOwner = ` + d.Placeholder(1) + ` AND ` + lenExpr + ` > 0 ORDER BY idFile DESC`
+	rows, err := s.h.Reader().QueryContext(ctx, query, ownerGUID)
+	if err != nil {
+		return []StoredFile{}, nil
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []StoredFile
+	for rows.Next() {
+		var f StoredFile
+		var createdAt time.Time
+		if scanErr := scanNullSafe(rows, &f.ID, &f.FileName, &f.Category, &f.SizeBytes, &createdAt); scanErr != nil {
+			return nil, fmt.Errorf("scan stored file: %w", scanErr)
+		}
+		if !createdAt.IsZero() {
+			f.CreatedAt = createdAt.Format(time.DateOnly)
+		}
+		out = append(out, f)
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate stored files: %w", rErr)
+	}
+	return out, nil
+}
+
+// GetFileContent fetches a single archived file's filename and binary payload from dFile.
+func (s *MasterDataStore) GetFileContent(ctx context.Context, id int) (string, []byte, error) {
+	if id <= 0 {
+		return "", nil, fmt.Errorf("%w: invalid file id", domain.ErrValidation)
+	}
+	d := s.h.Dialect()
+	query := `SELECT sOriginalFileName, iData FROM dFile WHERE idFile = ` + d.Placeholder(1)
+	var name string
+	var data []byte
+	if err := s.h.Reader().QueryRowContext(ctx, query, id).Scan(&name, &data); err != nil {
+		return "", nil, fmt.Errorf("get file %d: %w", id, mapNotFound(err))
+	}
+	if len(data) == 0 {
+		return "", nil, fmt.Errorf("%w: file %d has no binary content", domain.ErrNotFound, id)
+	}
+	return strings.TrimSpace(name), data, nil
 }
 
 // CreateAddress inserts an address into bAddress.

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { FileText, Paperclip, ExternalLink } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -15,6 +16,64 @@
     company: string;
     document_type: string;
     doc_number: string;
+    doc_date?: string;
+    order_number?: string;
+    customer_order_nr?: string;
+    delivery_note_number?: string;
+    invoice_number?: string;
+    reference_number?: string;
+    incoterm?: string;
+    currency?: string;
+    total_sum?: string;
+    gross_weight?: string;
+    forwarder?: string;
+    sales_executive?: string;
+    printed?: boolean;
+  }
+
+  interface StoredFile {
+    id: number;
+    file_name: string;
+    category?: string;
+    size_bytes: number;
+    created_at?: string;
+  }
+
+  const DOC_TYPE_LABELS: Record<string, string> = {
+    LS: 'Delivery Note',
+    RE: 'Commercial Invoice',
+    RF: 'Proforma Invoice',
+    LL: 'Packing List',
+    KS: 'Consignment Sheet',
+    AB: 'Order Confirmation',
+    LF: 'Delivery Note',
+    LR: 'Return Delivery',
+    ZLF: 'Customs Delivery'
+  };
+
+  function docTypeLabel(code: string | undefined): string {
+    const c = (code ?? '').trim().toUpperCase();
+    return DOC_TYPE_LABELS[c] ? `${DOC_TYPE_LABELS[c]} (${c})` : (c || 'Document');
+  }
+
+  function docPdfPath(consignmentId: number, docType: string | undefined): string {
+    const c = (docType ?? '').trim().toUpperCase();
+    if (c === 'RE' || c === 'RF') return `/api/consignments/${consignmentId}/pdf/commercial_invoice`;
+    if (c === 'LL') return `/api/consignments/${consignmentId}/pdf/packing_list`;
+    if (c === 'KS') return `/api/consignments/${consignmentId}/pdf/consignment_manifest`;
+    return `/api/consignments/${consignmentId}/pdf/delivery_note`;
+  }
+
+  function formatDecimal(raw: string | undefined): string {
+    const n = Number.parseFloat((raw ?? '').trim());
+    if (!Number.isFinite(n) || n === 0) return '';
+    return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
   interface DocumentItem {
@@ -87,6 +146,7 @@
   let activeConsignment = $state<Consignment | null>(null);
   let activeLogs = $state<ConsignmentLog[]>([]);
   let activeDocs = $state<ConsignmentDocument[]>([]);
+  let activeFiles = $state<StoredFile[]>([]);
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
@@ -356,6 +416,7 @@
     activeConsignment = c;
     activeLogs = [];
     activeDocs = [];
+    activeFiles = [];
     activeItems = [];
     activePackingCount = 0;
     try {
@@ -363,6 +424,7 @@
         apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${c.id}`),
         apiRequest<{
           documents: ConsignmentDocument[];
+          files?: StoredFile[];
           items: DocumentItem[];
           packing: unknown[];
         }>(`/api/consignments/${c.id}/documents`)
@@ -370,6 +432,7 @@
       activeConsignment = detail.consignment ?? c;
       activeLogs = detail.logs ?? [];
       activeDocs = docsResp.documents ?? [];
+      activeFiles = docsResp.files ?? [];
       activeItems = docsResp.items ?? [];
       activePackingCount = (docsResp.packing ?? []).length;
     } catch {
@@ -672,20 +735,104 @@
       </div>
 
       <div>
-        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Referenced Documents ({activeDocs.length})</h3>
+        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+          Referenced Documents ({activeDocs.length})
+        </h3>
         {#if activeDocs.length === 0}
-          <p style="color: var(--text-muted);">No linked dDocument headers found.</p>
+          <p style="color: var(--text-muted);">No linked documents found.</p>
         {:else}
-          <ul class="space-y-1.5">
+          <ul class="space-y-2">
             {#each activeDocs as doc}
-              <li class="rounded p-2" style="background: var(--bg-card);">
-                <div class="font-semibold">{doc.document_type || 'Document'} · <span class="font-mono">{doc.doc_number || doc.id}</span></div>
-                <div class="font-mono text-[11px]" style="color: var(--text-muted);">GUID: {doc.guid}</div>
+              <li class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 font-semibold">
+                      <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                      <span>{docTypeLabel(doc.document_type)}</span>
+                      <span class="font-mono">#{doc.doc_number || doc.id}</span>
+                    </div>
+                  </div>
+                  <a
+                    href={docPdfPath(activeConsignment.id, doc.document_type)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                    style="border-color: var(--border-color); background: var(--bg-main);"
+                  >
+                    PDF
+                    <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                  </a>
+                </div>
+                <div class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]" style="color: var(--text-muted);">
+                  {#if doc.doc_date}
+                    <div>Date: <strong style="color: var(--text-main);">{doc.doc_date}</strong></div>
+                  {/if}
+                  {#if doc.incoterm}
+                    <div>Incoterm: <strong style="color: var(--text-main);">{doc.incoterm}</strong></div>
+                  {/if}
+                  {#if doc.order_number}
+                    <div>Order: <strong class="font-mono" style="color: var(--text-main);">{doc.order_number}</strong></div>
+                  {/if}
+                  {#if doc.customer_order_nr}
+                    <div>Customer Ref: <strong class="font-mono" style="color: var(--text-main);">{doc.customer_order_nr}</strong></div>
+                  {/if}
+                  {#if doc.reference_number}
+                    <div>Reference: <strong class="font-mono" style="color: var(--text-main);">{doc.reference_number}</strong></div>
+                  {/if}
+                  {#if doc.invoice_number}
+                    <div>Invoice: <strong class="font-mono" style="color: var(--text-main);">{doc.invoice_number}</strong></div>
+                  {/if}
+                  {#if formatDecimal(doc.total_sum)}
+                    <div>Value: <strong class="font-mono" style="color: var(--text-main);">{formatDecimal(doc.total_sum)} {doc.currency || ''}</strong></div>
+                  {/if}
+                  {#if formatDecimal(doc.gross_weight)}
+                    <div>Gross Weight: <strong class="font-mono" style="color: var(--text-main);">{formatDecimal(doc.gross_weight)} kg</strong></div>
+                  {/if}
+                  {#if doc.forwarder}
+                    <div>Forwarder: <strong style="color: var(--text-main);">{doc.forwarder}</strong></div>
+                  {/if}
+                  {#if doc.sales_executive}
+                    <div>Contact: <strong style="color: var(--text-main);">{doc.sales_executive}</strong></div>
+                  {/if}
+                </div>
               </li>
             {/each}
           </ul>
         {/if}
       </div>
+
+      {#if activeFiles.length > 0}
+        <div>
+          <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Archived Files ({activeFiles.length})
+          </h3>
+          <ul class="space-y-1.5">
+            {#each activeFiles as f}
+              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 truncate font-semibold">
+                    <Paperclip class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                    <span class="truncate" title={f.file_name}>{f.file_name}</span>
+                  </div>
+                  <div class="mt-0.5 text-[11px]" style="color: var(--text-muted);">
+                    {[f.category, formatBytes(f.size_bytes), f.created_at].filter(Boolean).join(' · ')}
+                  </div>
+                </div>
+                <a
+                  href={`/api/files/${f.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                >
+                  Open
+                  <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Document Line Items ({activeItems.length})</h3>
