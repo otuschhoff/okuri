@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { MapPin, ExternalLink } from '@lucide/svelte';
   import { apiRequest, type Consignment } from '../lib/api';
-  import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatState, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import type { GUITablePayload } from '../lib/tblx';
   import DetailPane from '../lib/components/DetailPane.svelte';
@@ -305,6 +306,32 @@
         <div class="mt-1 font-mono text-[11px]" style="color: var(--text-muted);">
           {selectedCustomer.record_count.toLocaleString()} {t('customers.col.records')}
         </div>
+        {#if osmMapUrl(selectedCustomer)}
+          <div class="mt-2.5 flex flex-wrap items-center gap-2">
+            <a
+              href={osmMapUrl(selectedCustomer)}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors hover:opacity-85"
+              style="border-color: var(--border-color); background: var(--bg-main);"
+            >
+              <MapPin class="h-3 w-3" />
+              {t('customers.mapOsm')}
+              <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+            </a>
+            <a
+              href={googleMapsUrl(selectedCustomer)}
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors hover:opacity-85"
+              style="border-color: var(--border-color); background: var(--bg-main);"
+            >
+              <MapPin class="h-3 w-3" />
+              {t('customers.mapGoogle')}
+              <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+            </a>
+          </div>
+        {/if}
       </div>
 
       <div>

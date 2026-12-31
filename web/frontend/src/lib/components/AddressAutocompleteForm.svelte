@@ -1,6 +1,8 @@
 <script lang="ts">
+  import { MapPin, ExternalLink } from '@lucide/svelte';
   import { apiRequest } from '../api';
   import { t } from '../i18n.svelte';
+  import { googleMapsUrl, osmMapUrl } from '../labels';
 
   export interface CustomerAddressFormValue {
     name: string;
@@ -236,6 +238,16 @@
   const providerHint = $derived(
     COUNTRY_OPTIONS.find((c) => c.code === country.toUpperCase())?.hint ?? 'Photon'
   );
+  const previewOsmUrl = $derived(
+    street.trim() || city.trim() || zip.trim()
+      ? osmMapUrl({ street, zip, city, country })
+      : ''
+  );
+  const previewGoogleUrl = $derived(
+    street.trim() || city.trim() || zip.trim()
+      ? googleMapsUrl({ street, zip, city, country })
+      : ''
+  );
 </script>
 
 <form onsubmit={handleSubmit} class="space-y-3 text-xs">
@@ -362,6 +374,33 @@
       </ul>
     {/if}
   </div>
+
+  {#if previewOsmUrl}
+    <div class="flex flex-wrap items-center gap-2 pt-1">
+      <a
+        href={previewOsmUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors hover:opacity-85"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        <MapPin class="h-3 w-3" />
+        {t('customers.mapOsm')}
+        <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+      </a>
+      <a
+        href={previewGoogleUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-semibold transition-colors hover:opacity-85"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        <MapPin class="h-3 w-3" />
+        {t('customers.mapGoogle')}
+        <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+      </a>
+    </div>
+  {/if}
 
   <div class="flex items-center justify-end gap-2 pt-2">
     <button

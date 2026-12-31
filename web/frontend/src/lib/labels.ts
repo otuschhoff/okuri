@@ -56,3 +56,36 @@ export function stateTone(state: string | undefined): 'ok' | 'warn' | 'err' | 'n
   if (s === 'X') return 'err';
   return 'neutral';
 }
+
+export interface MappableAddress {
+  street?: string;
+  zip?: string;
+  city?: string;
+  country?: string;
+}
+
+export function buildAddressQuery(addr: MappableAddress): string {
+  const zipCity = [addr.zip?.trim(), addr.city?.trim()].filter(Boolean).join(' ');
+  const country = addr.country?.trim().toUpperCase();
+  let countryName = country ?? '';
+  if (country && country.length === 2) {
+    const enDisplay = getRegionDisplay('en');
+    try {
+      const resolved = enDisplay?.of(country);
+      if (resolved && resolved !== country) countryName = resolved;
+    } catch {
+      // Keep ISO code.
+    }
+  }
+  return [addr.street?.trim(), zipCity, countryName].filter(Boolean).join(', ');
+}
+
+export function osmMapUrl(addr: MappableAddress): string {
+  const q = buildAddressQuery(addr);
+  return q ? `https://www.openstreetmap.org/search?query=${encodeURIComponent(q)}` : '';
+}
+
+export function googleMapsUrl(addr: MappableAddress): string {
+  const q = buildAddressQuery(addr);
+  return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : '';
+}
