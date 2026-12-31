@@ -3,6 +3,10 @@
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import { formatCountry, formatState } from '../lib/labels';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import PieChart from '../lib/components/PieChart.svelte';
+
+  type ChartMode = 'bars' | 'pie';
+  const CHART_MODE_KEY = 'okuri_dashboard_chart_mode';
 
   interface CountBucket {
     code: string;
@@ -20,8 +24,18 @@
   let stats = $state<DashboardStats | null>(null);
   let carrierEvents = $state<CarrierEvent[]>([]);
   let sseMessages = $state<string[]>([]);
+  let chartMode = $state<ChartMode>('bars');
   let loading = $state(true);
   let error = $state('');
+
+  function setChartMode(mode: ChartMode): void {
+    chartMode = mode;
+    try {
+      localStorage.setItem(CHART_MODE_KEY, mode);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
 
   function pct(count: number, total: number): number {
     if (total <= 0) return 0;
@@ -46,6 +60,14 @@
   }
 
   onMount(() => {
+    try {
+      const saved = localStorage.getItem(CHART_MODE_KEY);
+      if (saved === 'bars' || saved === 'pie') {
+        chartMode = saved;
+      }
+    } catch {
+      // Ignore storage errors.
+    }
     void load();
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/events');
@@ -65,14 +87,39 @@
         Live SQL aggregates across all consignments, carrier dispatch events, and SSE stream.
       </p>
     </div>
-    <button
-      type="button"
-      onclick={load}
-      class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-      style="border-color: var(--border-color); background: var(--bg-card);"
-    >
-      Refresh
-    </button>
+    <div class="flex items-center gap-2">
+      <div
+        class="inline-flex rounded-md border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="group"
+        aria-label="Chart visualization mode"
+      >
+        <button
+          type="button"
+          onclick={() => setChartMode('bars')}
+          class="rounded px-2.5 py-1 transition-colors"
+          style={chartMode === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+        >
+          Bars
+        </button>
+        <button
+          type="button"
+          onclick={() => setChartMode('pie')}
+          class="rounded px-2.5 py-1 transition-colors"
+          style={chartMode === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+        >
+          Pie
+        </button>
+      </div>
+      <button
+        type="button"
+        onclick={load}
+        class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+      >
+        Refresh
+      </button>
+    </div>
   </div>
 
   {#if error}
@@ -98,53 +145,74 @@
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <section class="okuri-surface rounded-xl p-4">
         <h2 class="mb-3 text-sm font-bold">By State</h2>
-        <div class="space-y-2 text-xs">
-          {#each stats.by_state as b}
-            <div>
-              <div class="mb-0.5 flex justify-between">
-                <span>{formatState(b.code)}</span>
-                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+        {#if chartMode === 'pie'}
+          <PieChart
+            total={stats.total_consignments}
+            slices={stats.by_state.map((b) => ({ label: formatState(b.code), value: b.count }))}
+          />
+        {:else}
+          <div class="space-y-2 text-xs">
+            {#each stats.by_state as b}
+              <div>
+                <div class="mb-0.5 flex justify-between">
+                  <span>{formatState(b.code)}</span>
+                  <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+                </div>
+                <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent-strong);"></div>
+                </div>
               </div>
-              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent-strong);"></div>
-              </div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </section>
 
       <section class="okuri-surface rounded-xl p-4">
         <h2 class="mb-3 text-sm font-bold">By Company</h2>
-        <div class="space-y-2 text-xs">
-          {#each stats.by_company as b}
-            <div>
-              <div class="mb-0.5 flex justify-between gap-2">
-                <span class="truncate">{b.name ? `${b.name} (${b.code})` : b.code}</span>
-                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+        {#if chartMode === 'pie'}
+          <PieChart
+            total={stats.total_consignments}
+            slices={stats.by_company.map((b) => ({ label: b.name ? `${b.name} (${b.code})` : b.code, value: b.count }))}
+          />
+        {:else}
+          <div class="space-y-2 text-xs">
+            {#each stats.by_company as b}
+              <div>
+                <div class="mb-0.5 flex justify-between gap-2">
+                  <span class="truncate">{b.name ? `${b.name} (${b.code})` : b.code}</span>
+                  <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+                </div>
+                <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent);"></div>
+                </div>
               </div>
-              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent);"></div>
-              </div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </section>
 
       <section class="okuri-surface rounded-xl p-4">
         <h2 class="mb-3 text-sm font-bold">Top Destinations</h2>
-        <div class="space-y-2 text-xs">
-          {#each stats.by_country.slice(0, 8) as b}
-            <div>
-              <div class="mb-0.5 flex justify-between gap-2">
-                <span class="truncate">{formatCountry(b.code)}</span>
-                <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+        {#if chartMode === 'pie'}
+          <PieChart
+            total={stats.total_consignments}
+            slices={stats.by_country.slice(0, 8).map((b) => ({ label: formatCountry(b.code), value: b.count }))}
+          />
+        {:else}
+          <div class="space-y-2 text-xs">
+            {#each stats.by_country.slice(0, 8) as b}
+              <div>
+                <div class="mb-0.5 flex justify-between gap-2">
+                  <span class="truncate">{formatCountry(b.code)}</span>
+                  <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
+                </div>
+                <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--status-ok-fg);"></div>
+                </div>
               </div>
-              <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--status-ok-fg);"></div>
-              </div>
-            </div>
-          {/each}
-        </div>
+            {/each}
+          </div>
+        {/if}
       </section>
     </div>
   {/if}
