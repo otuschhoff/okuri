@@ -2,6 +2,7 @@
   import { untrack } from 'svelte';
   import { type GUIAlign, type GUITablePayload, type GUITone } from '../tblx';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
+  import { formatTableCell } from '../labels';
   import { downloadCSV, downloadJSON } from '../export';
   import StatusBadge from './StatusBadge.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
@@ -431,7 +432,7 @@
                 {:else if cellLink(rowIdx, item.origIdx)}
                   <a href={cellLink(rowIdx, item.origIdx)} class="underline" style="color: var(--accent);">{payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}</a>
                 {:else}
-                  {payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
+                  {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
                 {/if}
               </td>
             {/each}

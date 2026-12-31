@@ -89,3 +89,69 @@ export function googleMapsUrl(addr: MappableAddress): string {
   const q = buildAddressQuery(addr);
   return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : '';
 }
+
+const NUMERIC_TEXT_RE = /^-?\d+(?:\.\d+)?$/;
+const MONEY_COL_RE = /(?:^|[_\s])(price|unit_?price|cost|total_?sum|total_?value|total_?amount|amount|fee|rebate|freight|charge|duty|value)(?:$|[_\s])/i;
+
+/**
+ * Formats a general numeric value (quantity, weight, percentage, index) showing
+ * only as many decimal places as required (stripping trailing zeros).
+ */
+export function formatNumber(raw: string | number | undefined, maxFractionDigits = 4): string {
+  if (raw === undefined || raw === null) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  const n = typeof raw === 'number' ? raw : Number.parseFloat(str);
+  if (!Number.isFinite(n)) return str;
+  return new Intl.NumberFormat(intlLocale(), {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxFractionDigits
+  }).format(n);
+}
+
+/**
+ * Formats a currency / money / cost value using proper accounting formatting
+ * (fixed minor units: 2 decimals for EUR/USD/GBP/CHF/RON, 0 for JPY/KRW, with grouping).
+ */
+export function formatMoney(raw: string | number | undefined, currency?: string): string {
+  if (raw === undefined || raw === null) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  const n = typeof raw === 'number' ? raw : Number.parseFloat(str);
+  if (!Number.isFinite(n)) return str;
+  const iso = (currency ?? '').trim().toUpperCase();
+  if (iso.length === 3 && /^[A-Z]{3}$/.test(iso)) {
+    try {
+      return new Intl.NumberFormat(intlLocale(), {
+        style: 'currency',
+        currency: iso
+      }).format(n);
+    } catch {
+      // Fall back to fixed 2-decimal accounting format + code.
+    }
+  }
+  const formatted = new Intl.NumberFormat(intlLocale(), {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(n);
+  return iso ? `${formatted} ${iso}` : formatted;
+}
+
+export function isMoneyColumn(key: string, header: string): boolean {
+  const combined = `${key} ${header}`;
+  if (/value_?(from|to)/i.test(combined)) return false;
+  return MONEY_COL_RE.test(combined);
+}
+
+export function formatTableCell(raw: string, kind: string | undefined, key: string, header: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '—') return raw;
+  if (!NUMERIC_TEXT_RE.test(trimmed)) return raw;
+  if (isMoneyColumn(key, header)) {
+    return formatMoney(trimmed);
+  }
+  if (kind === 'number' || kind === 'percent' || trimmed.includes('.')) {
+    return formatNumber(trimmed);
+  }
+  return raw;
+}

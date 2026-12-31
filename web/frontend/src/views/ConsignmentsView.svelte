@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { FileText, Paperclip, ExternalLink } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
-  import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
@@ -71,24 +71,15 @@
     return `/api/consignments/${consignmentId}/pdf/delivery_note`;
   }
 
-  function formatDecimal(raw: string | undefined): string {
+  function hasNonZeroNumber(raw: string | undefined): boolean {
     const n = Number.parseFloat((raw ?? '').trim());
-    if (!Number.isFinite(n) || n === 0) return '';
-    return n.toLocaleString(undefined, { maximumFractionDigits: 2 });
-  }
-
-  function formatQuantity(raw: string | undefined): string {
-    const trimmed = (raw ?? '').trim();
-    if (!trimmed) return '—';
-    const n = Number.parseFloat(trimmed);
-    if (!Number.isFinite(n)) return trimmed;
-    return n.toLocaleString(undefined, { maximumFractionDigits: 4 });
+    return Number.isFinite(n) && n !== 0;
   }
 
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+    if (bytes < 1024 * 1024) return `${formatNumber(bytes / 1024, 1)} KB`;
+    return `${formatNumber(bytes / (1024 * 1024), 1)} MB`;
   }
 
   interface DocumentItem {
@@ -847,11 +838,11 @@
                   {#if doc.invoice_number}
                     <div>Invoice: <strong class="font-mono" style="color: var(--text-main);">{doc.invoice_number}</strong></div>
                   {/if}
-                  {#if formatDecimal(doc.total_sum)}
-                    <div>Value: <strong class="font-mono" style="color: var(--text-main);">{formatDecimal(doc.total_sum)} {doc.currency || ''}</strong></div>
+                  {#if hasNonZeroNumber(doc.total_sum)}
+                    <div>Value: <strong class="font-mono" style="color: var(--text-main);">{formatMoney(doc.total_sum, doc.currency)}</strong></div>
                   {/if}
-                  {#if formatDecimal(doc.gross_weight)}
-                    <div>Gross Weight: <strong class="font-mono" style="color: var(--text-main);">{formatDecimal(doc.gross_weight)} kg</strong></div>
+                  {#if hasNonZeroNumber(doc.gross_weight)}
+                    <div>Gross Weight: <strong class="font-mono" style="color: var(--text-main);">{formatNumber(doc.gross_weight, 3)} kg</strong></div>
                   {/if}
                   {#if doc.forwarder}
                     <div>Forwarder: <strong style="color: var(--text-main);">{doc.forwarder}</strong></div>
@@ -918,7 +909,7 @@
                 {#each activeItems as it, idx}
                   <tr class="border-b last:border-b-0" style="border-color: var(--border-color);">
                     <td class="whitespace-nowrap px-2.5 py-1.5 font-mono text-[11px]" style="color: var(--text-muted);">
-                      {formatQuantity(it.item_number) !== '—' ? formatQuantity(it.item_number) : idx + 1}
+                      {formatNumber(it.item_number) || idx + 1}
                     </td>
                     <td class="whitespace-nowrap px-2.5 py-1.5 font-mono font-semibold">
                       {it.part || `Item #${it.id}`}
@@ -927,7 +918,7 @@
                       {[it.description1, it.description2].filter(Boolean).join(' · ') || '—'}
                     </td>
                     <td class="whitespace-nowrap px-2.5 py-1.5 text-right font-mono font-semibold">
-                      {formatQuantity(it.quantity)}{it.quantity_unit ? ` ${it.quantity_unit}` : ''}
+                      {formatNumber(it.quantity) || '—'}{it.quantity_unit ? ` ${it.quantity_unit}` : ''}
                     </td>
                   </tr>
                 {/each}

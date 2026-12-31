@@ -260,7 +260,7 @@ func BuildPackingListPayload(
 			"PackingCode":  n.PackingCode,
 			keyDescription: n.Description,
 			"Count":        n.Count,
-			"GrossWeight":  n.GrossWeight.String(),
+			"GrossWeight":  formatCleanDecimal(n.GrossWeight),
 			"Tracking":     strings.Join(trackParts, ", "),
 		})
 	}
@@ -271,7 +271,7 @@ func BuildPackingListPayload(
 		keyDestinationCountry: c.DestinationCountry,
 		"PackageCount":        len(nodes),
 		"Packages":            rows,
-		"TotalGrossWeight":    totalWeight.String(),
+		"TotalGrossWeight":    formatCleanDecimal(totalWeight),
 	}, nil
 }
 
@@ -309,8 +309,8 @@ func BuildCommercialInvoicePayload(
 			keyDescription:  l.Description,
 			"CommodityCode": l.CommodityCode,
 			"Quantity":      formatCleanDecimal(l.Quantity),
-			"UnitPrice":     l.UnitPrice.String(),
-			"LineTotal":     lt.String(),
+			"UnitPrice":     formatAccountingMoney(l.UnitPrice),
+			"LineTotal":     formatAccountingMoney(lt),
 		})
 	}
 	return map[string]any{
@@ -323,7 +323,7 @@ func BuildCommercialInvoicePayload(
 		"TradeCountry":       c.TradeCountry,
 		"Currency":           currency,
 		"Lines":              rows,
-		"TotalAmount":        grandTotal.String(),
+		"TotalAmount":        formatAccountingMoney(grandTotal),
 	}, nil
 }
 
@@ -356,14 +356,14 @@ func BuildPrefCalcBOMPayload(rollup domain.OriginRollup) map[string]any {
 		groups = append(groups, map[string]any{
 			"CommodityCode": g.CommodityCode,
 			"LineCount":     g.LineCount,
-			"TotalValue":    g.TotalValue.String(),
-			"SharePercent":  g.SharePercent.String(),
+			"TotalValue":    formatAccountingMoney(g.TotalValue),
+			"SharePercent":  formatCleanDecimal(g.SharePercent),
 		})
 	}
 	return map[string]any{
 		"PartID":     rollup.PartID,
 		"PartCode":   rollup.PartCode,
-		"TotalValue": rollup.TotalValue.String(),
+		"TotalValue": formatAccountingMoney(rollup.TotalValue),
 		"Groups":     groups,
 	}
 }
@@ -398,6 +398,53 @@ func formatCleanDecimal(d domain.Decimal) string {
 		s = strings.TrimRight(s, ".")
 	}
 	return s
+}
+
+// formatAccountingMoney formats monetary amounts with fixed 2-decimal accounting
+// precision and thousands separators (e.g. "1,250.00", "-42.50").
+func formatAccountingMoney(d domain.Decimal) string {
+	const (
+		moneyDecimals  = 2
+		thousandsGroup = 3
+	)
+	s := d.String()
+	neg := strings.HasPrefix(s, "-")
+	if neg {
+		s = s[1:]
+	}
+	intPart, fracPart, hasDot := strings.Cut(s, ".")
+	if intPart == "" {
+		intPart = "0"
+	}
+	switch {
+	case !hasDot:
+		fracPart = "00"
+	case len(fracPart) == 1:
+		fracPart += "0"
+	case len(fracPart) > moneyDecimals:
+		fracPart = fracPart[:moneyDecimals]
+	}
+
+	var b strings.Builder
+	if neg {
+		b.WriteByte('-')
+	}
+	rem := len(intPart) % thousandsGroup
+	if rem > 0 {
+		b.WriteString(intPart[:rem])
+		if len(intPart) > rem {
+			b.WriteByte(',')
+		}
+	}
+	for i := rem; i < len(intPart); i += thousandsGroup {
+		if i > rem {
+			b.WriteByte(',')
+		}
+		b.WriteString(intPart[i : i+thousandsGroup])
+	}
+	b.WriteByte('.')
+	b.WriteString(fracPart)
+	return b.String()
 }
 
 func formatAddressLine(a domain.Address) string {
