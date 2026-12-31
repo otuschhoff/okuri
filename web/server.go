@@ -31,6 +31,7 @@ import (
 	"github.com/otuschhoff/okuri/reports"
 	"github.com/otuschhoff/okuri/search"
 	"github.com/otuschhoff/okuri/store"
+	v2 "github.com/otuschhoff/okuri/v2"
 )
 
 const (
@@ -63,6 +64,8 @@ type Dependencies struct {
 	IPPClient       *reports.IPPClient
 	Syncer          *migrate.Syncer
 	Search          *search.Index
+	V2Store         *v2.Store
+	V2Projector     *v2.Projector
 	Scheduler       *jobs.Scheduler
 	Sessions        *auth.SessionStore
 	OIDC            *auth.OIDCHandler
@@ -217,6 +220,8 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("GET /api/me", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleMe)))
 	mux.Handle("GET /api/settings", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PUT /api/settings/read-only", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetReadOnly)))
+	mux.Handle("GET /api/v2/status", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleV2Status)))
+	mux.Handle("POST /api/v2/project", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleV2Project)))
 	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
 
 	// Domain REST routes.
@@ -363,6 +368,27 @@ func (s *Server) handleSetReadOnly(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 	s.handleGetSettings(w, r)
+}
+
+func (s *Server) handleV2Status(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Store == nil {
+		writeJSON(w, http.StatusOK, v2.ProjectionStats{Ready: false})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.deps.V2Store.Status(r.Context()))
+}
+
+func (s *Server) handleV2Project(w http.ResponseWriter, r *http.Request) {
+	if s.deps.V2Projector == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "v2 database projector is not configured")
+		return
+	}
+	stats, err := s.deps.V2Projector.Project(r.Context())
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

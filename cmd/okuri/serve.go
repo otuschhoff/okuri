@@ -25,6 +25,7 @@ import (
 	"github.com/otuschhoff/okuri/search"
 	"github.com/otuschhoff/okuri/store"
 	"github.com/otuschhoff/okuri/telemetry"
+	v2 "github.com/otuschhoff/okuri/v2"
 	"github.com/otuschhoff/okuri/web"
 )
 
@@ -107,6 +108,12 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return err
 	}
 
+	v2Store, v2Projector, closeV2, err := initV2Database(ctx, cfg.Storage.SQLite, primary, sched, logger)
+	if err != nil {
+		return err
+	}
+	defer closeV2()
+
 	sseHub := web.NewSSEHub(defaultSSEClients, defaultSSEBuffer)
 	carrier := buildCarrierBridge(ctx, cfg.CarrierBridge, sseHub, logger)
 	defer carrier.stop()
@@ -120,6 +127,8 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		PDFRenderer:     reports.NewPDFRenderer(reports.PDFRendererOptions{}),
 		Syncer:          syncer,
 		Search:          searchIdx,
+		V2Store:         v2Store,
+		V2Projector:     v2Projector,
 		Scheduler:       sched,
 		Sessions:        sessions,
 		OIDC:            oidcHandler,
@@ -129,6 +138,23 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Logger:          logger,
 	})
 
+	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, logger)
+	defer stopWorkers()
+
+	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
+	if err := srv.ListenAndServe(ctx); err != nil {
+		return fmt.Errorf("serve http: %w", err)
+	}
+	return nil
+}
+
+func startBackgroundWorkers(
+	ctx context.Context,
+	sched *jobs.Scheduler,
+	v2Projector *v2.Projector,
+	searchIdx *search.Index,
+	logger *slog.Logger,
+) func() {
 	schedCtx, cancelSched := context.WithCancel(ctx)
 	schedDone := make(chan struct{})
 	go func() {
@@ -138,6 +164,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 				logger.ErrorContext(schedCtx, "background startup goroutine panic recovered", "panic", rec, "stack", string(debug.Stack()))
 			}
 		}()
+		if v2Projector != nil {
+			if _, pErr := v2Projector.Project(schedCtx); pErr != nil && schedCtx.Err() == nil {
+				logger.WarnContext(schedCtx, "initial v2 projection failed", "error", pErr.Error())
+			}
+		}
 		if searchIdx != nil {
 			if _, rErr := searchIdx.Rebuild(schedCtx); rErr != nil && schedCtx.Err() == nil {
 				logger.WarnContext(schedCtx, "initial fts5 search build failed", "error", rErr.Error())
@@ -145,17 +176,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		}
 		sched.Start(schedCtx)
 	}()
-	defer func() {
+	return func() {
 		cancelSched()
 		<-schedDone
 		sched.Wait()
-	}()
-
-	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
-	if err := srv.ListenAndServe(ctx); err != nil {
-		return fmt.Errorf("serve http: %w", err)
 	}
-	return nil
 }
 
 func initAuthHandlers(
@@ -212,6 +237,39 @@ func initAuthHandlers(
 		_ = verifier.Close()
 	}
 	return oidcHandler, auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), cleanup, nil
+}
+
+func initV2Database(
+	ctx context.Context,
+	sqliteCfg config.SQLiteConfig,
+	primary *db.Handle,
+	sched *jobs.Scheduler,
+	logger *slog.Logger,
+) (*v2.Store, *v2.Projector, func(), error) {
+	v2Path := strings.TrimSpace(sqliteCfg.V2Path)
+	if v2Path == "" {
+		return nil, nil, func() {}, nil
+	}
+	v2Cfg := sqliteCfg
+	v2Cfg.Path = v2Path
+	v2Handle, err := db.OpenSQLite(ctx, v2Cfg)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("open v2 sqlite: %w", err)
+	}
+	if sErr := v2.InitSchema(ctx, v2Handle); sErr != nil {
+		_ = v2Handle.Close()
+		return nil, nil, nil, fmt.Errorf("init v2 schema: %w", sErr)
+	}
+	proj, err := v2.NewProjector(primary, v2Handle, logger)
+	if err != nil {
+		_ = v2Handle.Close()
+		return nil, nil, nil, fmt.Errorf("init v2 projector: %w", err)
+	}
+	if rErr := sched.Register(proj.NewRefreshJob(ftsRefreshInterval)); rErr != nil {
+		_ = v2Handle.Close()
+		return nil, nil, nil, fmt.Errorf("register v2 projection job: %w", rErr)
+	}
+	return v2.NewStore(v2Handle), proj, func() { _ = v2Handle.Close() }, nil
 }
 
 func initSearchIndex(

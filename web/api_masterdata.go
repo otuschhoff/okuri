@@ -90,6 +90,15 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		list, err := s.deps.V2Store.ListCustomers(r.Context(), q.Get("q"), limit, offset)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, list)
+		return
+	}
 	list, err := s.deps.MasterData.ListCustomers(r.Context(), q.Get("q"), limit, offset)
 	if err != nil {
 		writeDomainError(w, err)
@@ -101,6 +110,15 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleListCustomerOrders(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		orders, err := s.deps.V2Store.ListCustomerOrders(r.Context(), q.Get("name"), q.Get("city"), q.Get("zip"), limit)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, orders)
+		return
+	}
 	orders, err := s.deps.MasterData.ListCustomerOrders(
 		r.Context(),
 		q.Get("name"),

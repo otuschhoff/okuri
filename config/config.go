@@ -140,9 +140,10 @@ type MSSQLConfig struct {
 	ConnMaxIdleTime        time.Duration `yaml:"conn_max_idle_time"`
 }
 
-// SQLiteConfig configures the local pure-Go SQLite backend.
+// SQLiteConfig configures the local pure-Go SQLite backend (1:1 mirror and optional normalized v2 DB).
 type SQLiteConfig struct {
 	Path         string        `yaml:"path"`
+	V2Path       string        `yaml:"v2_path"`
 	BackupDir    string        `yaml:"backup_dir"`
 	MaxReadConns int           `yaml:"max_read_conns"`
 	BusyTimeout  time.Duration `yaml:"busy_timeout"`
