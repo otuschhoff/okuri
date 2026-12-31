@@ -80,3 +80,28 @@ func TestSyslogSinkRFC5424OverTCPAndSanitization(t *testing.T) {
 		t.Fatal("expected error for unsupported syslog network")
 	}
 }
+
+func TestSyslogSinkCloseAbortsBlockedDialsPromptly(t *testing.T) {
+	t.Parallel()
+
+	// RFC 5737 TEST-NET-1 non-routable address with a 5s dial timeout; Close() must cancel promptly.
+	sink, err := audit.NewSyslogSink(t.Context(), audit.SyslogOptions{
+		Network: "tcp",
+		Address: "192.0.2.1:6514",
+		Timeout: 5 * time.Second,
+	})
+	if err != nil {
+		t.Fatalf("NewSyslogSink: %v", err)
+	}
+	for range 5 {
+		sink.Send(audit.Event{Actor: "alice", Action: "test", Outcome: audit.OutcomeSuccess}, time.Now().UTC())
+	}
+
+	started := time.Now()
+	if closeErr := sink.Close(); closeErr != nil {
+		t.Fatalf("Close: %v", closeErr)
+	}
+	if elapsed := time.Since(started); elapsed > 2*time.Second {
+		t.Fatalf("Close blocked for %s, expected prompt cancellation", elapsed)
+	}
+}

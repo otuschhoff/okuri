@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -132,6 +133,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	schedDone := make(chan struct{})
 	go func() {
 		defer close(schedDone)
+		defer func() {
+			if rec := recover(); rec != nil {
+				logger.ErrorContext(schedCtx, "background startup goroutine panic recovered", "panic", rec, "stack", string(debug.Stack()))
+			}
+		}()
 		if searchIdx != nil {
 			if _, rErr := searchIdx.Rebuild(schedCtx); rErr != nil && schedCtx.Err() == nil {
 				logger.WarnContext(schedCtx, "initial fts5 search build failed", "error", rErr.Error())
@@ -142,6 +148,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	defer func() {
 		cancelSched()
 		<-schedDone
+		sched.Wait()
 	}()
 
 	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))

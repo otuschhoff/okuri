@@ -91,6 +91,9 @@ func (s *InfluxSender) Push(ctx context.Context, points []Point) error {
 	if s == nil || len(points) == 0 {
 		return nil
 	}
+	if ctx == nil {
+		return fmt.Errorf("%w: context is nil", ErrInfluxWrite)
+	}
 	body := EncodeLineProtocol(points)
 	if len(body) == 0 {
 		return nil

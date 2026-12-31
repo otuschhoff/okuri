@@ -18,6 +18,7 @@ import (
 const (
 	syslogBufferSize     = 256
 	defaultSyslogTimeout = 5 * time.Second
+	maxCloseDrainWindow  = 500 * time.Millisecond
 	syslogSeverityInfo   = 6
 	syslogFacilityShift  = 8
 	syslogDefaultLocal0  = 16
@@ -48,11 +49,12 @@ type SyslogSink struct {
 	timeout  time.Duration
 	pid      int
 
-	mu      sync.Mutex
-	closed  bool
-	ch      chan string
-	wg      sync.WaitGroup
-	dropped atomic.Int64
+	mu         sync.Mutex
+	closed     bool
+	ch         chan string
+	stopCancel context.CancelFunc
+	wg         sync.WaitGroup
+	dropped    atomic.Int64
 }
 
 // NewSyslogSink constructs and starts a non-blocking RFC 5424 [SyslogSink].
@@ -89,18 +91,20 @@ func NewSyslogSink(ctx context.Context, opts SyslogOptions) (*SyslogSink, error)
 		facility = syslogDefaultLocal0
 	}
 
+	runCtx, stopCancel := context.WithCancel(context.WithoutCancel(ctx))
 	s := &SyslogSink{
-		network:  network,
-		address:  addr,
-		tag:      tag,
-		hostname: host,
-		facility: facility,
-		timeout:  timeout,
-		pid:      os.Getpid(),
-		ch:       make(chan string, syslogBufferSize),
+		network:    network,
+		address:    addr,
+		tag:        tag,
+		hostname:   host,
+		facility:   facility,
+		timeout:    timeout,
+		pid:        os.Getpid(),
+		ch:         make(chan string, syslogBufferSize),
+		stopCancel: stopCancel,
 	}
 	s.wg.Add(1)
-	go s.run(context.WithoutCancel(ctx))
+	go s.run(runCtx)
 	return s, nil
 }
 
@@ -131,18 +135,29 @@ func (s *SyslogSink) Dropped() int64 {
 	return s.dropped.Load()
 }
 
-// Close drains queued syslog messages and stops the background writer goroutine.
+// Close drains queued syslog messages up to a bounded window, then cancels any
+// blocked dial so shutdown never stalls on an unreachable remote syslog server.
 func (s *SyslogSink) Close() error {
 	if s == nil {
 		return nil
 	}
+	var timer *time.Timer
 	s.mu.Lock()
 	if !s.closed {
 		s.closed = true
 		close(s.ch)
+		if s.stopCancel != nil {
+			timer = time.AfterFunc(min(s.timeout, maxCloseDrainWindow), s.stopCancel)
+		}
 	}
 	s.mu.Unlock()
 	s.wg.Wait()
+	if timer != nil {
+		timer.Stop()
+	}
+	if s.stopCancel != nil {
+		s.stopCancel()
+	}
 	return nil
 }
 
@@ -172,6 +187,9 @@ func (s *SyslogSink) formatRFC5424(ev Event, ts time.Time) string {
 
 func (s *SyslogSink) run(baseCtx context.Context) {
 	defer s.wg.Done()
+	defer func() {
+		_ = recover()
+	}()
 	var conn net.Conn
 	defer func() {
 		if conn != nil {
@@ -180,6 +198,10 @@ func (s *SyslogSink) run(baseCtx context.Context) {
 	}()
 
 	for frame := range s.ch {
+		if baseCtx.Err() != nil {
+			s.dropped.Add(1)
+			continue
+		}
 		if conn == nil {
 			c, err := s.dial(baseCtx)
 			if err != nil {

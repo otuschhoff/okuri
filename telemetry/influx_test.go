@@ -58,4 +58,10 @@ func TestInfluxSenderPushAndLineProtocolEscaping(t *testing.T) {
 	if !strings.Contains(gotBody, `okuri_db,dialect=sqlite,host=node\ 1 healthy=1i,latency_us=450i,note="ok \"quoted\""`) {
 		t.Fatalf("unexpected line protocol payload:\n%s", gotBody)
 	}
+
+	// Proactive nil-context guard must return ErrInfluxWrite without panicking.
+	//nolint:staticcheck // intentionally testing proactive nil-context rejection
+	if nilErr := sender.Push(nil, []telemetry.Point{{Measurement: "m", Fields: map[string]any{"v": 1}, Timestamp: ts}}); nilErr == nil {
+		t.Fatalf("expected error on nil context Push")
+	}
 }
