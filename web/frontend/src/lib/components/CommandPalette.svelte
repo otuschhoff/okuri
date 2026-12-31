@@ -29,8 +29,18 @@
   let hits = $state<SearchHit[]>([]);
   let indexedDocs = $state(0);
   let searching = $state(false);
+  let inputEl = $state<HTMLInputElement | null>(null);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
   let activeAbort: AbortController | null = null;
+
+  $effect(() => {
+    if (open && inputEl) {
+      queueMicrotask(() => {
+        inputEl?.focus();
+        inputEl?.select();
+      });
+    }
+  });
 
   const actions: { id: NavTab; title: string; subtitle: string }[] = [
     { id: 'dashboard', title: 'Dashboard', subtitle: 'KPI overview, stacked timeline, and live SSE stream' },
@@ -124,6 +134,7 @@
       style="background: var(--bg-main); border-color: var(--border-color);"
     >
       <input
+        bind:this={inputEl}
         type="search"
         bind:value={query}
         oninput={() => triggerSearch(query)}
