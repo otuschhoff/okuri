@@ -36,6 +36,7 @@ const (
 	defaultMaxHeaderBytes    = 1 << 20 // 1 MiB
 	maxJSONDecodeBytes       = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
 	jsonKeyStatus            = "status"
+	jsonKeyReadOnly          = "read_only"
 
 	headerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
 )
@@ -275,8 +276,8 @@ func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) handleHealthz(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		jsonKeyStatus: "ok",
-		"read_only":   s.readOnly.Load(),
+		jsonKeyStatus:   "ok",
+		jsonKeyReadOnly: s.readOnly.Load(),
 	})
 }
 
@@ -309,9 +310,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"read_only":    s.readOnly.Load(),
-		"storage_mode": string(s.deps.Config.Storage.Mode),
-		"carrier_mode": string(s.deps.Config.CarrierBridge.Mode),
+		jsonKeyReadOnly: s.readOnly.Load(),
+		"storage_mode":  string(s.deps.Config.Storage.Mode),
+		"carrier_mode":  string(s.deps.Config.CarrierBridge.Mode),
 	})
 }
 
@@ -337,7 +338,7 @@ func (s *Server) handleSetReadOnly(w http.ResponseWriter, r *http.Request) {
 			Role:       string(id.Role),
 			Action:     "settings.read_only",
 			Resource:   "server",
-			ResourceID: "read_only",
+			ResourceID: jsonKeyReadOnly,
 			Outcome:    audit.OutcomeSuccess,
 			Detail:     detail,
 		})
