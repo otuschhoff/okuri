@@ -30,6 +30,7 @@ const (
 	providerJPPostal   = "jp-postal"
 	providerFRBAN      = "ban-fr"
 	providerPostcodes  = "postcodes.io"
+	providerROPostal   = "codul-postal.ro"
 	providerPhoton     = "photon"
 	providerZippopotam = "zippopotam"
 )
@@ -58,12 +59,17 @@ type addressLookupCacheEntry struct {
 }
 
 type addressLookupEndpoints struct {
-	openPLZ    string
-	jpPostal   string
-	frBAN      string
-	postcodes  string
-	photon     string
-	zippopotam string
+	openPLZ      string
+	jpPostal     string
+	frBAN        string
+	postcodes    string
+	roPostal     string
+	nlPDOK       string
+	noKartverket string
+	brViaCEP     string
+	inIndiaPost  string
+	photon       string
+	zippopotam   string
 }
 
 type addressLookupClient struct {
@@ -75,12 +81,17 @@ type addressLookupClient struct {
 
 func defaultAddressLookupEndpoints() addressLookupEndpoints {
 	return addressLookupEndpoints{
-		openPLZ:    "https://openplzapi.org",
-		jpPostal:   "https://jp-postal-code-api.ttskch.com",
-		frBAN:      "https://api-adresse.data.gouv.fr",
-		postcodes:  "https://api.postcodes.io",
-		photon:     "https://photon.komoot.io",
-		zippopotam: "https://api.zippopotam.us",
+		openPLZ:      "https://openplzapi.org",
+		jpPostal:     "https://jp-postal-code-api.ttskch.com",
+		frBAN:        "https://api-adresse.data.gouv.fr",
+		postcodes:    "https://api.postcodes.io",
+		roPostal:     "https://codul-postal.ro",
+		nlPDOK:       "https://api.pdok.nl",
+		noKartverket: "https://ws.geonorge.no",
+		brViaCEP:     "https://viacep.com.br",
+		inIndiaPost:  "https://api.postalpincode.in",
+		photon:       "https://photon.komoot.io",
+		zippopotam:   "https://api.zippopotam.us",
 	}
 }
 
@@ -156,6 +167,16 @@ func (c *addressLookupClient) Lookup(
 		resp, err = c.lookupFranceBAN(ctx, postal, street, freeQuery)
 	case "GB", "UK":
 		resp, err = c.lookupUK(ctx, postal, street, freeQuery)
+	case "RO":
+		resp, err = c.lookupRomania(ctx, postal, street, freeQuery)
+	case "NL":
+		resp, err = c.lookupNetherlandsPDOK(ctx, postal, street, freeQuery)
+	case "NO":
+		resp, err = c.lookupNorwayKartverket(ctx, postal, street, freeQuery)
+	case "BR":
+		resp, err = c.lookupBrazilViaCEP(ctx, postal, street, freeQuery)
+	case "IN":
+		resp, err = c.lookupIndiaPost(ctx, postal, street, freeQuery)
 	default:
 		resp, err = c.lookupGlobal(ctx, country, postal, street, freeQuery)
 	}
@@ -449,6 +470,89 @@ func (c *addressLookupClient) lookupUK(
 		}
 	}
 	return c.lookupPhoton(ctx, "GB", postal, street, freeQuery)
+}
+
+// --- Romania (codul-postal.ro Poșta Română dataset + Photon fallback) ---
+
+type roPostalItem struct {
+	Type      string `json:"type"`
+	Name      string `json:"name"`
+	Sub       string `json:"sub"`
+	CodPostal string `json:"cod_postal"`
+}
+
+func (c *addressLookupClient) lookupRomania(
+	ctx context.Context,
+	postal, street, freeQuery string,
+) (AddressLookupResponse, error) {
+	q := joinNonEmpty(" ", firstNonEmpty(street, freeQuery), postal)
+	if q == "" {
+		return AddressLookupResponse{Provider: providerROPostal}, nil
+	}
+	params := url.Values{}
+	params.Set("q", q)
+	u := fmt.Sprintf("%s/api/search?%s", strings.TrimRight(c.endpoints.roPostal, "/"), params.Encode())
+
+	var items []roPostalItem
+	if err := c.fetchJSON(ctx, u, &items); err == nil && len(items) > 0 {
+		out := make([]AddressSuggestion, 0, len(items))
+		for _, it := range items {
+			st, city, state := parseROItem(it)
+			zip := firstNonEmpty(it.CodPostal, postal)
+			if st == "" && city == "" && zip == "" {
+				continue
+			}
+			out = append(out, AddressSuggestion{
+				Street:  st,
+				Zip:     zip,
+				City:    city,
+				State:   state,
+				Country: "RO",
+				Label:   formatSuggestionLabel(st, zip, city, state),
+			})
+		}
+		if len(out) > 0 {
+			return AddressLookupResponse{Provider: providerROPostal, Suggestions: out}, nil
+		}
+	}
+	return c.lookupPhoton(ctx, "RO", postal, street, freeQuery)
+}
+
+func parseROItem(it roPostalItem) (string, string, string) {
+	var street, city, state string
+	parts := strings.Split(it.Sub, "·")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+
+	if len(parts) > 0 {
+		loc := parts[len(parts)-1]
+		if c, county, ok := strings.Cut(loc, ","); ok {
+			city = strings.TrimSpace(c)
+			state = strings.TrimSpace(county)
+		} else {
+			city = loc
+		}
+	}
+	for _, p := range parts {
+		if strings.HasPrefix(p, "Sector ") && state == "" {
+			state = p
+		}
+	}
+
+	switch it.Type {
+	case "strada":
+		street = strings.TrimSpace(it.Name)
+	case "cod":
+		if len(parts) >= 2 && !strings.HasPrefix(parts[0], "nr.") && !strings.HasPrefix(parts[0], "Sector ") {
+			street = parts[0]
+		}
+	default:
+		if it.Name != "" && it.Name != it.CodPostal {
+			city = firstNonEmpty(city, strings.TrimSpace(it.Name))
+		}
+	}
+	return street, city, state
 }
 
 // --- Global (IT, KR, US, etc. via Photon + Zippopotam fallback) ---

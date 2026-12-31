@@ -36,26 +36,65 @@
   }
 
   const COUNTRY_OPTIONS: Array<{ code: string; label: string; hint: string }> = [
+    // Top customer countries first
     { code: 'DE', label: 'Germany (DE)', hint: 'OpenPLZ' },
-    { code: 'JP', label: 'Japan (JP)', hint: 'JP Postal + Photon' },
-    { code: 'IT', label: 'Italy (IT)', hint: 'Zippopotam + Photon' },
+    { code: 'CH', label: 'Switzerland (CH)', hint: 'OpenPLZ' },
+    { code: 'AT', label: 'Austria (AT)', hint: 'OpenPLZ' },
+    { code: 'US', label: 'United States (US)', hint: 'Zippopotam + Photon' },
     { code: 'FR', label: 'France (FR)', hint: 'BAN FR' },
     { code: 'GB', label: 'United Kingdom (GB)', hint: 'Postcodes.io + Photon' },
+    { code: 'IT', label: 'Italy (IT)', hint: 'Zippopotam + Photon' },
+    { code: 'JP', label: 'Japan (JP)', hint: 'JP Postal + Photon' },
+    { code: 'RO', label: 'Romania (RO)', hint: 'Poșta Română + Photon' },
     { code: 'KR', label: 'South Korea (KR)', hint: 'Photon' },
-    { code: 'AT', label: 'Austria (AT)', hint: 'OpenPLZ' },
-    { code: 'CH', label: 'Switzerland (CH)', hint: 'OpenPLZ' },
-    { code: 'LI', label: 'Liechtenstein (LI)', hint: 'OpenPLZ' },
-    { code: 'NL', label: 'Netherlands (NL)', hint: 'Photon' },
-    { code: 'BE', label: 'Belgium (BE)', hint: 'Photon' },
-    { code: 'ES', label: 'Spain (ES)', hint: 'Photon' },
-    { code: 'PL', label: 'Poland (PL)', hint: 'Photon' },
-    { code: 'CZ', label: 'Czechia (CZ)', hint: 'Photon' },
-    { code: 'SE', label: 'Sweden (SE)', hint: 'Photon' },
-    { code: 'US', label: 'United States (US)', hint: 'Photon' },
+    // All remaining countries present in v2_customers (alphabetical)
+    { code: 'AE', label: 'United Arab Emirates (AE)', hint: 'Photon' },
+    { code: 'AR', label: 'Argentina (AR)', hint: 'Zippopotam + Photon' },
+    { code: 'AU', label: 'Australia (AU)', hint: 'Zippopotam + Photon' },
+    { code: 'BD', label: 'Bangladesh (BD)', hint: 'Zippopotam + Photon' },
+    { code: 'BE', label: 'Belgium (BE)', hint: 'Zippopotam + Photon' },
+    { code: 'BG', label: 'Bulgaria (BG)', hint: 'Zippopotam + Photon' },
+    { code: 'BR', label: 'Brazil (BR)', hint: 'ViaCEP + Photon' },
+    { code: 'CA', label: 'Canada (CA)', hint: 'Zippopotam + Photon' },
     { code: 'CN', label: 'China (CN)', hint: 'Photon' },
-    { code: 'TW', label: 'Taiwan (TW)', hint: 'Photon' },
+    { code: 'CY', label: 'Cyprus (CY)', hint: 'Photon' },
+    { code: 'CZ', label: 'Czechia (CZ)', hint: 'Zippopotam + Photon' },
+    { code: 'DK', label: 'Denmark (DK)', hint: 'Zippopotam + Photon' },
+    { code: 'DZ', label: 'Algeria (DZ)', hint: 'Photon' },
+    { code: 'EE', label: 'Estonia (EE)', hint: 'Photon' },
+    { code: 'ES', label: 'Spain (ES)', hint: 'Zippopotam + Photon' },
+    { code: 'FI', label: 'Finland (FI)', hint: 'Zippopotam + Photon' },
+    { code: 'GT', label: 'Guatemala (GT)', hint: 'Zippopotam + Photon' },
+    { code: 'HK', label: 'Hong Kong (HK)', hint: 'Photon' },
+    { code: 'HR', label: 'Croatia (HR)', hint: 'Zippopotam + Photon' },
+    { code: 'HU', label: 'Hungary (HU)', hint: 'Zippopotam + Photon' },
+    { code: 'IE', label: 'Ireland (IE)', hint: 'Photon' },
+    { code: 'IL', label: 'Israel (IL)', hint: 'Photon' },
+    { code: 'IN', label: 'India (IN)', hint: 'India Post + Photon' },
+    { code: 'IR', label: 'Iran (IR)', hint: 'Photon' },
+    { code: 'KW', label: 'Kuwait (KW)', hint: 'Photon' },
+    { code: 'LI', label: 'Liechtenstein (LI)', hint: 'OpenPLZ' },
+    { code: 'LT', label: 'Lithuania (LT)', hint: 'Zippopotam + Photon' },
+    { code: 'LU', label: 'Luxembourg (LU)', hint: 'Zippopotam + Photon' },
+    { code: 'LV', label: 'Latvia (LV)', hint: 'Photon' },
+    { code: 'MU', label: 'Mauritius (MU)', hint: 'Photon' },
+    { code: 'MX', label: 'Mexico (MX)', hint: 'Zippopotam + Photon' },
+    { code: 'NL', label: 'Netherlands (NL)', hint: 'PDOK BAG + Photon' },
+    { code: 'NO', label: 'Norway (NO)', hint: 'Kartverket + Photon' },
+    { code: 'NZ', label: 'New Zealand (NZ)', hint: 'Zippopotam + Photon' },
+    { code: 'PL', label: 'Poland (PL)', hint: 'Zippopotam + Photon' },
+    { code: 'PT', label: 'Portugal (PT)', hint: 'Zippopotam + Photon' },
+    { code: 'RU', label: 'Russia (RU)', hint: 'Zippopotam + Photon' },
+    { code: 'SA', label: 'Saudi Arabia (SA)', hint: 'Photon' },
+    { code: 'SE', label: 'Sweden (SE)', hint: 'Zippopotam + Photon' },
     { code: 'SG', label: 'Singapore (SG)', hint: 'Photon' },
-    { code: 'IN', label: 'India (IN)', hint: 'Photon' }
+    { code: 'SI', label: 'Slovenia (SI)', hint: 'Zippopotam + Photon' },
+    { code: 'SK', label: 'Slovakia (SK)', hint: 'Zippopotam + Photon' },
+    { code: 'TR', label: 'Türkiye (TR)', hint: 'Zippopotam + Photon' },
+    { code: 'TW', label: 'Taiwan (TW)', hint: 'Photon' },
+    { code: 'UA', label: 'Ukraine (UA)', hint: 'Photon' },
+    { code: 'VN', label: 'Vietnam (VN)', hint: 'Photon' },
+    { code: 'XK', label: 'Kosovo (XK)', hint: 'Photon' }
   ];
 
   const PROVIDER_LABELS: Record<string, string> = {
@@ -63,6 +102,11 @@
     'jp-postal': 'JP Postal',
     'ban-fr': 'BAN FR',
     'postcodes.io': 'Postcodes.io',
+    'codul-postal.ro': 'Poșta Română',
+    'pdok-nl': 'PDOK BAG',
+    'kartverket-no': 'Kartverket',
+    'viacep-br': 'ViaCEP',
+    'indiapost-in': 'India Post',
     zippopotam: 'Zippopotam',
     photon: 'Photon OSM'
   };
@@ -254,7 +298,7 @@
         bind:value={zip}
         oninput={() => scheduleLookup('zip')}
         onkeydown={handleLookupKeydown}
-        placeholder={country === 'JP' ? '222-0033' : country === 'GB' ? 'SW1A 1AA' : '63225'}
+        placeholder={country === 'JP' ? '222-0033' : country === 'GB' ? 'SW1A 1AA' : country === 'RO' ? '010068' : '63225'}
         autocomplete="off"
         class="w-full font-mono"
       />

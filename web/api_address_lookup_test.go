@@ -26,6 +26,20 @@ func newMockAddressServer(hits *atomic.Int32) *httptest.Server {
 			_, _ = w.Write([]byte(`{"status":200,"result":{"postcode":"SW1A 1AA","admin_district":"Westminster","region":"London","country":"England"}}`))
 		case r.URL.Path == "/it/20121":
 			_, _ = w.Write([]byte(`{"post code":"20121","places":[{"place name":"Milano","state":"Lombardia"}]}`))
+		case r.URL.Path == "/api/search":
+			if strings.Contains(r.URL.RawQuery, "400001") {
+				_, _ = w.Write([]byte(`[{"type":"cod","name":"400001","sub":"Cal. Moților · nr. 1-39 · Cluj-Napoca, Cluj","cod_postal":"400001"}]`))
+			} else {
+				_, _ = w.Write([]byte(`[{"type":"strada","name":"Cal. Victoriei","sub":"nr. 95-105 · Sector 1 · București","cod_postal":"010068"}]`))
+			}
+		case r.URL.Path == "/bzk/locatieserver/search/v3_1/free":
+			_, _ = w.Write([]byte(`{"response":{"docs":[{"weergavenaam":"Damrak 1, 1012JS Amsterdam","straatnaam":"Damrak","huis_nlt":"1","postcode":"1012JS","woonplaatsnaam":"Amsterdam","provincienaam":"Noord-Holland"}]}}`))
+		case r.URL.Path == "/adresser/v1/sok":
+			_, _ = w.Write([]byte(`{"adresser":[{"adressetekst":"Akershusstranda 23","postnummer":"0150","poststed":"OSLO","kommunenavn":"OSLO"}]}`))
+		case r.URL.Path == "/ws/01001000/json/":
+			_, _ = w.Write([]byte(`{"cep":"01001-000","logradouro":"Praça da Sé","bairro":"Sé","localidade":"São Paulo","uf":"SP"}`))
+		case r.URL.Path == "/pincode/560001":
+			_, _ = w.Write([]byte(`[{"Status":"Success","PostOffice":[{"Name":"Bangalore GPO","District":"Bangalore","State":"Karnataka","Pincode":"560001"}]}]`))
 		case r.URL.Path == "/api/":
 			_, _ = w.Write([]byte(`{"features":[{"properties":{"name":"Teheran-ro","type":"street","postcode":"06164","city":"Seoul","district":"Gangnam-gu","countrycode":"KR"}},{"properties":{"name":"Other","type":"street","postcode":"99999","city":"Elsewhere","countrycode":"US"}}]}`))
 		default:
@@ -40,12 +54,17 @@ func TestAddressLookupProviders(t *testing.T) {
 	defer srv.Close()
 
 	client := newAddressLookupClient(addressLookupEndpoints{
-		openPLZ:    srv.URL,
-		jpPostal:   srv.URL,
-		frBAN:      srv.URL,
-		postcodes:  srv.URL,
-		photon:     srv.URL,
-		zippopotam: srv.URL,
+		openPLZ:      srv.URL,
+		jpPostal:     srv.URL,
+		frBAN:        srv.URL,
+		postcodes:    srv.URL,
+		roPostal:     srv.URL,
+		nlPDOK:       srv.URL,
+		noKartverket: srv.URL,
+		brViaCEP:     srv.URL,
+		inIndiaPost:  srv.URL,
+		photon:       srv.URL,
+		zippopotam:   srv.URL,
 	})
 	client.httpClient = srv.Client()
 
@@ -64,6 +83,12 @@ func TestAddressLookupProviders(t *testing.T) {
 		{"FR BAN", "FR", "75008", "Champs", providerFRBAN, "Paris", "Avenue des Champs-Élysées", ""},
 		{"GB Postcodes.io", "GB", "SW1A 1AA", "", providerPostcodes, "Westminster", "", ""},
 		{"IT Zippopotam", "IT", "20121", "", providerZippopotam, "Milano", "", ""},
+		{"RO street search", "RO", "", "Calea Victoriei 95", providerROPostal, "București", "Cal. Victoriei", ""},
+		{"RO 6-digit postcode", "RO", "400001", "", providerROPostal, "Cluj-Napoca", "Cal. Moților", ""},
+		{"NL PDOK", "NL", "1012JS", "", providerNLPDOK, "Amsterdam", "Damrak 1", ""},
+		{"NO Kartverket", "NO", "0150", "", providerNOKartverket, "OSLO", "Akershusstranda 23", ""},
+		{"BR ViaCEP", "BR", "01001-000", "", providerBRViaCEP, "São Paulo", "Praça da Sé, Sé", ""},
+		{"IN India Post", "IN", "560001", "", providerINIndiaPost, "Bangalore", "Bangalore GPO", ""},
 		{"KR Photon filtered", "KR", "06164", "Teheran", providerPhoton, "Seoul", "Teheran-ro", ""},
 	}
 
