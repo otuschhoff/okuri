@@ -19,11 +19,13 @@
   import PrefCalcView from './views/PrefCalcView.svelte';
   import MigrationView from './views/MigrationView.svelte';
   import AuditView from './views/AuditView.svelte';
+  import SettingsView from './views/SettingsView.svelte';
 
   let identity = $state<Identity | null>(null);
   let checkingAuth = $state(true);
   let activeTab = $state<NavTab>('dashboard');
   let paletteOpen = $state(false);
+  let readOnly = $state(false);
   let themePref = $state<ThemePreference>(loadThemePreference());
 
   function toggleTheme(): void {
@@ -37,6 +39,12 @@
       const me = await apiRequest<Identity>('/api/me');
       identity = me;
       setCSRFToken(me.csrf_token);
+      try {
+        const settings = await apiRequest<{ read_only: boolean }>('/api/settings');
+        readOnly = Boolean(settings.read_only);
+      } catch {
+        // Ignore settings preload error.
+      }
     } catch {
       identity = null;
       setCSRFToken('');
@@ -88,6 +96,21 @@
       onLogout={logout}
     />
     <main class="flex-1 overflow-y-auto p-6">
+      {#if readOnly}
+        <div
+          class="mb-4 flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium"
+          style="background: var(--status-warn-bg); color: var(--status-warn-fg); border-color: var(--status-warn-fg);"
+        >
+          <span>Read-only mode is active — modifying and destructive actions are currently disabled.</span>
+          <button
+            type="button"
+            onclick={() => (activeTab = 'settings')}
+            class="underline font-semibold"
+          >
+            Settings
+          </button>
+        </div>
+      {/if}
       {#if activeTab === 'dashboard'}
         <DashboardView />
       {:else if activeTab === 'consignments'}
@@ -106,6 +129,14 @@
         <MigrationView />
       {:else if activeTab === 'audit'}
         <AuditView />
+      {:else if activeTab === 'settings'}
+        <SettingsView
+          {identity}
+          {themePref}
+          {readOnly}
+          onToggleTheme={toggleTheme}
+          onReadOnlyChange={(enabled) => (readOnly = enabled)}
+        />
       {/if}
     </main>
   </div>

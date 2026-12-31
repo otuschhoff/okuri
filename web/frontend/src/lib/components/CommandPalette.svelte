@@ -19,7 +19,8 @@
     { id: 'routing', title: 'Forwarder Routing', subtitle: 'Country/ZIP routing matrix and zone costs' },
     { id: 'prefcalc', title: 'Preference Calculation', subtitle: 'BOM origin rollup and customs preference rules' },
     { id: 'migration', title: 'Database Migration', subtitle: 'MSSQL -> SQLite sync, SHA-256 verify, cutover, CSV archive' },
-    { id: 'audit', title: 'Audit & Scheduler', subtitle: 'Background jobs and security audit status' }
+    { id: 'audit', title: 'Audit & Scheduler', subtitle: 'Background jobs and security audit status' },
+    { id: 'settings', title: 'Settings', subtitle: 'Toggle read-only safety mode and display preferences' }
   ];
 
   const filtered = $derived(

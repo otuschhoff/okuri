@@ -65,6 +65,7 @@ func TestFrontendAPIRouteConformity(t *testing.T) {
 
 	opCookie, opCSRF := issueTestSession(t, sessions, "op-1", auth.RoleOperator)
 	viewerCookie, viewerCSRF := issueTestSession(t, sessions, "vw-1", auth.RoleViewer)
+	adminCookie, adminCSRF := issueTestSession(t, sessions, "ad-1", auth.RoleAdmin)
 
 	t.Run("csrf_and_rbac_guards", func(t *testing.T) {
 		assertCSRFAndRBACGuards(t, ts, opCookie, viewerCookie, viewerCSRF)
@@ -75,6 +76,60 @@ func TestFrontendAPIRouteConformity(t *testing.T) {
 	t.Run("tblx_projections_and_carrier_events", func(t *testing.T) {
 		assertTblxAndCarrierEvents(t, ts, sse, viewerCookie)
 	})
+	t.Run("settings_read_only_toggle", func(t *testing.T) {
+		assertSettingsReadOnlyToggle(t, ts, adminCookie, adminCSRF, opCookie, opCSRF)
+	})
+}
+
+func assertSettingsReadOnlyToggle(
+	t *testing.T,
+	ts *httptest.Server,
+	adminCookie *http.Cookie,
+	adminCSRF string,
+	opCookie *http.Cookie,
+	opCSRF string,
+) {
+	t.Helper()
+	ctx := t.Context()
+
+	// Operator cannot toggle read-only (403).
+	respOp, err := doAuthed(ctx, ts.Client(), http.MethodPut, ts.URL+"/api/settings/read-only", opCookie, opCSRF, `{"read_only":true}`)
+	if err != nil {
+		t.Fatalf("operator PUT read-only: %v", err)
+	}
+	_ = respOp.Body.Close()
+	if respOp.StatusCode != http.StatusForbidden {
+		t.Fatalf("operator PUT read-only status = %d, want 403", respOp.StatusCode)
+	}
+
+	// Admin enables read-only -> mutating API calls return 503.
+	respOn, err := doAuthed(ctx, ts.Client(), http.MethodPut, ts.URL+"/api/settings/read-only", adminCookie, adminCSRF, `{"read_only":true}`)
+	if err != nil {
+		t.Fatalf("admin enable read-only: %v", err)
+	}
+	_ = respOn.Body.Close()
+	if respOn.StatusCode != http.StatusOK {
+		t.Fatalf("admin enable read-only status = %d, want 200", respOn.StatusCode)
+	}
+
+	respBlocked, err := doAuthed(ctx, ts.Client(), http.MethodPost, ts.URL+"/api/consignments", opCookie, opCSRF, `{"company":"01"}`)
+	if err != nil {
+		t.Fatalf("blocked POST while read-only: %v", err)
+	}
+	_ = respBlocked.Body.Close()
+	if respBlocked.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("POST while read-only status = %d, want 503", respBlocked.StatusCode)
+	}
+
+	// Admin can still disable read-only even while read-only mode is active.
+	respOff, err := doAuthed(ctx, ts.Client(), http.MethodPut, ts.URL+"/api/settings/read-only", adminCookie, adminCSRF, `{"read_only":false}`)
+	if err != nil {
+		t.Fatalf("admin disable read-only: %v", err)
+	}
+	_ = respOff.Body.Close()
+	if respOff.StatusCode != http.StatusOK {
+		t.Fatalf("admin disable read-only status = %d, want 200", respOff.StatusCode)
+	}
 }
 
 func assertCSRFAndRBACGuards(

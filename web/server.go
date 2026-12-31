@@ -201,6 +201,8 @@ func (s *Server) buildHandler() http.Handler {
 	}
 	mux.Handle("POST /auth/logout", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleLogout)))
 	mux.Handle("GET /api/me", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleMe)))
+	mux.Handle("GET /api/settings", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetSettings)))
+	mux.Handle("PUT /api/settings/read-only", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetReadOnly)))
 	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
 
 	// Domain REST routes.
@@ -257,7 +259,10 @@ func securityHeadersMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.readOnly.Load() && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/migrate/") {
+		if s.readOnly.Load() &&
+			strings.HasPrefix(r.URL.Path, "/api/") &&
+			!strings.HasPrefix(r.URL.Path, "/api/migrate/") &&
+			r.URL.Path != "/api/settings/read-only" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
@@ -300,6 +305,44 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		s.deps.Sessions.ClearCookie(w)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"read_only":    s.readOnly.Load(),
+		"storage_mode": string(s.deps.Config.Storage.Mode),
+		"carrier_mode": string(s.deps.Config.CarrierBridge.Mode),
+	})
+}
+
+type readOnlySettingRequest struct {
+	ReadOnly bool `json:"read_only"`
+}
+
+func (s *Server) handleSetReadOnly(w http.ResponseWriter, r *http.Request) {
+	var req readOnlySettingRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	s.SetReadOnly(req.ReadOnly)
+	if s.deps.Audit != nil {
+		id, _ := auth.IdentityFromContext(r.Context())
+		detail := "read-only mode disabled"
+		if req.ReadOnly {
+			detail = "read-only mode enabled"
+		}
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       string(id.Role),
+			Action:     "settings.read_only",
+			Resource:   "server",
+			ResourceID: "read_only",
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     detail,
+		})
+	}
+	s.handleGetSettings(w, r)
 }
 
 func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {

@@ -16,7 +16,8 @@
     Moon,
     Monitor,
     LogOut,
-    Search
+    Search,
+    Settings
   } from '@lucide/svelte';
 
   export type NavTab =
@@ -28,7 +29,8 @@
     | 'routing'
     | 'prefcalc'
     | 'migration'
-    | 'audit';
+    | 'audit'
+    | 'settings';
 
   interface Props {
     activeTab: NavTab;
@@ -132,6 +134,18 @@
         {:else}
           <Monitor size={13} /> System
         {/if}
+      </button>
+      <button
+        type="button"
+        onclick={() => onSelect('settings')}
+        class="flex items-center justify-center rounded-md border px-2.5 py-1.5 text-xs"
+        style={activeTab === 'settings'
+          ? 'border-color: var(--accent-strong); background: var(--accent-strong); color: #ffffff;'
+          : 'border-color: var(--border-color); background: var(--bg-card);'}
+        title="Settings"
+        aria-label="Settings"
+      >
+        <Settings size={13} />
       </button>
       <button
         type="button"
