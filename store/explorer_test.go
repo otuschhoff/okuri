@@ -82,4 +82,10 @@ func TestBrowseTablePaginationSearchAndDashboardStats(t *testing.T) {
 	if stats.TotalConsignments != 5 || len(stats.ByCountry) != 2 || len(stats.ByCompany) != 1 {
 		t.Fatalf("unexpected dashboard stats: %+v", stats)
 	}
+
+	// Stacked timeline with country filter.
+	tl, err := ms.GetConsignmentTimeline(ctx, []string{"JP"}, []string{"O"})
+	if err != nil || len(tl) != 1 || tl[0].Period != "2026-12" || tl[0].Total != 2 || tl[0].Counts["O"] != 2 {
+		t.Fatalf("unexpected timeline: %+v, err=%v", tl, err)
+	}
 }

@@ -13,6 +13,7 @@ import (
 
 func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/dashboard/stats", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardStats)))
+	mux.Handle("GET /api/dashboard/timeline", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDashboardTimeline)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))
@@ -35,6 +36,23 @@ func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleDashboardTimeline(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	var countries, states []string
+	if raw := strings.TrimSpace(q.Get("country")); raw != "" {
+		countries = strings.Split(raw, ",")
+	}
+	if raw := strings.TrimSpace(q.Get("state")); raw != "" {
+		states = strings.Split(raw, ",")
+	}
+	points, err := s.deps.MasterData.GetConsignmentTimeline(r.Context(), countries, states)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, points)
 }
 
 func (s *Server) handleBrowseTable(w http.ResponseWriter, r *http.Request) {

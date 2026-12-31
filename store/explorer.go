@@ -353,3 +353,96 @@ func (s *MasterDataStore) queryCountBuckets(ctx context.Context, query string) (
 		return b, nil
 	})
 }
+
+// TimelinePoint represents one calendar month ("YYYY-MM") of consignments stacked by state.
+type TimelinePoint struct {
+	Period string           `json:"period"`
+	Counts map[string]int64 `json:"counts"`
+	Total  int64            `json:"total"`
+}
+
+// GetConsignmentTimeline returns chronologically ordered monthly consignment counts
+// stacked by state, optionally filtered by destination countries and/or states.
+func (s *MasterDataStore) GetConsignmentTimeline(
+	ctx context.Context,
+	countries []string,
+	states []string,
+) ([]TimelinePoint, error) {
+	d := s.h.Dialect()
+	periodExpr := "substr(dConsignmentDate, 1, 7)"
+	if d == db.DialectMSSQL {
+		periodExpr = "CONVERT(varchar(7), dConsignmentDate, 120)"
+	}
+
+	pb := paramBuilder{dialect: d}
+	where := []string{"dConsignmentDate IS NOT NULL"}
+	if clause := buildInClause(&pb, "sDestinationCountry", countries); clause != "" {
+		where = append(where, clause)
+	}
+	if clause := buildInClause(&pb, "sState", states); clause != "" {
+		where = append(where, clause)
+	}
+
+	query := "SELECT " + periodExpr + " AS period, COALESCE(sState, '') AS st, COUNT(*) " +
+		"FROM dConsignment WHERE " + strings.Join(where, " AND ") +
+		" GROUP BY " + periodExpr + ", COALESCE(sState, '') ORDER BY period ASC"
+
+	rows, err := s.h.Reader().QueryContext(ctx, query, pb.args...)
+	if err != nil {
+		return nil, fmt.Errorf("query consignment timeline: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	byPeriod := make(map[string]*TimelinePoint)
+	var order []string
+	for rows.Next() {
+		var period, st string
+		var cnt int64
+		if scanErr := scanNullSafe(rows, &period, &st, &cnt); scanErr != nil {
+			return nil, fmt.Errorf("scan timeline row: %w", scanErr)
+		}
+		period = strings.TrimSpace(period)
+		if period == "" {
+			continue
+		}
+		st = strings.TrimSpace(st)
+		if st == "" {
+			st = "UNSET"
+		}
+		pt, ok := byPeriod[period]
+		if !ok {
+			pt = &TimelinePoint{Period: period, Counts: make(map[string]int64)}
+			byPeriod[period] = pt
+			order = append(order, period)
+		}
+		pt.Counts[st] += cnt
+		pt.Total += cnt
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate timeline: %w", rErr)
+	}
+
+	out := make([]TimelinePoint, 0, len(order))
+	for _, p := range order {
+		out = append(out, *byPeriod[p])
+	}
+	return out, nil
+}
+
+func buildInClause(pb *paramBuilder, col string, vals []string) string {
+	clean := make([]string, 0, len(vals))
+	for _, v := range vals {
+		t := strings.TrimSpace(v)
+		if t != "" {
+			clean = append(clean, t)
+		}
+	}
+	if len(clean) == 0 {
+		return ""
+	}
+	placeholders := make([]string, 0, len(clean))
+	for _, v := range clean {
+		placeholders = append(placeholders, pb.add(v))
+	}
+	return col + " IN (" + strings.Join(placeholders, ", ") + ")"
+}

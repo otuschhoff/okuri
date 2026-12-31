@@ -4,9 +4,12 @@
   import { formatCountry, formatState } from '../lib/labels';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import PieChart from '../lib/components/PieChart.svelte';
+  import StackedTimelineChart, { type TimelinePoint } from '../lib/components/StackedTimelineChart.svelte';
+  import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
 
   type ChartMode = 'bars' | 'pie';
-  const CHART_MODE_KEY = 'okuri_dashboard_chart_mode';
+  type CardKey = 'state' | 'company' | 'country';
+  const CHART_MODES_KEY = 'okuri_dashboard_chart_modes_v2';
 
   interface CountBucket {
     code: string;
@@ -22,16 +25,23 @@
   }
 
   let stats = $state<DashboardStats | null>(null);
+  let timeline = $state<TimelinePoint[]>([]);
+  let tlCountries = $state<string[]>([]);
+  let tlStates = $state<string[]>([]);
   let carrierEvents = $state<CarrierEvent[]>([]);
   let sseMessages = $state<string[]>([]);
-  let chartMode = $state<ChartMode>('bars');
+  let cardModes = $state<Record<CardKey, ChartMode>>({
+    state: 'pie',
+    company: 'pie',
+    country: 'pie'
+  });
   let loading = $state(true);
   let error = $state('');
 
-  function setChartMode(mode: ChartMode): void {
-    chartMode = mode;
+  function setCardMode(card: CardKey, mode: ChartMode): void {
+    cardModes = { ...cardModes, [card]: mode };
     try {
-      localStorage.setItem(CHART_MODE_KEY, mode);
+      localStorage.setItem(CHART_MODES_KEY, JSON.stringify(cardModes));
     } catch {
       // Ignore storage errors.
     }
@@ -40,6 +50,18 @@
   function pct(count: number, total: number): number {
     if (total <= 0) return 0;
     return Math.min(100, Math.round((count / total) * 100));
+  }
+
+  async function loadTimeline(): Promise<void> {
+    const qs = new URLSearchParams();
+    if (tlCountries.length > 0) qs.set('country', tlCountries.join(','));
+    if (tlStates.length > 0) qs.set('state', tlStates.join(','));
+    try {
+      const url = qs.toString() ? `/api/dashboard/timeline?${qs.toString()}` : '/api/dashboard/timeline';
+      timeline = (await apiRequest<TimelinePoint[]>(url)) ?? [];
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load timeline';
+    }
   }
 
   async function load(): Promise<void> {
@@ -52,6 +74,7 @@
       ]);
       stats = sResp;
       carrierEvents = evResp ?? [];
+      await loadTimeline();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load dashboard';
     } finally {
@@ -61,9 +84,14 @@
 
   onMount(() => {
     try {
-      const saved = localStorage.getItem(CHART_MODE_KEY);
-      if (saved === 'bars' || saved === 'pie') {
-        chartMode = saved;
+      const raw = localStorage.getItem(CHART_MODES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Record<CardKey, ChartMode>>;
+        cardModes = {
+          state: parsed.state === 'bars' ? 'bars' : 'pie',
+          company: parsed.company === 'bars' ? 'bars' : 'pie',
+          country: parsed.country === 'bars' ? 'bars' : 'pie'
+        };
       }
     } catch {
       // Ignore storage errors.
@@ -77,6 +105,18 @@
     });
     return () => es.close();
   });
+
+  const timelineStateOptions = $derived(
+    (stats?.by_state ?? [])
+      .filter((b) => b.code !== '')
+      .map((b) => ({ value: b.code, label: formatState(b.code) }))
+  );
+
+  const timelineCountryOptions = $derived(
+    (stats?.by_country ?? [])
+      .filter((b) => b.code !== '')
+      .map((b) => ({ value: b.code, label: formatCountry(b.code) }))
+  );
 </script>
 
 <div class="space-y-6">
@@ -84,42 +124,17 @@
     <div>
       <h1 class="text-xl font-bold">Operations Dashboard</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Live SQL aggregates across all consignments, carrier dispatch events, and SSE stream.
+        Live SQL aggregates across all consignments, stacked timeline, carrier events, and SSE stream.
       </p>
     </div>
-    <div class="flex items-center gap-2">
-      <div
-        class="inline-flex rounded-md border p-0.5 text-xs font-semibold"
-        style="border-color: var(--border-color); background: var(--bg-card);"
-        role="group"
-        aria-label="Chart visualization mode"
-      >
-        <button
-          type="button"
-          onclick={() => setChartMode('bars')}
-          class="rounded px-2.5 py-1 transition-colors"
-          style={chartMode === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
-        >
-          Bars
-        </button>
-        <button
-          type="button"
-          onclick={() => setChartMode('pie')}
-          class="rounded px-2.5 py-1 transition-colors"
-          style={chartMode === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
-        >
-          Pie
-        </button>
-      </div>
-      <button
-        type="button"
-        onclick={load}
-        class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-        style="border-color: var(--border-color); background: var(--bg-card);"
-      >
-        Refresh
-      </button>
-    </div>
+    <button
+      type="button"
+      onclick={load}
+      class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+      style="border-color: var(--border-color); background: var(--bg-card);"
+    >
+      Refresh
+    </button>
   </div>
 
   {#if error}
@@ -144,8 +159,14 @@
   {#if stats}
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <section class="okuri-surface rounded-xl p-4">
-        <h2 class="mb-3 text-sm font-bold">By State</h2>
-        {#if chartMode === 'pie'}
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-bold">By State</h2>
+          <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
+            <button type="button" onclick={() => setCardMode('state', 'pie')} class="rounded px-2 py-0.5" style={cardModes.state === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
+            <button type="button" onclick={() => setCardMode('state', 'bars')} class="rounded px-2 py-0.5" style={cardModes.state === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+          </div>
+        </div>
+        {#if cardModes.state === 'pie'}
           <PieChart
             total={stats.total_consignments}
             slices={stats.by_state.map((b) => ({ label: formatState(b.code), value: b.count }))}
@@ -159,7 +180,7 @@
                   <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
                 </div>
                 <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent-strong);"></div>
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: #5B84B1;"></div>
                 </div>
               </div>
             {/each}
@@ -168,8 +189,14 @@
       </section>
 
       <section class="okuri-surface rounded-xl p-4">
-        <h2 class="mb-3 text-sm font-bold">By Company</h2>
-        {#if chartMode === 'pie'}
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-bold">By Company</h2>
+          <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
+            <button type="button" onclick={() => setCardMode('company', 'pie')} class="rounded px-2 py-0.5" style={cardModes.company === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
+            <button type="button" onclick={() => setCardMode('company', 'bars')} class="rounded px-2 py-0.5" style={cardModes.company === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+          </div>
+        </div>
+        {#if cardModes.company === 'pie'}
           <PieChart
             total={stats.total_consignments}
             slices={stats.by_company.map((b) => ({ label: b.name ? `${b.name} (${b.code})` : b.code, value: b.count }))}
@@ -183,7 +210,7 @@
                   <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
                 </div>
                 <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--accent);"></div>
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: #C98A3E;"></div>
                 </div>
               </div>
             {/each}
@@ -192,8 +219,14 @@
       </section>
 
       <section class="okuri-surface rounded-xl p-4">
-        <h2 class="mb-3 text-sm font-bold">Top Destinations</h2>
-        {#if chartMode === 'pie'}
+        <div class="mb-3 flex items-center justify-between">
+          <h2 class="text-sm font-bold">Top Destinations</h2>
+          <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
+            <button type="button" onclick={() => setCardMode('country', 'pie')} class="rounded px-2 py-0.5" style={cardModes.country === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
+            <button type="button" onclick={() => setCardMode('country', 'bars')} class="rounded px-2 py-0.5" style={cardModes.country === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+          </div>
+        </div>
+        {#if cardModes.country === 'pie'}
           <PieChart
             total={stats.total_consignments}
             slices={stats.by_country.slice(0, 8).map((b) => ({ label: formatCountry(b.code), value: b.count }))}
@@ -207,7 +240,7 @@
                   <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
                 </div>
                 <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">
-                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: var(--status-ok-fg);"></div>
+                  <div class="h-full rounded-full" style="width: {pct(b.count, stats.total_consignments)}%; background: #5A9A78;"></div>
                 </div>
               </div>
             {/each}
@@ -215,6 +248,54 @@
         {/if}
       </section>
     </div>
+
+    <section class="okuri-surface space-y-3 rounded-xl p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-sm font-bold">Consignment Timeline (Stacked by State)</h2>
+          <p class="text-[11px]" style="color: var(--text-muted);">
+            Monthly shipment volume stacked by state — filter by state and/or destination country.
+          </p>
+        </div>
+        {#if tlCountries.length > 0 || tlStates.length > 0}
+          <button
+            type="button"
+            onclick={() => {
+              tlCountries = [];
+              tlStates = [];
+              void loadTimeline();
+            }}
+            class="rounded border px-2 py-1 text-xs"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
+            Clear Timeline Filters
+          </button>
+        {/if}
+      </div>
+
+      <div class="space-y-2">
+        <MultiFilterPicker
+          label="State"
+          options={timelineStateOptions}
+          selected={tlStates}
+          onChange={(next) => {
+            tlStates = next;
+            void loadTimeline();
+          }}
+        />
+        <MultiFilterPicker
+          label="Country"
+          options={timelineCountryOptions}
+          selected={tlCountries}
+          onChange={(next) => {
+            tlCountries = next;
+            void loadTimeline();
+          }}
+        />
+      </div>
+
+      <StackedTimelineChart points={timeline} />
+    </section>
   {/if}
 
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">

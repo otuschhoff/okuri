@@ -43,6 +43,8 @@
   let items = $state<Consignment[]>([]);
   let companyNames = $state<Record<string, string>>({});
   let selectedStates = $state<string[]>([]);
+  let dateFrom = $state('');
+  let dateTo = $state('');
   let search = $state('');
   let colFilters = $state<Record<string, ColumnFilterState>>({});
   let sortKey = $state<ColKey>('date');
@@ -224,6 +226,18 @@
     persistCols();
   }
 
+  function buildListURL(offset: number): string {
+    const qs = new URLSearchParams({
+      limit: String(PAGE_SIZE),
+      offset: String(offset),
+      sort_by: 'date',
+      sort_dir: 'desc'
+    });
+    if (dateFrom) qs.set('date_from', dateFrom);
+    if (dateTo) qs.set('date_to', dateTo);
+    return `/api/consignments?${qs.toString()}`;
+  }
+
   async function load(): Promise<void> {
     loading = true;
     error = '';
@@ -231,7 +245,7 @@
     hasMore = true;
     try {
       const [cResp, namesResp] = await Promise.all([
-        apiRequest<Consignment[]>(`/api/consignments?limit=${PAGE_SIZE}&offset=0&sort_by=date&sort_dir=desc`),
+        apiRequest<Consignment[]>(buildListURL(0)),
         apiRequest<Record<string, string>>('/api/companies').catch(() => ({}))
       ]);
       items = cResp ?? [];
@@ -249,9 +263,7 @@
     if (loadingMore || !hasMore) return;
     loadingMore = true;
     try {
-      const chunk = await apiRequest<Consignment[]>(
-        `/api/consignments?limit=${PAGE_SIZE}&offset=${nextOffset}&sort_by=date&sort_dir=desc`
-      );
+      const chunk = await apiRequest<Consignment[]>(buildListURL(nextOffset));
       const added = chunk ?? [];
       if (added.length > 0) {
         const seen = new Set(items.map((i) => i.id));
@@ -394,12 +406,46 @@
   {/if}
 
   <div class="flex flex-wrap items-center justify-between gap-3">
-    <MultiFilterPicker
-      label="State"
-      options={stateOptions}
-      selected={selectedStates}
-      onChange={(next) => (selectedStates = next)}
-    />
+    <div class="flex flex-wrap items-center gap-3">
+      <MultiFilterPicker
+        label="State"
+        options={stateOptions}
+        selected={selectedStates}
+        onChange={(next) => (selectedStates = next)}
+      />
+      <div class="flex items-center gap-1.5 text-xs">
+        <label style="color: var(--text-muted);" for="c-from">From:</label>
+        <input
+          id="c-from"
+          type="date"
+          bind:value={dateFrom}
+          onchange={() => void load()}
+          class="px-2 py-1 text-xs"
+        />
+        <label style="color: var(--text-muted);" for="c-to">Till:</label>
+        <input
+          id="c-to"
+          type="date"
+          bind:value={dateTo}
+          onchange={() => void load()}
+          class="px-2 py-1 text-xs"
+        />
+        {#if dateFrom || dateTo}
+          <button
+            type="button"
+            onclick={() => {
+              dateFrom = '';
+              dateTo = '';
+              void load();
+            }}
+            class="rounded border px-2 py-1 text-xs"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
+            Clear
+          </button>
+        {/if}
+      </div>
+    </div>
     <div class="relative flex items-center gap-2">
       <input type="search" bind:value={search} placeholder="Global filter…" class="w-48" />
       <button
