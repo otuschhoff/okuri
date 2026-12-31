@@ -491,11 +491,12 @@ type CustomerSummary struct {
 	Street      string `json:"street"`
 	Zip         string `json:"zip"`
 	City        string `json:"city"`
+	Country     string `json:"country"`
 	RecordCount int64  `json:"record_count"`
 }
 
 // ListCustomers returns distinct customer companies and addresses (sType IN ('D','I'))
-// ordered by activity descending, with optional substring search and bounded pagination.
+// ordered by distinct document/order count descending, with optional substring search.
 func (s *MasterDataStore) ListCustomers(
 	ctx context.Context,
 	search string,
@@ -509,6 +510,11 @@ func (s *MasterDataStore) ListCustomers(
 	d := s.h.Dialect()
 	pb := paramBuilder{dialect: d}
 
+	countryExpr := "''"
+	if d == db.DialectMSSQL {
+		countryExpr = "COALESCE(sCountry, '')"
+	}
+
 	where := []string{
 		"sType IN ('D', 'I')",
 		"sName1 IS NOT NULL",
@@ -520,7 +526,13 @@ func (s *MasterDataStore) ListCustomers(
 		p2 := pb.add(like)
 		p3 := pb.add(like)
 		p4 := pb.add(like)
-		where = append(where, "(sName1 LIKE "+p1+" OR sCity LIKE "+p2+" OR sZip LIKE "+p3+" OR sStreet1 LIKE "+p4+")")
+		cond := "(sName1 LIKE " + p1 + " OR sCity LIKE " + p2 + " OR sZip LIKE " + p3 + " OR sStreet1 LIKE " + p4
+		if d == db.DialectMSSQL {
+			p5 := pb.add(like)
+			cond += " OR sCountry LIKE " + p5
+		}
+		cond += ")"
+		where = append(where, cond)
 	}
 
 	pb.args = append(pb.args, limit)
@@ -528,20 +540,21 @@ func (s *MasterDataStore) ListCustomers(
 	pb.args = append(pb.args, offset)
 	offsetIdx := len(pb.args)
 
-	query := `SELECT sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), COUNT(*) AS cnt
+	query := `SELECT sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` + countryExpr + `, COUNT(DISTINCT xidOwner) AS cnt
 		FROM bAddress WHERE ` + strings.Join(where, " AND ") +
-		` GROUP BY sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, '') ` +
-		`ORDER BY cnt DESC, sName1 ASC ` + d.LimitOffset(limitIdx, offsetIdx)
+		` GROUP BY sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` + countryExpr +
+		` ORDER BY cnt DESC, sName1 ASC ` + d.LimitOffset(limitIdx, offsetIdx)
 
 	return queryList(ctx, s.h.Reader(), "customers", limit, query, pb.args, func(rows *sql.Rows) (CustomerSummary, error) {
 		var cs CustomerSummary
-		if err := scanNullSafe(rows, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.RecordCount); err != nil {
+		if err := scanNullSafe(rows, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount); err != nil {
 			return CustomerSummary{}, fmt.Errorf("scan: %w", err)
 		}
 		cs.Name = strings.TrimSpace(cs.Name)
 		cs.Street = strings.TrimSpace(cs.Street)
 		cs.Zip = strings.TrimSpace(cs.Zip)
 		cs.City = strings.TrimSpace(cs.City)
+		cs.Country = strings.TrimSpace(cs.Country)
 		return cs, nil
 	})
 }

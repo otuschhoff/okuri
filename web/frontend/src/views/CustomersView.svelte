@@ -13,6 +13,7 @@
     street: string;
     zip: string;
     city: string;
+    country: string;
     record_count: number;
   }
 
@@ -34,7 +35,7 @@
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function customerKey(c: CustomerSummary): string {
-    return `${c.name}|${c.street}|${c.zip}|${c.city}`;
+    return `${c.name}|${c.street}|${c.zip}|${c.city}|${c.country}`;
   }
 
   async function load(reset = true): Promise<void> {
@@ -109,9 +110,17 @@
       { key: 'street', header: t('customers.col.street'), align: 'left', kind: 'text' },
       { key: 'zip', header: t('customers.col.zip'), align: 'left', kind: 'text' },
       { key: 'city', header: t('customers.col.city'), align: 'left', kind: 'text' },
+      { key: 'country', header: t('customers.col.country'), align: 'left', kind: 'text' },
       { key: 'records', header: t('customers.col.records'), align: 'right', kind: 'number' }
     ],
-    rows: customers.map((c) => [c.name, c.street || '—', c.zip || '—', c.city || '—', String(c.record_count)]),
+    rows: customers.map((c) => [
+      c.name,
+      c.street || '—',
+      c.zip || '—',
+      c.city || '—',
+      formatCountry(c.country),
+      String(c.record_count)
+    ]),
     stats: { totalRows: customers.length }
   });
 
@@ -180,10 +189,10 @@
       <div class="rounded-lg p-3" style="background: var(--bg-card);">
         <div class="font-bold text-sm">{selectedCustomer.name}</div>
         <div class="mt-1" style="color: var(--text-muted);">
-          {[selectedCustomer.street, [selectedCustomer.zip, selectedCustomer.city].filter(Boolean).join(' ')].filter(Boolean).join(', ') || 'No street address'}
+          {[selectedCustomer.street, [selectedCustomer.zip, selectedCustomer.city].filter(Boolean).join(' '), selectedCustomer.country ? formatCountry(selectedCustomer.country) : ''].filter(Boolean).join(', ') || 'No street address'}
         </div>
         <div class="mt-1 font-mono text-[11px]" style="color: var(--text-muted);">
-          {selectedCustomer.record_count.toLocaleString()} delivery/invoice address records
+          {selectedCustomer.record_count.toLocaleString()} {t('customers.col.records')}
         </div>
       </div>
 
