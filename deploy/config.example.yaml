@@ -12,7 +12,8 @@ storage:
   # Supported modes: "mssql", "mssql+sync", "sqlite"
   mode: "sqlite"
   sqlite:
-    path: "/var/lib/okuri/okuri.db"
+    path: "/var/lib/okuri/legacy.db"
+    v2_path: "/var/lib/okuri/okuri.db"
     backup_dir: "/var/lib/okuri/backups"
     max_read_conns: 4
     busy_timeout: 5s

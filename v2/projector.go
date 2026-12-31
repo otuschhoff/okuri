@@ -157,7 +157,11 @@ func (p *Projector) Project(ctx context.Context) (ProjectionStats, error) {
 	}
 
 	err = db.WithTx(ctx, p.target.Writer(), nil, func(txCtx context.Context, tx *sql.Tx) error {
-		return writeV2Snapshot(txCtx, tx, companies, custMap, ownerToKeys, docGUIDByID, consignments, notes, stats)
+		if wErr := writeV2Snapshot(txCtx, tx, companies, custMap, ownerToKeys, docGUIDByID, consignments, notes, stats); wErr != nil {
+			return wErr
+		}
+		_, opsErr := p.projectOperationalTables(txCtx, tx)
+		return opsErr
 	})
 	if err != nil {
 		return ProjectionStats{}, fmt.Errorf("commit v2 projection: %w", err)

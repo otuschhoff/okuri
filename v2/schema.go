@@ -79,6 +79,104 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			body TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_v2_notes_owner ON v2_notes(owner_guid)`,
+		`CREATE TABLE IF NOT EXISTS v2_document_items (
+			id INTEGER PRIMARY KEY,
+			legacy_guid TEXT NOT NULL DEFAULT '',
+			company_code TEXT NOT NULL DEFAULT '',
+			document_id INTEGER NOT NULL DEFAULT 0,
+			item_number TEXT NOT NULL DEFAULT '',
+			part_code TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			quantity TEXT NOT NULL DEFAULT '',
+			quantity_unit TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_doc_items_doc ON v2_document_items(document_id)`,
+		`CREATE TABLE IF NOT EXISTS v2_serial_numbers (
+			guid TEXT PRIMARY KEY,
+			item_guid TEXT NOT NULL DEFAULT '',
+			serial_number TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_serials_item ON v2_serial_numbers(item_guid)`,
+		`CREATE TABLE IF NOT EXISTS v2_packing (
+			guid TEXT PRIMARY KEY,
+			company_code TEXT NOT NULL DEFAULT '',
+			owner_guid TEXT NOT NULL DEFAULT '',
+			parent_guid TEXT NOT NULL DEFAULT '',
+			level INTEGER NOT NULL DEFAULT 0,
+			packing_code TEXT NOT NULL DEFAULT '',
+			numeration INTEGER NOT NULL DEFAULT 0,
+			count INTEGER NOT NULL DEFAULT 0,
+			gross_weight TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_packing_owner ON v2_packing(owner_guid)`,
+		`CREATE TABLE IF NOT EXISTS v2_packing_data (
+			id INTEGER PRIMARY KEY,
+			guid TEXT NOT NULL DEFAULT '',
+			packing_guid TEXT NOT NULL DEFAULT '',
+			nve TEXT NOT NULL DEFAULT '',
+			label TEXT NOT NULL DEFAULT '',
+			tracking_number TEXT NOT NULL DEFAULT '',
+			numeration INTEGER NOT NULL DEFAULT 0
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_packing_data_pkg ON v2_packing_data(packing_guid)`,
+		`CREATE TABLE IF NOT EXISTS v2_consignment_logs (
+			id INTEGER PRIMARY KEY,
+			consignment_id INTEGER NOT NULL DEFAULT 0,
+			log_date TEXT NOT NULL DEFAULT '',
+			action_type INTEGER NOT NULL DEFAULT 0,
+			info TEXT NOT NULL DEFAULT '',
+			username TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_logs_consignment ON v2_consignment_logs(consignment_id)`,
+		`CREATE TABLE IF NOT EXISTS v2_parts (
+			id INTEGER PRIMARY KEY,
+			company_code TEXT NOT NULL DEFAULT '',
+			part_code TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			quantity_unit TEXT NOT NULL DEFAULT '',
+			weight TEXT NOT NULL DEFAULT '',
+			commodity_code TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_parts_code ON v2_parts(company_code, part_code)`,
+		`CREATE TABLE IF NOT EXISTS v2_commodity_codes (
+			guid TEXT PRIMARY KEY,
+			code TEXT NOT NULL DEFAULT '',
+			duty_unit TEXT NOT NULL DEFAULT '',
+			identification TEXT NOT NULL DEFAULT '',
+			valid_from TEXT NOT NULL DEFAULT '',
+			valid_to TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_commodity_code ON v2_commodity_codes(code)`,
+		`CREATE TABLE IF NOT EXISTS v2_pref_parts (
+			id INTEGER PRIMARY KEY,
+			company_code TEXT NOT NULL DEFAULT '',
+			part_code TEXT NOT NULL DEFAULT '',
+			description TEXT NOT NULL DEFAULT '',
+			commodity_code TEXT NOT NULL DEFAULT '',
+			price TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE TABLE IF NOT EXISTS v2_bom_lines (
+			id INTEGER PRIMARY KEY,
+			owner_id INTEGER NOT NULL DEFAULT 0,
+			company_code TEXT NOT NULL DEFAULT '',
+			supplier TEXT NOT NULL DEFAULT '',
+			supplier_part TEXT NOT NULL DEFAULT '',
+			commodity_code TEXT NOT NULL DEFAULT '',
+			demand_qty TEXT NOT NULL DEFAULT '',
+			unit_price TEXT NOT NULL DEFAULT '',
+			quantity_unit TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_v2_bom_owner ON v2_bom_lines(owner_id)`,
+		`CREATE TABLE IF NOT EXISTS v2_zone_costs (
+			id INTEGER PRIMARY KEY,
+			forwarder_zone_id INTEGER NOT NULL DEFAULT 0,
+			service_type TEXT NOT NULL DEFAULT '',
+			value_from TEXT NOT NULL DEFAULT '',
+			value_to TEXT NOT NULL DEFAULT '',
+			price TEXT NOT NULL DEFAULT ''
+		)`,
 	}
 
 	for _, stmt := range stmts {
