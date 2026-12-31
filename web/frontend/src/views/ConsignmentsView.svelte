@@ -5,7 +5,7 @@
   import { formatCompany, formatCountry, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
-  import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
+  import { matchesColumnFilter, type ColumnFilterState } from '../lib/filter';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
@@ -260,14 +260,9 @@
   });
 
   const filtered = $derived.by(() => {
-    const q = search.trim();
     const list = items.filter((c) => {
       if (selectedStates.length > 0 && !selectedStates.includes((c.state ?? '').trim().toUpperCase())) {
         return false;
-      }
-      if (q) {
-        const matchedAny = visibleCols.some((col) => matchesWildcard(cellText(c, col.key), q));
-        if (!matchedAny) return false;
       }
       for (const col of visibleCols) {
         if (!matchesColumnFilter(cellText(c, col.key), colFilters[col.key])) return false;
@@ -382,9 +377,18 @@
         sort_dir: 'desc'
       })
     );
+    if (search.trim()) qs.set('q', search.trim());
     if (dateFrom) qs.set('date_from', dateFrom);
     if (dateTo) qs.set('date_to', dateTo);
     return `/api/consignments?${qs.toString()}`;
+  }
+
+  let searchDebounce: ReturnType<typeof setTimeout> | null = null;
+  function onSearchInput(): void {
+    if (searchDebounce) clearTimeout(searchDebounce);
+    searchDebounce = setTimeout(() => {
+      void load();
+    }, 220);
   }
 
   let lastIncludeHidden: boolean | undefined;
@@ -580,9 +584,9 @@
     <div>
       <h1 class="text-xl font-bold">{t('consignments.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        {#if search.trim() || selectedStates.length > 0 || Object.keys(colFilters).length > 0}
+        {#if selectedStates.length > 0 || Object.keys(colFilters).length > 0}
           {filtered.length.toLocaleString()} / {(totalConsignments ?? items.length).toLocaleString()}
-        {:else if (dateFrom || dateTo) && matchedConsignments !== undefined && totalConsignments !== undefined && matchedConsignments !== totalConsignments}
+        {:else if (search.trim() || dateFrom || dateTo) && matchedConsignments !== undefined && totalConsignments !== undefined}
           {matchedConsignments.toLocaleString()} / {totalConsignments.toLocaleString()}
         {:else}
           {(totalConsignments ?? items.length).toLocaleString()}
@@ -666,7 +670,14 @@
       </div>
     </div>
     <div class="relative flex items-center gap-2">
-      <input type="search" bind:value={search} placeholder="Global filter…" class="w-48" />
+      <input
+        type="search"
+        bind:value={search}
+        oninput={onSearchInput}
+        onkeydown={(e) => e.key === 'Enter' && load()}
+        placeholder="Search all consignments…"
+        class="w-56"
+      />
       <button
         type="button"
         onclick={() => (showColMenu = !showColMenu)}

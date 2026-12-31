@@ -214,26 +214,6 @@
         Table: {activeTableName}
       </button>
     {/if}
-    <input
-      type="search"
-      bind:value={query}
-      oninput={onSearchInput}
-      placeholder={tab === 'browser'
-        ? `Server-side search ${activeTableName}…`
-        : tab === 'addresses'
-          ? 'Search address…'
-          : 'Commodity code prefix…'}
-      class="ml-auto w-64"
-      onkeydown={(e) => e.key === 'Enter' && load()}
-    />
-    <button
-      type="button"
-      onclick={load}
-      class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-      style="border-color: var(--border-color); background: var(--bg-card);"
-    >
-      Search
-    </button>
   </div>
 
   {#if error}
@@ -245,6 +225,20 @@
   {#if table}
     <TblxTable
       payload={table}
+      searchValue={tab === 'overview' ? undefined : query}
+      searchPlaceholder={tab === 'browser'
+        ? `Search ${activeTableName}…`
+        : tab === 'addresses'
+          ? 'Search address…'
+          : tab === 'commodities'
+            ? 'Commodity code prefix…'
+            : 'Filter tables…'}
+      onSearch={tab === 'overview'
+        ? undefined
+        : (q) => {
+            query = q;
+            void load();
+          }}
       totalEstimate={tab === 'browser' ? totalRows : undefined}
       hasMore={tab === 'browser' ? hasMore : false}
       loadingMore={loadingMore}

@@ -89,7 +89,7 @@
 
   {#if open}
     <div
-      class="fixed-none absolute left-0 top-full z-40 mt-1 w-64 rounded-lg border p-2.5 text-left font-normal normal-case shadow-2xl"
+      class="fixed-none absolute left-0 top-full z-40 mt-1 w-[336px] rounded-lg border p-2.5 text-left font-normal normal-case shadow-2xl"
       style="background: var(--bg-main); border-color: var(--border-color); color: var(--text-main);"
       onclick={(e) => e.stopPropagation()}
       onkeydown={(e) => e.stopPropagation()}

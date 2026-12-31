@@ -231,22 +231,6 @@
         />
         <span>Shipped only</span>
       </label>
-      <input
-        type="search"
-        bind:value={query}
-        oninput={onSearchInput}
-        placeholder={t('products.searchPlaceholder')}
-        class="w-64"
-        onkeydown={(e) => e.key === 'Enter' && load(true)}
-      />
-      <button
-        type="button"
-        onclick={() => void load(true)}
-        class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-        style="border-color: var(--border-color); background: var(--bg-card);"
-      >
-        {t('common.search')}
-      </button>
     </div>
   </div>
 
@@ -258,6 +242,12 @@
 
   <TblxTable
     payload={productTable}
+    searchValue={query}
+    searchPlaceholder={t('products.searchPlaceholder')}
+    onSearch={(q) => {
+      query = q;
+      void load(true);
+    }}
     emptyMessage={t('products.empty')}
     totalEstimate={totalProducts}
     filteredEstimate={query.trim() || selectedCompany || referencedOnly ? matchedProducts : undefined}

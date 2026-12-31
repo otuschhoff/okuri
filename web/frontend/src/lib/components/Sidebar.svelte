@@ -82,12 +82,73 @@
     { code: 'de', label: 'DE' },
     { code: 'jp', label: 'JP' }
   ];
+
+  const SIDEBAR_WIDTH_KEY = 'okuri_sidebar_width_v1';
+  const DEFAULT_SIDEBAR_W = 240;
+  const MIN_SIDEBAR_W = 190;
+  const MAX_SIDEBAR_W = 360;
+
+  function loadSidebarWidth(): number {
+    if (typeof window === 'undefined') return DEFAULT_SIDEBAR_W;
+    try {
+      const raw = Number.parseInt(window.localStorage.getItem(SIDEBAR_WIDTH_KEY) ?? '', 10);
+      if (Number.isFinite(raw) && raw >= MIN_SIDEBAR_W && raw <= MAX_SIDEBAR_W) return raw;
+    } catch {
+      // Ignore storage errors.
+    }
+    return DEFAULT_SIDEBAR_W;
+  }
+
+  let sidebarWidth = $state<number>(loadSidebarWidth());
+  let resizing = $state(false);
+
+  function saveSidebarWidth(w: number): void {
+    try {
+      window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(w)));
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  function startSidebarResize(e: PointerEvent): void {
+    e.preventDefault();
+    resizing = true;
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture(e.pointerId);
+    const onMove = (ev: PointerEvent) => {
+      sidebarWidth = Math.min(MAX_SIDEBAR_W, Math.max(MIN_SIDEBAR_W, ev.clientX));
+    };
+    const onUp = (ev: PointerEvent) => {
+      resizing = false;
+      target.releasePointerCapture(ev.pointerId);
+      target.removeEventListener('pointermove', onMove);
+      target.removeEventListener('pointerup', onUp);
+      target.removeEventListener('pointercancel', onUp);
+      saveSidebarWidth(sidebarWidth);
+    };
+    target.addEventListener('pointermove', onMove);
+    target.addEventListener('pointerup', onUp);
+    target.addEventListener('pointercancel', onUp);
+  }
 </script>
 
 <aside
-  class="flex h-screen w-60 shrink-0 flex-col border-r"
-  style="background: var(--bg-main); border-color: var(--border-color);"
+  class="relative flex h-screen shrink-0 flex-col border-r"
+  style="width: {sidebarWidth}px; background: var(--bg-main); border-color: var(--border-color);"
 >
+  <div
+    role="separator"
+    aria-orientation="vertical"
+    aria-label="Resize sidebar"
+    title="Drag to resize · Double-click to reset"
+    onpointerdown={startSidebarResize}
+    ondblclick={() => {
+      sidebarWidth = DEFAULT_SIDEBAR_W;
+      saveSidebarWidth(DEFAULT_SIDEBAR_W);
+    }}
+    class="absolute inset-y-0 -right-1 z-30 w-2 cursor-col-resize transition-colors"
+    style={resizing ? 'background: var(--accent); opacity: 0.5;' : ''}
+  ></div>
   <div
     class="flex items-center justify-between border-b px-4 py-3.5"
     style="border-color: var(--border-color);"

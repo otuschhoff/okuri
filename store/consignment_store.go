@@ -17,6 +17,7 @@ import (
 type ConsignmentFilter struct {
 	Company            string
 	ExcludeCompanies   []string
+	Search             string
 	State              domain.ConsignmentState
 	DestinationCountry string
 	ConsignmentNumber  int
@@ -51,6 +52,25 @@ func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuil
 	}
 	if clause := buildNotInClause(&pb, "sCompany", f.ExcludeCompanies); clause != "" {
 		where = append(where, clause)
+	}
+	if q := strings.TrimSpace(f.Search); q != "" {
+		like := "%" + q + "%"
+		numCast := "CAST(nConsignmentNumber AS TEXT)"
+		dateCast := "COALESCE(dConsignmentDate, '')"
+		if d == db.DialectMSSQL {
+			numCast = "CAST(nConsignmentNumber AS NVARCHAR(32))"
+			dateCast = "CONVERT(NVARCHAR(32), dConsignmentDate, 120)"
+		}
+		pNum := pb.add(like)
+		pCo := pb.add(like)
+		pDest := pb.add(like)
+		pState := pb.add(like)
+		pVAT := pb.add(like)
+		pDate := pb.add(like)
+		where = append(where, fmt.Sprintf(
+			"(%s LIKE %s OR COALESCE(sCompany,'') LIKE %s OR COALESCE(sDestinationCountry,'') LIKE %s OR COALESCE(sState,'') LIKE %s OR COALESCE(sGRCustomerVATNumber,'') LIKE %s OR %s LIKE %s)",
+			numCast, pNum, pCo, pDest, pState, pVAT, dateCast, pDate,
+		))
 	}
 	if f.State != "" {
 		where = append(where, "sState = "+pb.add(string(f.State)))

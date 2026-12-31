@@ -51,6 +51,7 @@ func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
 	}
 	f := store.ConsignmentFilter{
 		Company:            q.Get("company"),
+		Search:             q.Get("q"),
 		State:              domain.ConsignmentState(strings.TrimSpace(q.Get("state"))),
 		DestinationCountry: q.Get("country"),
 		ConsignmentNumber:  num,

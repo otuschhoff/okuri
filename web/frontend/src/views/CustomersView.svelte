@@ -270,22 +270,6 @@
       </p>
     </div>
     <div class="flex items-center gap-2">
-      <input
-        type="search"
-        bind:value={query}
-        oninput={onSearchInput}
-        placeholder={t('customers.searchPlaceholder')}
-        class="w-72"
-        onkeydown={(e) => e.key === 'Enter' && load(true)}
-      />
-      <button
-        type="button"
-        onclick={() => void load(true)}
-        class="rounded-md border px-3 py-1.5 text-xs font-semibold"
-        style="border-color: var(--border-color); background: var(--bg-card);"
-      >
-        {t('common.search')}
-      </button>
       <button
         type="button"
         onclick={openCreateForm}
@@ -305,6 +289,12 @@
 
   <TblxTable
     payload={customerTable}
+    searchValue={query}
+    searchPlaceholder={t('customers.searchPlaceholder')}
+    onSearch={(q) => {
+      query = q;
+      void load(true);
+    }}
     emptyMessage={t('customers.empty')}
     totalEstimate={totalCustomers}
     filteredEstimate={query.trim() ? matchedCustomers : undefined}

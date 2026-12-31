@@ -10,6 +10,9 @@
   interface Props {
     payload: GUITablePayload;
     searchable?: boolean;
+    searchValue?: string;
+    searchPlaceholder?: string;
+    onSearch?: (query: string) => void;
     emptyMessage?: string;
     totalEstimate?: number;
     filteredEstimate?: number;
@@ -22,6 +25,9 @@
   let {
     payload,
     searchable = true,
+    searchValue,
+    searchPlaceholder = 'Filter (*, ?)…',
+    onSearch,
     emptyMessage = 'No records returned.',
     totalEstimate,
     filteredEstimate,
@@ -36,6 +42,29 @@
   const VIRTUAL_THRESHOLD = 80;
 
   let query = $state('');
+  let searchDebounce: ReturnType<typeof setTimeout> | null = null;
+
+  $effect(() => {
+    if (searchValue !== undefined && searchValue !== query) {
+      query = searchValue;
+    }
+  });
+
+  function handleSearchInput(): void {
+    if (!onSearch) return;
+    if (searchDebounce) clearTimeout(searchDebounce);
+    const val = query;
+    searchDebounce = setTimeout(() => {
+      onSearch(val);
+    }, 220);
+  }
+
+  function handleSearchKeydown(e: KeyboardEvent): void {
+    if (e.key === 'Enter' && onSearch) {
+      if (searchDebounce) clearTimeout(searchDebounce);
+      onSearch(query);
+    }
+  }
   let colFilters = $state<Record<string, ColumnFilterState>>({});
   let sortKey = $state('');
   let sortDir = $state<'asc' | 'desc'>('asc');
@@ -133,7 +162,7 @@
 
   const visibleRowIndices = $derived.by(() => {
     const rows = payload.rows ?? [];
-    const q = query.trim();
+    const q = onSearch ? '' : query.trim();
     const indices: number[] = [];
 
     for (let i = 0; i < rows.length; i++) {
@@ -260,7 +289,7 @@
     }
   }
   const hasLocalFilter = $derived(
-    query.trim() !== '' || Object.keys(colFilters).length > 0
+    (!onSearch && query.trim() !== '') || Object.keys(colFilters).length > 0
   );
   const totalCount = $derived(totalEstimate ?? payload.stats.totalRows);
   const matchingCount = $derived(
@@ -295,8 +324,15 @@
       </span>
     </div>
     <div class="relative flex flex-wrap items-center gap-1.5">
-      {#if searchable && (payload.rows?.length ?? 0) > 0}
-        <input type="search" bind:value={query} placeholder="Filter (*, ?)…" class="w-44 text-xs" />
+      {#if searchable && (onSearch || (payload.rows?.length ?? 0) > 0 || query.length > 0)}
+        <input
+          type="search"
+          bind:value={query}
+          oninput={handleSearchInput}
+          onkeydown={handleSearchKeydown}
+          placeholder={searchPlaceholder}
+          class="w-56 text-xs"
+        />
       {/if}
       <button
         type="button"
