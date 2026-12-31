@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
@@ -23,6 +24,7 @@ import (
 	"github.com/otuschhoff/okuri/db"
 	"github.com/otuschhoff/okuri/dispatch"
 	"github.com/otuschhoff/okuri/domain"
+	"github.com/otuschhoff/okuri/internal/textutil"
 	"github.com/otuschhoff/okuri/jobs"
 	"github.com/otuschhoff/okuri/migrate"
 	"github.com/otuschhoff/okuri/prefcalc"
@@ -38,8 +40,10 @@ const (
 	maxJSONDecodeBytes       = 4 << 20 // fallback if ServerConfig.MaxBodyBytes <= 0
 	jsonKeyStatus            = "status"
 	jsonKeyReadOnly          = "read_only"
+	maxPDFFilenameRunes      = 128
 
-	headerCSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
+	headerCSP  = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'self'"
+	headerHSTS = "max-age=31536000; includeSubDomains"
 )
 
 // Dependencies bundles the service collaborators injected into [NewServer].
@@ -136,6 +140,13 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 
 	errCh := make(chan error, 1)
 	go func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				s.deps.Logger.ErrorContext(ctx, "http server goroutine panic recovered", "panic", rec, "stack", string(debug.Stack()))
+				errCh <- fmt.Errorf("http server panic: %v", rec)
+			}
+			close(errCh)
+		}()
 		var serveErr error
 		if strings.TrimSpace(cfg.TLSCertFile) != "" && strings.TrimSpace(cfg.TLSKeyFile) != "" {
 			serveErr = srv.ListenAndServeTLS(cfg.TLSCertFile, cfg.TLSKeyFile)
@@ -145,7 +156,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			errCh <- serveErr
 		}
-		close(errCh)
 	}()
 
 	select {
@@ -220,7 +230,9 @@ func (s *Server) buildHandler() http.Handler {
 	// Embedded SPA & static assets.
 	mux.Handle("/", newStaticHandler())
 
-	return s.recoverMiddleware(securityHeadersMiddleware(s.readOnlyMiddleware(mux)))
+	tlsEnabled := strings.TrimSpace(s.deps.Config.Server.TLSCertFile) != "" &&
+		strings.TrimSpace(s.deps.Config.Server.TLSKeyFile) != ""
+	return s.recoverMiddleware(securityHeadersMiddleware(tlsEnabled, s.readOnlyMiddleware(mux)))
 }
 
 func (s *Server) guard(minRole auth.Role, next http.Handler) http.Handler {
@@ -251,13 +263,16 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-func securityHeadersMiddleware(next http.Handler) http.Handler {
+func securityHeadersMiddleware(tlsEnabled bool, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", headerCSP)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		if tlsEnabled {
+			h.Set("Strict-Transport-Security", headerHSTS)
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -339,7 +354,7 @@ func (s *Server) handleSetReadOnly(w http.ResponseWriter, r *http.Request) {
 		}
 		s.deps.Audit.Record(r.Context(), audit.Event{
 			Actor:      actorFromRequest(r),
-			Role:       string(id.Role),
+			Role:       id.Role.String(),
 			Action:     "settings.read_only",
 			Resource:   "server",
 			ResourceID: jsonKeyReadOnly,
@@ -356,6 +371,10 @@ func (s *Server) decodeJSON(w http.ResponseWriter, r *http.Request, dst any) err
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("%w: %w", domain.ErrValidation, err)
+	}
+	var trailing struct{}
+	if err := dec.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return fmt.Errorf("%w: unexpected trailing data after json body", domain.ErrValidation)
 	}
 	return nil
 }
@@ -383,8 +402,12 @@ func writeJSONError(w http.ResponseWriter, status int, msg string) {
 }
 
 func writePDF(w http.ResponseWriter, filename string, pdfBytes []byte) {
+	safeName := strings.ReplaceAll(textutil.SingleLineUTF8(filename, maxPDFFilenameRunes), `"`, "")
+	if safeName == "" {
+		safeName = "document.pdf"
+	}
 	w.Header().Set("Content-Type", "application/pdf")
-	w.Header().Set("Content-Disposition", `inline; filename="`+filename+`"`)
+	w.Header().Set("Content-Disposition", `inline; filename="`+safeName+`"`)
 	_, _ = w.Write(pdfBytes) //nolint:gosec // G705: binary PDF response with Content-Type: application/pdf and nosniff
 }
 
@@ -403,6 +426,6 @@ func writeDomainError(w http.ResponseWriter, err error) {
 	case errors.Is(err, migrate.ErrUnknownTable), errors.Is(err, carrierbridge.ErrPathEscape), errors.Is(err, reports.ErrUnknownDocument):
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 	default:
-		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		writeJSONError(w, http.StatusInternalServerError, "internal server error")
 	}
 }

@@ -88,7 +88,11 @@ func (p *adkitKrb5Provider) GetIntegratedAuthenticator(cfg msdsn.Config) (integr
 		CanonicalizeSPN: true,
 		Timeout:         timeout,
 	}
-	return &adkitKrb5Auth{exchange: p.pool.NewExchange(opts, serverSPN)}, nil
+	var pool *adcli.GSSAPIPool
+	if p != nil {
+		pool = p.pool
+	}
+	return &adkitKrb5Auth{exchange: pool.NewExchange(opts, serverSPN)}, nil
 }
 
 type adkitKrb5Auth struct {
@@ -98,6 +102,9 @@ type adkitKrb5Auth struct {
 var _ integratedauth.IntegratedAuthenticator = (*adkitKrb5Auth)(nil)
 
 func (k *adkitKrb5Auth) InitialBytes() ([]byte, error) {
+	if k == nil || k.exchange == nil {
+		return nil, ErrNilDB
+	}
 	tok, err := k.exchange.Start()
 	if err != nil {
 		return nil, fmt.Errorf("krb5: %w", err)
@@ -106,6 +113,9 @@ func (k *adkitKrb5Auth) InitialBytes() ([]byte, error) {
 }
 
 func (k *adkitKrb5Auth) NextBytes(in []byte) ([]byte, error) {
+	if k == nil || k.exchange == nil {
+		return nil, ErrNilDB
+	}
 	out, err := k.exchange.Step(in)
 	if err != nil {
 		return nil, fmt.Errorf("krb5: %w", err)

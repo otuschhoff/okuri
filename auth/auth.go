@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -178,7 +179,7 @@ func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(htt
 				http.Error(w, ErrForbidden.Error(), http.StatusForbidden)
 				return
 			}
-			if isStateChangingMethod(r.Method) && !csrfMatches(id.CSRFToken, r.Header.Get(CSRFHeaderName)) {
+			if isStateChangingMethod(r.Method) && !checkMutationCSRF(id.CSRFToken, r) {
 				setNoStoreHeaders(w)
 				http.Error(w, ErrCSRFMismatch.Error(), http.StatusForbidden)
 				return
@@ -186,6 +187,28 @@ func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(htt
 			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 		})
 	}
+}
+
+func checkMutationCSRF(expectedToken string, r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+		return false
+	}
+	if !isOriginAllowed(r) {
+		return false
+	}
+	return csrfMatches(expectedToken, r.Header.Get(CSRFHeaderName))
+}
+
+func isOriginAllowed(r *http.Request) bool {
+	rawOrigin := strings.TrimSpace(r.Header.Get("Origin"))
+	if rawOrigin == "" {
+		return true
+	}
+	u, err := url.Parse(rawOrigin)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, strings.TrimSpace(r.Host))
 }
 
 func csrfMatches(expected, presented string) bool {
