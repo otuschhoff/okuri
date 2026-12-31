@@ -92,8 +92,13 @@ func buildSQLiteDSN(path string, busyMS int64, readOnly, isMemory bool) string {
 	}
 	q.Add("_pragma", "busy_timeout("+strconv.FormatInt(busyMS, 10)+")")
 	q.Add("_pragma", "foreign_keys(1)")
+	q.Add("_pragma", "cache_size(-32000)")
+	q.Add("_pragma", "temp_store(MEMORY)")
 	if readOnly {
 		q.Set("mode", "ro")
+		if !isMemory {
+			q.Add("_pragma", "mmap_size(134217728)")
+		}
 	} else if !isMemory {
 		q.Add("_pragma", "journal_mode(WAL)")
 		q.Add("_pragma", "synchronous(NORMAL)")
@@ -127,6 +132,12 @@ func parseSQLiteURI(path string) (url.URL, url.Values, bool) {
 func initSQLitePragmas(ctx context.Context, conn *sql.DB, isMemory bool) error {
 	if _, err := conn.ExecContext(ctx, sqlitePragmaForeign); err != nil {
 		return fmt.Errorf("enable sqlite foreign_keys: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "PRAGMA cache_size = -32000"); err != nil {
+		return fmt.Errorf("set sqlite cache_size: %w", err)
+	}
+	if _, err := conn.ExecContext(ctx, "PRAGMA temp_store = MEMORY"); err != nil {
+		return fmt.Errorf("set sqlite temp_store: %w", err)
 	}
 	if !isMemory {
 		if _, err := conn.ExecContext(ctx, "PRAGMA journal_mode = WAL"); err != nil {

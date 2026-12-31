@@ -34,6 +34,9 @@ func NormalizeCountryISO2(raw string) string {
 	if len(s) == 2 && isASCIIAlpha(s[0]) && isASCIIAlpha(s[1]) {
 		return s
 	}
+	if len(s) == 1 {
+		return ""
+	}
 	return s
 }
 

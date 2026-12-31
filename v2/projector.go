@@ -160,16 +160,20 @@ func (p *Projector) Project(ctx context.Context) (ProjectionStats, error) {
 		if wErr := writeV2Snapshot(txCtx, tx, companies, custMap, ownerToKeys, docGUIDByID, consignments, notes, stats); wErr != nil {
 			return wErr
 		}
-		_, opsErr := p.projectOperationalTables(txCtx, tx)
+		_, opsErr := p.projectOperationalTables(txCtx, tx, stats.LastProjectedAt)
 		return opsErr
 	})
 	if err != nil {
-		return ProjectionStats{}, fmt.Errorf("commit v2 projection: %w", err)
+		return ProjectionStats{}, fmt.Errorf("commit native projection: %w", err)
 	}
+
+	// Populate sqlite_stat1 cardinality statistics so the query planner selects optimal indexes.
+	_, _ = p.target.Writer().ExecContext(ctx, `ANALYZE`)
+	_, _ = p.target.Writer().ExecContext(ctx, `PRAGMA optimize`)
 
 	p.logger.InfoContext(
 		ctx,
-		"v2 normalized database projected",
+		"native normalized database projected",
 		"customers_raw", stats.CustomersRawRows,
 		"customers_clean", stats.CustomersClean,
 		"customers_junk_filtered", stats.CustomersFilteredJunk,
@@ -192,26 +196,26 @@ func writeV2Snapshot(
 	stats ProjectionStats,
 ) error {
 	clearStmts := []string{
-		`DELETE FROM v2_customer_doc_links`,
-		`DELETE FROM v2_consignments`,
-		`DELETE FROM v2_customers`,
-		`DELETE FROM v2_companies`,
-		`DELETE FROM v2_notes`,
+		`DELETE FROM customer_consignments`,
+		`DELETE FROM consignments`,
+		`DELETE FROM customers`,
+		`DELETE FROM companies`,
+		`DELETE FROM notes`,
 	}
 	for _, stmt := range clearStmts {
 		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return fmt.Errorf("clear v2 table: %w", err)
+			return fmt.Errorf("clear native table: %w", err)
 		}
 	}
 
 	if err := insertV2Companies(ctx, tx, companies); err != nil {
 		return err
 	}
-	keyToID, err := insertV2Customers(ctx, tx, custMap)
+	keyToID, err := insertV2Customers(ctx, tx, custMap, stats.LastProjectedAt)
 	if err != nil {
 		return err
 	}
-	if err := insertV2ConsignmentsAndLinks(ctx, tx, consignments, docGUIDByID, ownerToKeys, keyToID); err != nil {
+	if err := insertV2ConsignmentsAndLinks(ctx, tx, consignments, docGUIDByID, ownerToKeys, keyToID, stats.LastProjectedAt); err != nil {
 		return err
 	}
 	if err := insertV2Notes(ctx, tx, notes); err != nil {
@@ -221,37 +225,42 @@ func writeV2Snapshot(
 }
 
 func insertV2Companies(ctx context.Context, tx *sql.Tx, companies []rawCompany) error {
-	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO v2_companies (code, name, country_iso2) VALUES (?1, ?2, ?3)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT OR REPLACE INTO companies (code, name, country_code) VALUES (?1, ?2, ?3)`)
 	if err != nil {
-		return fmt.Errorf("prepare v2_companies: %w", err)
+		return fmt.Errorf("prepare companies: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, co := range companies {
 		if _, eErr := stmt.ExecContext(ctx, co.code, co.name, co.country); eErr != nil {
-			return fmt.Errorf("insert v2_company %q: %w", co.code, eErr)
+			return fmt.Errorf("insert company %q: %w", co.code, eErr)
 		}
 	}
 	return nil
 }
 
-func insertV2Customers(ctx context.Context, tx *sql.Tx, custMap map[string]*rawCustomerAgg) (map[string]int64, error) {
+func insertV2Customers(
+	ctx context.Context,
+	tx *sql.Tx,
+	custMap map[string]*rawCustomerAgg,
+	nowISO string,
+) (map[string]int64, error) {
 	stmt, err := tx.PrepareContext(
 		ctx,
-		`INSERT INTO v2_customers (canonical_key, name, street, zip, city, country_iso2, doc_count, raw_variant_count)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+		`INSERT INTO customers (canonical_key, name, street, postal_code, city, country_code, order_count, merged_variant_count, created_at, updated_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
 	)
 	if err != nil {
-		return nil, fmt.Errorf("prepare v2_customers: %w", err)
+		return nil, fmt.Errorf("prepare customers: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
 
 	keyToID := make(map[string]int64, len(custMap))
 	for k, agg := range custMap {
 		res, eErr := stmt.ExecContext(
-			ctx, k, agg.name, agg.street, agg.zip, agg.city, agg.country, len(agg.owners), agg.rawVariants,
+			ctx, k, agg.name, agg.street, agg.zip, agg.city, agg.country, len(agg.owners), agg.rawVariants, nowISO, nowISO,
 		)
 		if eErr != nil {
-			return nil, fmt.Errorf("insert v2_customer %q: %w", agg.name, eErr)
+			return nil, fmt.Errorf("insert customer %q: %w", agg.name, eErr)
 		}
 		id, idErr := res.LastInsertId()
 		if idErr != nil {
@@ -269,27 +278,28 @@ func insertV2ConsignmentsAndLinks(
 	docGUIDByID map[int]string,
 	ownerToKeys map[string][]string,
 	keyToID map[string]int64,
+	nowISO string,
 ) error {
 	cStmt, err := tx.PrepareContext(
 		ctx,
-		`INSERT INTO v2_consignments (
+		`INSERT INTO consignments (
 			id, legacy_guid, table_id, company_code, consignment_number, consignment_date, state,
 			main_document_id, customer_id, customer_address_guid, destination_country,
 			trade_type, trade_country, customer_vat, supplier_gr, supplier_dr,
-			document_count, insert_user, change_user
-		) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)`,
+			document_count, created_by, updated_by, created_at, updated_at
+		) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)`,
 	)
 	if err != nil {
-		return fmt.Errorf("prepare v2_consignments: %w", err)
+		return fmt.Errorf("prepare consignments: %w", err)
 	}
 	defer func() { _ = cStmt.Close() }()
 
 	lStmt, err := tx.PrepareContext(
 		ctx,
-		`INSERT OR IGNORE INTO v2_customer_doc_links (customer_id, consignment_id) VALUES (?1, ?2)`,
+		`INSERT OR IGNORE INTO customer_consignments (customer_id, consignment_id) VALUES (?1, ?2)`,
 	)
 	if err != nil {
-		return fmt.Errorf("prepare v2_customer_doc_links: %w", err)
+		return fmt.Errorf("prepare customer_consignments: %w", err)
 	}
 	defer func() { _ = lStmt.Close() }()
 
@@ -304,13 +314,13 @@ func insertV2ConsignmentsAndLinks(
 			c.id, c.guid, c.tableID, c.company, c.number, c.date, c.state,
 			c.mainDocID, primaryCustID, c.customerAddrGUID, NormalizeCountryISO2(c.destinationCountry),
 			c.tradeType, NormalizeCountryISO2(c.tradeCountry), c.customerVAT, c.supplierGR, c.supplierDR,
-			c.docCount, c.insertUser, c.changeUser,
+			c.docCount, c.insertUser, c.changeUser, nowISO, nowISO,
 		); eErr != nil {
-			return fmt.Errorf("insert v2_consignment %d: %w", c.id, eErr)
+			return fmt.Errorf("insert consignment %d: %w", c.id, eErr)
 		}
 		for _, cid := range matchedCustIDs {
 			if _, lErr := lStmt.ExecContext(ctx, cid, c.id); lErr != nil {
-				return fmt.Errorf("insert v2 link (%d,%d): %w", cid, c.id, lErr)
+				return fmt.Errorf("insert customer_consignments (%d,%d): %w", cid, c.id, lErr)
 			}
 		}
 	}
@@ -338,14 +348,14 @@ func resolveConsignmentCustomerIDs(
 }
 
 func insertV2Notes(ctx context.Context, tx *sql.Tx, notes []rawNote) error {
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO v2_notes (owner_guid, lang, note_key, body) VALUES (?1, ?2, ?3, ?4)`)
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO notes (owner_guid, language_id, note_key, body) VALUES (?1, ?2, ?3, ?4)`)
 	if err != nil {
-		return fmt.Errorf("prepare v2_notes: %w", err)
+		return fmt.Errorf("prepare notes: %w", err)
 	}
 	defer func() { _ = stmt.Close() }()
 	for _, n := range notes {
 		if _, eErr := stmt.ExecContext(ctx, n.ownerGUID, n.lang, n.key, n.body); eErr != nil {
-			return fmt.Errorf("insert v2_note: %w", eErr)
+			return fmt.Errorf("insert note: %w", eErr)
 		}
 	}
 	return nil
@@ -362,8 +372,8 @@ func writeV2Meta(ctx context.Context, tx *sql.Tx, s ProjectionStats) error {
 		{metaNotesSparse, strconv.FormatInt(s.NotesSparseCount, 10)},
 	}
 	for _, pair := range kv {
-		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO v2_meta (key, value) VALUES (?1, ?2)`, pair[0], pair[1]); err != nil {
-			return fmt.Errorf("write v2_meta %q: %w", pair[0], err)
+		if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO meta (key, value) VALUES (?1, ?2)`, pair[0], pair[1]); err != nil {
+			return fmt.Errorf("write meta %q: %w", pair[0], err)
 		}
 	}
 	return nil

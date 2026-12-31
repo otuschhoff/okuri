@@ -32,7 +32,7 @@ func (s *Store) Status(ctx context.Context) ProjectionStats {
 	if s == nil || s.h == nil {
 		return ProjectionStats{}
 	}
-	rows, err := s.h.Reader().QueryContext(ctx, `SELECT key, value FROM v2_meta`)
+	rows, err := s.h.Reader().QueryContext(ctx, `SELECT key, value FROM meta`)
 	if err != nil {
 		return ProjectionStats{}
 	}
@@ -82,11 +82,11 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	if q := strings.TrimSpace(search); q != "" {
 		like := "%" + q + "%"
 		args = append(args, like, like, like, like, like)
-		where = ` WHERE name LIKE ?1 OR street LIKE ?2 OR zip LIKE ?3 OR city LIKE ?4 OR country_iso2 LIKE ?5`
+		where = ` WHERE name LIKE ?1 OR street LIKE ?2 OR postal_code LIKE ?3 OR city LIKE ?4 OR country_code LIKE ?5`
 	}
 	args = append(args, limit, offset)
 	query := fmt.Sprintf(
-		`SELECT id, name, street, zip, city, country_iso2, doc_count FROM v2_customers%s ORDER BY name COLLATE NOCASE ASC, doc_count DESC LIMIT ?%d OFFSET ?%d`,
+		`SELECT id, name, street, postal_code, city, country_code, order_count FROM customers%s ORDER BY name COLLATE NOCASE ASC, order_count DESC LIMIT ?%d OFFSET ?%d`,
 		where, len(args)-1, len(args),
 	)
 	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
@@ -109,7 +109,7 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	return out, nil
 }
 
-// CreateCustomer inserts a new normalized customer row into v2_customers.
+// CreateCustomer inserts a new normalized customer row into customers.
 func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (store.CustomerSummary, error) {
 	name := collapseSpaces(in.Name)
 	if name == "" {
@@ -120,14 +120,15 @@ func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (s
 	city := collapseSpaces(in.City)
 	country := NormalizeCountryISO2(in.Country)
 	key := CanonicalCustomerKey(name, street, zip, city, country)
+	nowISO := time.Now().UTC().Format(time.RFC3339)
 
 	res, err := s.h.Writer().ExecContext(ctx,
-		`INSERT INTO v2_customers (canonical_key, name, street, zip, city, country_iso2, doc_count, raw_variant_count)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1)`,
-		key, name, street, zip, city, country,
+		`INSERT INTO customers (canonical_key, name, street, postal_code, city, country_code, order_count, merged_variant_count, created_at, updated_at)
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1, ?7, ?8)`,
+		key, name, street, zip, city, country, nowISO, nowISO,
 	)
 	if err != nil {
-		return store.CustomerSummary{}, fmt.Errorf("v2 create customer: %w", err)
+		return store.CustomerSummary{}, fmt.Errorf("create customer: %w", err)
 	}
 	id, _ := res.LastInsertId()
 	return store.CustomerSummary{
@@ -141,7 +142,7 @@ func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (s
 	}, nil
 }
 
-// UpdateCustomer updates an existing customer's name/address in v2_customers.
+// UpdateCustomer updates an existing customer's name/address in customers.
 func (s *Store) UpdateCustomer(ctx context.Context, id int64, in store.CustomerSummary) (store.CustomerSummary, error) {
 	if id <= 0 {
 		return store.CustomerSummary{}, fmt.Errorf("%w: invalid customer id", domain.ErrValidation)
@@ -155,22 +156,23 @@ func (s *Store) UpdateCustomer(ctx context.Context, id int64, in store.CustomerS
 	city := collapseSpaces(in.City)
 	country := NormalizeCountryISO2(in.Country)
 	key := CanonicalCustomerKey(name, street, zip, city, country)
+	nowISO := time.Now().UTC().Format(time.RFC3339)
 
 	res, err := s.h.Writer().ExecContext(ctx,
-		`UPDATE v2_customers
-		 SET canonical_key = ?1, name = ?2, street = ?3, zip = ?4, city = ?5, country_iso2 = ?6
-		 WHERE id = ?7`,
-		key, name, street, zip, city, country, id,
+		`UPDATE customers
+		 SET canonical_key = ?1, name = ?2, street = ?3, postal_code = ?4, city = ?5, country_code = ?6, updated_at = ?7
+		 WHERE id = ?8`,
+		key, name, street, zip, city, country, nowISO, id,
 	)
 	if err != nil {
-		return store.CustomerSummary{}, fmt.Errorf("v2 update customer: %w", err)
+		return store.CustomerSummary{}, fmt.Errorf("update customer: %w", err)
 	}
 	affected, _ := res.RowsAffected()
 	if affected == 0 {
 		return store.CustomerSummary{}, fmt.Errorf("%w: customer %d", domain.ErrNotFound, id)
 	}
-	var docCount int64
-	_ = s.h.Reader().QueryRowContext(ctx, `SELECT doc_count FROM v2_customers WHERE id = ?1`, id).Scan(&docCount)
+	var orderCount int64
+	_ = s.h.Reader().QueryRowContext(ctx, `SELECT order_count FROM customers WHERE id = ?1`, id).Scan(&orderCount)
 	return store.CustomerSummary{
 		ID:          id,
 		Name:        name,
@@ -178,7 +180,7 @@ func (s *Store) UpdateCustomer(ctx context.Context, id int64, in store.CustomerS
 		Zip:         zip,
 		City:        city,
 		Country:     country,
-		RecordCount: docCount,
+		RecordCount: orderCount,
 	}, nil
 }
 
@@ -188,21 +190,21 @@ func (s *Store) ListCustomerOrders(ctx context.Context, name, city, zip string, 
 		limit = defaultV2Limit
 	}
 	args := []any{strings.TrimSpace(name)}
-	conds := []string{"cu.name = ?1"}
+	conds := []string{"cu.name = ?1 COLLATE NOCASE"}
 	if c := strings.TrimSpace(city); c != "" {
 		args = append(args, c)
 		conds = append(conds, fmt.Sprintf("cu.city = ?%d", len(args)))
 	}
 	if z := strings.TrimSpace(zip); z != "" {
 		args = append(args, z)
-		conds = append(conds, fmt.Sprintf("cu.zip = ?%d", len(args)))
+		conds = append(conds, fmt.Sprintf("cu.postal_code = ?%d", len(args)))
 	}
 	args = append(args, limit)
 	query := fmt.Sprintf(`SELECT DISTINCT c.id, c.legacy_guid, c.company_code, c.consignment_number, c.consignment_date,
 		c.state, c.main_document_id, c.destination_country, c.customer_vat, c.document_count
-		FROM v2_consignments c
-		JOIN v2_customer_doc_links l ON l.consignment_id = c.id
-		JOIN v2_customers cu ON cu.id = l.customer_id
+		FROM customers cu
+		JOIN customer_consignments l ON l.customer_id = cu.id
+		JOIN consignments c ON c.id = l.consignment_id
 		WHERE %s
 		ORDER BY c.consignment_date DESC, c.id DESC
 		LIMIT ?%d`, strings.Join(conds, " AND "), len(args))
