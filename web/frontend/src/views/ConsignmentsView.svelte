@@ -71,6 +71,22 @@
     return `/api/consignments/${consignmentId}/pdf/delivery_note`;
   }
 
+  function transitionButtonStyle(code: string, isCurrent: boolean): string {
+    const opacity = isCurrent ? 'opacity: 0.45;' : '';
+    switch (code) {
+      case 'R':
+        return `${opacity} background: var(--status-warn-bg); color: var(--status-warn-fg); border-color: var(--status-warn-fg);`;
+      case 'S':
+        return `${opacity} background: var(--status-ok-bg); color: var(--status-ok-fg); border-color: var(--status-ok-fg);`;
+      case 'C':
+        return `${opacity} background: var(--bg-card); color: var(--accent); border-color: var(--accent);`;
+      case 'X':
+        return `${opacity} background: var(--status-err-bg); color: var(--status-err-fg); border-color: var(--status-err-fg);`;
+      default:
+        return `${opacity} background: var(--bg-card); color: var(--text-main); border-color: var(--border-color);`;
+    }
+  }
+
   function hasNonZeroNumber(raw: string | undefined): boolean {
     const n = Number.parseFloat((raw ?? '').trim());
     return Number.isFinite(n) && n !== 0;
@@ -930,15 +946,17 @@
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">State Transitions</h3>
-        <div class="flex flex-wrap gap-2">
+        <div class="grid grid-cols-4 gap-1.5">
           {#each ['R', 'S', 'C', 'X'] as nextState}
             <button
               type="button"
+              disabled={(activeConsignment.state ?? '').trim().toUpperCase() === nextState}
               onclick={() => activeConsignment && transition(activeConsignment.id, nextState)}
-              class="rounded border px-2.5 py-1 font-semibold"
-              style="border-color: var(--border-color); background: var(--bg-card);"
+              title={`Transition to ${formatState(nextState)}`}
+              class="truncate rounded border px-2 py-1 text-center text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:cursor-default"
+              style={transitionButtonStyle(nextState, (activeConsignment.state ?? '').trim().toUpperCase() === nextState)}
             >
-              Transition → {formatState(nextState)}
+              {formatState(nextState)}
             </button>
           {/each}
         </div>
