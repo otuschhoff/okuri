@@ -73,14 +73,14 @@
   let activePackingCount = $state(0);
 
   const stateOptions = [
-    { value: 'O', label: 'Open (O)' },
-    { value: 'F', label: 'Released (F)' },
-    { value: 'V', label: 'Shipped (V)' },
-    { value: 'E', label: 'Exported (E)' },
-    { value: 'R', label: 'Ready (R)' },
-    { value: 'S', label: 'Shipped (S)' },
-    { value: 'C', label: 'Closed (C)' },
-    { value: 'X', label: 'Cancelled (X)' }
+    { value: 'O', label: 'Open' },
+    { value: 'F', label: 'Released' },
+    { value: 'V', label: 'Shipped' },
+    { value: 'E', label: 'Exported' },
+    { value: 'R', label: 'Ready' },
+    { value: 'S', label: 'Shipped' },
+    { value: 'C', label: 'Closed' },
+    { value: 'X', label: 'Cancelled' }
   ];
 
   function cellText(c: Consignment, key: ColKey): string {

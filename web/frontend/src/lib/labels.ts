@@ -4,14 +4,14 @@ const regionDisplay =
     : null;
 
 const STATE_LABELS: Record<string, string> = {
-  O: 'Open (O)',
-  F: 'Released (F)',
-  R: 'Ready (R)',
-  V: 'Shipped (V)',
-  S: 'Shipped (S)',
-  E: 'Exported (E)',
-  C: 'Closed (C)',
-  X: 'Cancelled (X)'
+  O: 'Open',
+  F: 'Released',
+  R: 'Ready',
+  V: 'Shipped',
+  S: 'Shipped',
+  E: 'Exported',
+  C: 'Closed',
+  X: 'Cancelled'
 };
 
 export function formatCountry(code: string | undefined): string {

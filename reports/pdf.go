@@ -223,7 +223,7 @@ func BuildDeliveryNotePayload(
 		keyConsignmentNumber:  c.ConsignmentNumber,
 		keyCompany:            c.Company,
 		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
-		keyState:              string(c.State),
+		keyState:              formatConsignmentState(c.State),
 		keyDestinationCountry: c.DestinationCountry,
 		"RecipientName":       recipient.Name1,
 		"RecipientAddress":    formatAddressLine(recipient),
@@ -335,7 +335,7 @@ func BuildConsignmentManifestPayload(company string, generatedAt time.Time, list
 			"ID":                  c.ID,
 			keyConsignmentNumber:  c.ConsignmentNumber,
 			keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
-			keyState:              string(c.State),
+			keyState:              formatConsignmentState(c.State),
 			keyDestinationCountry: c.DestinationCountry,
 			keyCustomerVAT:        c.CustomerVATNumber,
 			"DocumentCount":       c.DocumentCount,
@@ -365,6 +365,29 @@ func BuildPrefCalcBOMPayload(rollup domain.OriginRollup) map[string]any {
 		"PartCode":   rollup.PartCode,
 		"TotalValue": rollup.TotalValue.String(),
 		"Groups":     groups,
+	}
+}
+
+func formatConsignmentState(s domain.ConsignmentState) string {
+	switch strings.ToUpper(strings.TrimSpace(string(s))) {
+	case "O":
+		return "Open"
+	case "F":
+		return "Released"
+	case "R":
+		return "Ready"
+	case "V", "S":
+		return "Shipped"
+	case "E":
+		return "Exported"
+	case "C":
+		return "Closed"
+	case "X":
+		return "Cancelled"
+	case "":
+		return "Unset"
+	default:
+		return strings.TrimSpace(string(s))
 	}
 }
 
