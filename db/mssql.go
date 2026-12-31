@@ -9,9 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	// Register go-mssqldb driver and pure-Go Kerberos integrated auth provider.
+	// Register go-mssqldb driver (Kerberos krb5 provider is registered via adkit in mssql_krb5.go).
 	_ "github.com/microsoft/go-mssqldb"
-	_ "github.com/microsoft/go-mssqldb/integratedauth/krb5"
 
 	"github.com/otuschhoff/okuri/config"
 )

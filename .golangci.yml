@@ -164,5 +164,9 @@ linters:
       rules:
         main:
           deny:
+            - pkg: "github.com/jcmturner/gokrb5"
+              desc: "Use github.com/otuschhoff/gokrb5/v9 via github.com/otuschhoff/adkit"
+            - pkg: "github.com/microsoft/go-mssqldb/integratedauth/krb5"
+              desc: "Pulls in jcmturner/gokrb5/v8; use db/mssql_krb5.go backed by adkit"
             - pkg: "io/ioutil"
               desc: "Deprecated; use io and os packages"
