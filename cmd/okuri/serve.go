@@ -66,61 +66,18 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		SecureCookie: !cfg.Server.DevMode,
 	})
 
-	var oidcHandler *auth.OIDCHandler
-	if cfg.Auth.OIDC.Enabled {
-		issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
-		secret := ""
-		if cfg.Auth.OIDC.ClientSecretEnv != "" {
-			secret = os.Getenv(cfg.Auth.OIDC.ClientSecretEnv)
-		}
-		oidcHandler = auth.NewOIDCHandler(auth.OIDCOptions{
-			IssuerURL:      issuer,
-			ClientID:       cfg.Auth.OIDC.ClientID,
-			ClientSecret:   secret,
-			RedirectURL:    cfg.Auth.OIDC.RedirectURL,
-			ViewerGroups:   cfg.Auth.OIDC.ViewerGroups,
-			OperatorGroups: cfg.Auth.OIDC.OperatorGroups,
-			AdminGroups:    cfg.Auth.OIDC.AdminGroups,
-			SecureCookie:   !cfg.Server.DevMode,
-		}, sessions)
+	oidcHandler, spnegoHandler, closeAuth, err := initAuthHandlers(ctx, cfg, sessions)
+	if err != nil {
+		return err
 	}
-
-	var spnegoHandler *auth.SPNEGOHandler
-	if cfg.Auth.SPNEGO.Enabled {
-		verifier, vErr := auth.NewKeytabNegotiateVerifier(cfg.Auth.SPNEGO.KeytabPath, cfg.Auth.SPNEGO.ServicePrincipal)
-		if vErr != nil {
-			return fmt.Errorf("init spnego verifier: %w", vErr)
-		}
-		defer func() { _ = verifier.Close() }()
-
-		adDomain := strings.TrimSpace(cfg.Auth.SPNEGO.Domain)
-		if adDomain == "" {
-			adDomain = strings.TrimSpace(cfg.Storage.MSSQL.Realm)
-		}
-		authorizer, aErr := auth.NewADGroupAuthorizer(auth.ADGroupAuthorizerOptions{
-			Domain:         adDomain,
-			KeytabFile:     cfg.Auth.SPNEGO.KeytabPath,
-			AdminGroups:    cfg.Auth.SPNEGO.AdminGroups,
-			OperatorGroups: cfg.Auth.SPNEGO.OperatorGroups,
-			ViewerGroups:   cfg.Auth.SPNEGO.ViewerGroups,
-		})
-		if aErr != nil {
-			return fmt.Errorf("init spnego authorizer: %w", aErr)
-		}
-		defer func() {
-			shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
-			defer cancel()
-			_ = authorizer.Close(shutCtx)
-		}()
-		spnegoHandler = auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now)
-	}
+	defer closeAuth()
 
 	sched := jobs.NewScheduler(logger, time.Now)
-	if err := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); err != nil {
-		return err
+	if rErr := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); rErr != nil {
+		return rErr
 	}
-	if err := registerInfluxJob(sched, cfg.InfluxDB, primary); err != nil {
-		return err
+	if iErr := registerInfluxJob(sched, cfg.InfluxDB, primary); iErr != nil {
+		return iErr
 	}
 
 	auditLogger := audit.NewLogger(logger)
@@ -192,6 +149,62 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return fmt.Errorf("serve http: %w", err)
 	}
 	return nil
+}
+
+func initAuthHandlers(
+	ctx context.Context,
+	cfg config.Config,
+	sessions *auth.SessionStore,
+) (*auth.OIDCHandler, *auth.SPNEGOHandler, func(), error) {
+	var oidcHandler *auth.OIDCHandler
+	if cfg.Auth.OIDC.Enabled {
+		issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
+		secret := ""
+		if cfg.Auth.OIDC.ClientSecretEnv != "" {
+			secret = os.Getenv(cfg.Auth.OIDC.ClientSecretEnv)
+		}
+		oidcHandler = auth.NewOIDCHandler(auth.OIDCOptions{
+			IssuerURL:      issuer,
+			ClientID:       cfg.Auth.OIDC.ClientID,
+			ClientSecret:   secret,
+			RedirectURL:    cfg.Auth.OIDC.RedirectURL,
+			ViewerGroups:   cfg.Auth.OIDC.ViewerGroups,
+			OperatorGroups: cfg.Auth.OIDC.OperatorGroups,
+			AdminGroups:    cfg.Auth.OIDC.AdminGroups,
+			SecureCookie:   !cfg.Server.DevMode,
+		}, sessions)
+	}
+
+	if !cfg.Auth.SPNEGO.Enabled {
+		return oidcHandler, nil, func() {}, nil
+	}
+
+	verifier, err := auth.NewKeytabNegotiateVerifier(cfg.Auth.SPNEGO.KeytabPath, cfg.Auth.SPNEGO.ServicePrincipal)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("init spnego verifier: %w", err)
+	}
+	adDomain := strings.TrimSpace(cfg.Auth.SPNEGO.Domain)
+	if adDomain == "" {
+		adDomain = strings.TrimSpace(cfg.Storage.MSSQL.Realm)
+	}
+	authorizer, err := auth.NewADGroupAuthorizer(auth.ADGroupAuthorizerOptions{
+		Domain:         adDomain,
+		KeytabFile:     cfg.Auth.SPNEGO.KeytabPath,
+		AdminGroups:    cfg.Auth.SPNEGO.AdminGroups,
+		OperatorGroups: cfg.Auth.SPNEGO.OperatorGroups,
+		ViewerGroups:   cfg.Auth.SPNEGO.ViewerGroups,
+	})
+	if err != nil {
+		_ = verifier.Close()
+		return nil, nil, nil, fmt.Errorf("init spnego authorizer: %w", err)
+	}
+	cleanup := func() {
+		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
+		defer cancel()
+		_ = authorizer.Close(shutCtx)
+		_ = verifier.Close()
+	}
+	return oidcHandler, auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), cleanup, nil
 }
 
 func initSearchIndex(
