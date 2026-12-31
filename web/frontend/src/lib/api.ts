@@ -77,10 +77,24 @@ export function setCSRFToken(tok: string | undefined): void {
   csrfToken = tok ?? '';
 }
 
-export async function apiRequest<T>(
+export interface ApiResponseWithMeta<T> {
+  data: T;
+  totalCount?: number;
+  filteredCount?: number;
+}
+
+function parseCountHeader(headers: Headers | undefined, name: string): number | undefined {
+  if (!headers || typeof headers.get !== 'function') return undefined;
+  const raw = headers.get(name);
+  if (raw === null) return undefined;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+export async function apiRequestWithMeta<T>(
   path: string,
   init: RequestInit = {}
-): Promise<T> {
+): Promise<ApiResponseWithMeta<T>> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -104,8 +118,22 @@ export async function apiRequest<T>(
     }
     throw new Error(msg);
   }
+  const totalCount = parseCountHeader(resp.headers, 'X-Total-Count');
+  const filteredCount = parseCountHeader(resp.headers, 'X-Filtered-Count');
   if (resp.status === 204) {
-    return undefined as T;
+    return { data: undefined as T, totalCount, filteredCount };
   }
-  return (await resp.json()) as T;
+  return {
+    data: (await resp.json()) as T,
+    totalCount,
+    filteredCount
+  };
+}
+
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  const { data } = await apiRequestWithMeta<T>(path, init);
+  return data;
 }

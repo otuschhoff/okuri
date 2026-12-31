@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { MapPin, ExternalLink } from '@lucide/svelte';
-  import { apiRequest, type Consignment } from '../lib/api';
+  import { apiRequest, apiRequestWithMeta, type Consignment } from '../lib/api';
   import { formatCompany, formatCountry, formatState, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import type { GUITablePayload } from '../lib/tblx';
@@ -29,6 +29,8 @@
   const PAGE_SIZE = 100;
 
   let customers = $state<CustomerSummary[]>([]);
+  let totalCustomers = $state<number | undefined>(undefined);
+  let matchedCustomers = $state<number | undefined>(undefined);
   let companyNames = $state<Record<string, string>>({});
   let query = $state('');
   let loading = $state(false);
@@ -68,11 +70,13 @@
     if (query.trim()) qs.set('q', query.trim());
 
     try {
-      const [list, names] = await Promise.all([
-        apiRequest<CustomerSummary[]>(`/api/customers?${qs.toString()}`),
+      const [listResp, names] = await Promise.all([
+        apiRequestWithMeta<CustomerSummary[]>(`/api/customers?${qs.toString()}`),
         reset ? apiRequest<Record<string, string>>('/api/companies').catch(() => ({})) : Promise.resolve(companyNames)
       ]);
-      const added = list ?? [];
+      const added = listResp.data ?? [];
+      if (listResp.totalCount !== undefined) totalCustomers = listResp.totalCount;
+      if (listResp.filteredCount !== undefined) matchedCustomers = listResp.filteredCount;
       if (reset) {
         customers = added;
       } else {
@@ -232,6 +236,8 @@
   <TblxTable
     payload={customerTable}
     emptyMessage={t('customers.empty')}
+    totalEstimate={totalCustomers}
+    filteredEstimate={query.trim() ? matchedCustomers : undefined}
     hasMore={hasMore}
     loadingMore={loading || loadingMore}
     onLoadMore={() => void load(false)}

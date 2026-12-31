@@ -109,6 +109,29 @@ func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset 
 	return out, nil
 }
 
+// CountCustomers returns the unfiltered total customer count and the count matching search.
+func (s *Store) CountCustomers(ctx context.Context, search string) (int64, int64, error) {
+	var total int64
+	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM customers`).Scan(&total); err != nil {
+		return 0, 0, fmt.Errorf("count customers: %w", err)
+	}
+	q := strings.TrimSpace(search)
+	if q == "" {
+		return total, total, nil
+	}
+	like := "%" + q + "%"
+	var matched int64
+	err := s.h.Reader().QueryRowContext(
+		ctx,
+		`SELECT COUNT(*) FROM customers WHERE name LIKE ?1 OR street LIKE ?2 OR postal_code LIKE ?3 OR city LIKE ?4 OR country_code LIKE ?5`,
+		like, like, like, like, like,
+	).Scan(&matched)
+	if err != nil {
+		return total, 0, fmt.Errorf("count filtered customers: %w", err)
+	}
+	return total, matched, nil
+}
+
 // CreateCustomer inserts a new normalized customer row into customers.
 func (s *Store) CreateCustomer(ctx context.Context, in store.CustomerSummary) (store.CustomerSummary, error) {
 	name := collapseSpaces(in.Name)

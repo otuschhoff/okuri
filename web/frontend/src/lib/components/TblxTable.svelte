@@ -11,6 +11,7 @@
     searchable?: boolean;
     emptyMessage?: string;
     totalEstimate?: number;
+    filteredEstimate?: number;
     hasMore?: boolean;
     loadingMore?: boolean;
     onLoadMore?: () => void;
@@ -22,6 +23,7 @@
     searchable = true,
     emptyMessage = 'No records returned.',
     totalEstimate,
+    filteredEstimate,
     hasMore = false,
     loadingMore = false,
     onLoadMore,
@@ -256,6 +258,16 @@
       downloadJSON(`${slug}.json`, headers, rows);
     }
   }
+  const hasLocalFilter = $derived(
+    query.trim() !== '' || Object.keys(colFilters).length > 0
+  );
+  const totalCount = $derived(totalEstimate ?? payload.stats.totalRows);
+  const matchingCount = $derived(
+    hasLocalFilter ? visibleRowIndices.length : (filteredEstimate ?? totalCount)
+  );
+  const isFiltered = $derived(
+    hasLocalFilter || (filteredEstimate !== undefined && filteredEstimate !== totalCount)
+  );
 </script>
 
 <div class="okuri-surface flex min-h-0 flex-1 flex-col rounded-xl">
@@ -267,9 +279,18 @@
       <h2 class="text-sm font-bold">{payload.title}</h2>
       <span
         class="rounded-full px-2 py-0.5 text-[11px] font-medium"
-        style="background: var(--bg-card); color: var(--text-muted);"
+        style={isFiltered
+          ? 'background: var(--bg-card); color: var(--accent); border: 1px solid var(--accent);'
+          : 'background: var(--bg-card); color: var(--text-muted);'}
+        title={isFiltered
+          ? `${matchingCount.toLocaleString()} matching of ${totalCount.toLocaleString()} total`
+          : `${totalCount.toLocaleString()} total`}
       >
-        {visibleRowIndices.length.toLocaleString()} / {(totalEstimate ?? payload.stats.totalRows).toLocaleString()}
+        {#if isFiltered}
+          {matchingCount.toLocaleString()} / {totalCount.toLocaleString()}
+        {:else}
+          {totalCount.toLocaleString()}
+        {/if}
       </span>
     </div>
     <div class="relative flex flex-wrap items-center gap-1.5">

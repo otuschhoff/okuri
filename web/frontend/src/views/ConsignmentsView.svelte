@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { apiRequest, type Consignment, type ConsignmentLog } from '../lib/api';
+  import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
@@ -54,6 +54,8 @@
   }
 
   let items = $state<Consignment[]>([]);
+  let totalConsignments = $state<number | undefined>(undefined);
+  let matchedConsignments = $state<number | undefined>(undefined);
   let companyNames = $state<Record<string, string>>({});
   let facets = $state<ConsignmentFacets | null>(null);
   let selectedStates = $state<string[]>([]);
@@ -292,11 +294,13 @@
     hasMore = true;
     try {
       const [cResp, namesResp, facetsResp] = await Promise.all([
-        apiRequest<Consignment[]>(buildListURL(0)),
+        apiRequestWithMeta<Consignment[]>(buildListURL(0)),
         apiRequest<Record<string, string>>('/api/companies').catch(() => ({})),
         apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
       ]);
-      items = cResp ?? [];
+      items = cResp.data ?? [];
+      if (cResp.totalCount !== undefined) totalConsignments = cResp.totalCount;
+      if (cResp.filteredCount !== undefined) matchedConsignments = cResp.filteredCount;
       companyNames = namesResp ?? {};
       facets = facetsResp;
       nextOffset = items.length;
@@ -416,7 +420,13 @@
     <div>
       <h1 class="text-xl font-bold">{t('consignments.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        {filtered.length} / {items.length}
+        {#if search.trim() || selectedStates.length > 0 || Object.keys(colFilters).length > 0}
+          {filtered.length.toLocaleString()} / {(totalConsignments ?? items.length).toLocaleString()}
+        {:else if (dateFrom || dateTo) && matchedConsignments !== undefined && totalConsignments !== undefined && matchedConsignments !== totalConsignments}
+          {matchedConsignments.toLocaleString()} / {totalConsignments.toLocaleString()}
+        {:else}
+          {(totalConsignments ?? items.length).toLocaleString()}
+        {/if}
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">

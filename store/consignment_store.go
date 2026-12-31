@@ -41,8 +41,7 @@ const consignmentColumns = `idConsignment, xidConsignment, sTableId, sCompany, n
 	nDocuments, xsInsertUser, xdInsertTime, xbChanged, xsChangeUser, xdChangeTime, xRowVersion`
 
 // ListConsignments returns a bounded, filtered page of consignments.
-func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFilter) ([]domain.Consignment, error) {
-	d := s.h.Dialect()
+func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuilder) {
 	pb := paramBuilder{dialect: d}
 	where := make([]string, 0, 6)
 
@@ -64,6 +63,16 @@ func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFi
 	if f.DateTo != nil && !f.DateTo.IsZero() {
 		where = append(where, "dConsignmentDate <= "+pb.add(formatDateParam(d, *f.DateTo)))
 	}
+	if len(where) == 0 {
+		return "", pb
+	}
+	return " WHERE " + strings.Join(where, " AND "), pb
+}
+
+// ListConsignments returns filtered, sorted consignments for the requested page.
+func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFilter) ([]domain.Consignment, error) {
+	d := s.h.Dialect()
+	whereSQL, pb := buildConsignmentWhere(d, f)
 
 	limit, offset := f.Page.normalize()
 	orderBy := buildOrderBy(f.Page.SortBy, f.Page.SortDir, "idConsignment", map[string]string{
@@ -83,10 +92,7 @@ func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFi
 	q.WriteString("SELECT ")
 	q.WriteString(consignmentColumns)
 	q.WriteString(" FROM dConsignment")
-	if len(where) > 0 {
-		q.WriteString(" WHERE ")
-		q.WriteString(strings.Join(where, " AND "))
-	}
+	q.WriteString(whereSQL)
 	q.WriteString(" ORDER BY ")
 	q.WriteString(orderBy)
 	q.WriteByte(' ')
@@ -95,6 +101,23 @@ func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFi
 	return queryList(ctx, s.h.Reader(), "consignments", limit, q.String(), pb.args, func(rows *sql.Rows) (domain.Consignment, error) {
 		return scanConsignment(rows)
 	})
+}
+
+// CountConsignments returns the unfiltered total consignment count and the count matching f.
+func (s *ConsignmentStore) CountConsignments(ctx context.Context, f ConsignmentFilter) (int64, int64, error) {
+	var total int64
+	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM dConsignment`).Scan(&total); err != nil {
+		return 0, 0, fmt.Errorf("count consignments: %w", err)
+	}
+	whereSQL, pb := buildConsignmentWhere(s.h.Dialect(), f)
+	if whereSQL == "" {
+		return total, total, nil
+	}
+	var matched int64
+	if err := s.h.Reader().QueryRowContext(ctx, "SELECT COUNT(*) FROM dConsignment"+whereSQL, pb.args...).Scan(&matched); err != nil {
+		return total, 0, fmt.Errorf("count filtered consignments: %w", err)
+	}
+	return total, matched, nil
 }
 
 // GetConsignment returns a single consignment by primary key ID.

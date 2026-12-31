@@ -93,16 +93,21 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
+	searchQ := q.Get("q")
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		list, err := s.deps.V2Store.ListCustomers(r.Context(), q.Get("q"), limit, offset)
+		list, err := s.deps.V2Store.ListCustomers(r.Context(), searchQ, limit, offset)
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
+		if total, matched, cErr := s.deps.V2Store.CountCustomers(r.Context(), searchQ); cErr == nil {
+			w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+			w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
+		}
 		writeJSON(w, http.StatusOK, list)
 		return
 	}
-	list, err := s.deps.MasterData.ListCustomers(r.Context(), q.Get("q"), limit, offset)
+	list, err := s.deps.MasterData.ListCustomers(r.Context(), searchQ, limit, offset)
 	if err != nil {
 		writeDomainError(w, err)
 		return

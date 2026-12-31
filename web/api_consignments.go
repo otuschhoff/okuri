@@ -79,10 +79,15 @@ func (s *Server) handleConsignmentFacets(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) {
-	items, err := s.deps.Consignments.ListConsignments(r.Context(), parseConsignmentFilter(r))
+	f := parseConsignmentFilter(r)
+	items, err := s.deps.Consignments.ListConsignments(r.Context(), f)
 	if err != nil {
 		writeDomainError(w, err)
 		return
+	}
+	if total, matched, cErr := s.deps.Consignments.CountConsignments(r.Context(), f); cErr == nil {
+		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
 	}
 	writeJSON(w, http.StatusOK, items)
 }
