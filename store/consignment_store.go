@@ -386,7 +386,7 @@ func scanConsignment(rs rowScanner) (domain.Consignment, error) {
 		&c.DestinationCountry, &c.TradeType, &c.TradeCountry, &c.SupplierNumberGR, &c.SupplierNumberDR,
 		&c.DocumentCount, &c.Audit.InsertUser, &insT, &c.Audit.Changed, &c.Audit.ChangeUser, &chgT, &rv,
 	); err != nil {
-		return domain.Consignment{}, err //nolint:wrapcheck // caller wraps with entity context
+		return domain.Consignment{}, err
 	}
 	c.ConsignmentDate = consDate.t
 	c.State = domain.ConsignmentState(strings.TrimSpace(stateStr))

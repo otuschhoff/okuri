@@ -29,6 +29,7 @@ const (
 	sqlTimestampLayout = time.RFC3339Nano
 	auditInsertCols    = ", xsInsertUser, xdInsertTime, xbChanged, xsChangeUser, xdChangeTime"
 	rowVersionCol      = ", xRowVersion"
+	mssqlGUIDLen       = 16
 )
 
 // PageRequest specifies bounded offset pagination and optional sorting.
@@ -323,9 +324,9 @@ func (n *nullStr) Scan(src any) error {
 	case string:
 		*n.dst = v
 	case []byte:
-		if len(v) == 16 {
+		if len(v) == mssqlGUIDLen {
 			// MSSQL uniqueidentifier is stored mixed-endian (first 3 groups little-endian).
-			var b [16]byte
+			var b [mssqlGUIDLen]byte
 			b[0], b[1], b[2], b[3] = v[3], v[2], v[1], v[0]
 			b[4], b[5] = v[5], v[4]
 			b[6], b[7] = v[7], v[6]
