@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { apiRequest, type Consignment } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
@@ -98,9 +99,9 @@
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-xl font-bold">Customers</h1>
+      <h1 class="text-xl font-bold">{t('customers.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Customer companies and delivery/invoice addresses — click any customer to inspect their orders.
+        {t('customers.subtitle')}
       </p>
     </div>
     <div class="flex items-center gap-2">
@@ -108,7 +109,7 @@
         type="search"
         bind:value={query}
         oninput={onSearchInput}
-        placeholder="Search customer, street, ZIP, city…"
+        placeholder={t('customers.searchPlaceholder')}
         class="w-72"
         onkeydown={(e) => e.key === 'Enter' && load(true)}
       />
@@ -118,7 +119,7 @@
         class="rounded-md border px-3 py-1.5 text-xs font-semibold"
         style="border-color: var(--border-color); background: var(--bg-card);"
       >
-        Search
+        {t('common.search')}
       </button>
     </div>
   </div>

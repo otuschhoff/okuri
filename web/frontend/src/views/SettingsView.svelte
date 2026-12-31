@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { apiRequest, type Identity } from '../lib/api';
   import type { ThemePreference } from '../lib/theme.svelte';
+  import { getLocale, setLocale, t, type Locale } from '../lib/i18n.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
   interface SettingsResponse {
@@ -69,9 +70,9 @@
 
 <div class="max-w-3xl space-y-6">
   <div>
-    <h1 class="text-xl font-bold">Settings</h1>
+    <h1 class="text-xl font-bold">{t('settings.title')}</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Operational safety controls, display preferences, and runtime session details.
+      {t('settings.subtitle')}
     </p>
   </div>
 
@@ -90,19 +91,18 @@
     <div class="flex flex-wrap items-start justify-between gap-4">
       <div class="space-y-1">
         <div class="flex items-center gap-2">
-          <h2 class="text-sm font-bold">Read-Only Mode</h2>
+          <h2 class="text-sm font-bold">{t('settings.readOnlyTitle')}</h2>
           <StatusBadge
-            label={readOnly ? 'READ-ONLY ACTIVE' : 'WRITES ENABLED'}
+            label={readOnly ? t('settings.readOnlyActive') : t('settings.writesEnabled')}
             tone={readOnly ? 'warn' : 'ok'}
           />
         </div>
         <p class="text-xs" style="color: var(--text-muted);">
-          When enabled, all destructive and modifying API requests (creating consignments, state transitions,
-          packing edits, master data updates, and carrier label submissions) are blocked server-side with HTTP 503.
+          {t('settings.readOnlyDesc')}
         </p>
         {#if !isAdmin}
           <p class="text-xs font-medium" style="color: var(--status-warn-fg);">
-            Only users with the <code>admin</code> role can change this setting.
+            {t('settings.adminOnly')}
           </p>
         {/if}
       </div>
@@ -118,17 +118,45 @@
           ? 'background: var(--status-warn-bg); color: var(--status-warn-fg); border: 1px solid var(--status-warn-fg);'
           : 'background: var(--accent-strong); color: #ffffff;'}
       >
-        {saving ? 'Updating…' : readOnly ? 'Disable Read-Only' : 'Enable Read-Only'}
+        {saving ? '…' : readOnly ? t('settings.disableReadOnly') : t('settings.enableReadOnly')}
       </button>
+    </div>
+  </section>
+
+  <section class="okuri-surface rounded-xl p-5">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h2 class="text-sm font-bold">{t('settings.languageTitle')}</h2>
+        <p class="text-xs" style="color: var(--text-muted);">
+          {t('settings.languageDesc')}
+        </p>
+      </div>
+      <div
+        class="inline-flex rounded-md border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="group"
+        aria-label={t('settings.languageTitle')}
+      >
+        {#each ([{ code: 'en', label: 'English (EN)' }, { code: 'de', label: 'Deutsch (DE)' }, { code: 'jp', label: '日本語 (JP)' }] as { code: Locale; label: string }[]) as opt}
+          <button
+            type="button"
+            onclick={() => setLocale(opt.code)}
+            class="rounded px-3 py-1 transition-colors"
+            style={getLocale() === opt.code ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
     </div>
   </section>
 
   <section class="okuri-surface rounded-xl p-5">
     <div class="flex items-center justify-between gap-4">
       <div>
-        <h2 class="text-sm font-bold">Appearance</h2>
+        <h2 class="text-sm font-bold">{t('settings.appearanceTitle')}</h2>
         <p class="text-xs" style="color: var(--text-muted);">
-          Switch between Dark, Light, and System color themes.
+          {t('settings.appearanceDesc')}
         </p>
       </div>
       <button
@@ -137,28 +165,28 @@
         class="rounded-md border px-3 py-1.5 text-xs font-semibold capitalize"
         style="border-color: var(--border-color); background: var(--bg-card);"
       >
-        Theme: {themePref}
+        {themePref === 'dark' ? t('theme.dark') : themePref === 'light' ? t('theme.light') : t('theme.system')}
       </button>
     </div>
   </section>
 
   <section class="okuri-surface rounded-xl p-5 text-xs">
-    <h2 class="mb-3 text-sm font-bold">Runtime &amp; Session</h2>
+    <h2 class="mb-3 text-sm font-bold">{t('settings.runtimeTitle')}</h2>
     <dl class="grid grid-cols-1 gap-2 sm:grid-cols-2">
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
-        <dt style="color: var(--text-muted);">Signed-in User</dt>
+        <dt style="color: var(--text-muted);">{t('settings.signedInUser')}</dt>
         <dd class="mt-0.5 font-mono font-semibold">{identity.display_name || identity.username}</dd>
       </div>
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
-        <dt style="color: var(--text-muted);">Role &amp; Provider</dt>
+        <dt style="color: var(--text-muted);">{t('settings.roleProvider')}</dt>
         <dd class="mt-0.5 font-mono font-semibold uppercase">{identity.role} · {identity.provider}</dd>
       </div>
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
-        <dt style="color: var(--text-muted);">Storage Mode</dt>
+        <dt style="color: var(--text-muted);">{t('settings.storageMode')}</dt>
         <dd class="mt-0.5 font-mono font-semibold">{storageMode || '…'}</dd>
       </div>
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
-        <dt style="color: var(--text-muted);">Carrier Bridge</dt>
+        <dt style="color: var(--text-muted);">{t('settings.carrierBridge')}</dt>
         <dd class="mt-0.5 font-mono font-semibold">{carrierMode || '…'}</dd>
       </div>
     </dl>

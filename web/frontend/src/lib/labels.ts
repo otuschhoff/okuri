@@ -1,22 +1,25 @@
-const regionDisplay =
-  typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
-    ? new Intl.DisplayNames(['en'], { type: 'region' })
-    : null;
+import { intlLocale, t, type MessageKey } from './i18n.svelte';
 
-const STATE_LABELS: Record<string, string> = {
-  O: 'Open',
-  F: 'Released',
-  R: 'Ready',
-  V: 'Shipped',
-  S: 'Shipped',
-  E: 'Exported',
-  C: 'Closed',
-  X: 'Cancelled'
-};
+const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
+
+function getRegionDisplay(lang: string): Intl.DisplayNames | null {
+  if (displayNamesCache.has(lang)) {
+    return displayNamesCache.get(lang) ?? null;
+  }
+  const dn =
+    typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+      ? new Intl.DisplayNames([lang], { type: 'region' })
+      : null;
+  displayNamesCache.set(lang, dn);
+  return dn;
+}
+
+const KNOWN_STATES = new Set(['O', 'F', 'R', 'V', 'S', 'E', 'C', 'X']);
 
 export function formatCountry(code: string | undefined): string {
   const iso = (code ?? '').trim().toUpperCase();
   if (!iso) return '—';
+  const regionDisplay = getRegionDisplay(intlLocale());
   if (regionDisplay && iso.length === 2) {
     try {
       const name = regionDisplay.of(iso);
@@ -39,8 +42,11 @@ export function formatCompany(code: string | undefined, names: Record<string, st
 
 export function formatState(state: string | undefined): string {
   const s = (state ?? '').trim().toUpperCase();
-  if (!s) return 'Unset';
-  return STATE_LABELS[s] ?? s;
+  if (!s || s === 'UNSET') return t('state.UNSET');
+  if (KNOWN_STATES.has(s)) {
+    return t(`state.${s}` as MessageKey);
+  }
+  return s;
 }
 
 export function stateTone(state: string | undefined): 'ok' | 'warn' | 'err' | 'neutral' {

@@ -7,6 +7,7 @@
     nextThemePreference,
     type ThemePreference
   } from './lib/theme.svelte';
+  import { t } from './lib/i18n.svelte';
   import Sidebar, { type NavTab } from './lib/components/Sidebar.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
   import LoginView from './views/LoginView.svelte';
@@ -81,7 +82,7 @@
 
 {#if checkingAuth}
   <main class="flex h-screen items-center justify-center text-sm" style="color: var(--text-muted);">
-    Loading okuri…
+    {t('app.loading')}
   </main>
 {:else if !identity}
   <LoginView {themePref} onToggleTheme={toggleTheme} />
@@ -102,13 +103,13 @@
           class="mb-4 flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium"
           style="background: var(--status-warn-bg); color: var(--status-warn-fg); border-color: var(--status-warn-fg);"
         >
-          <span>Read-only mode is active — modifying and destructive actions are currently disabled.</span>
+          <span>{t('app.readonlyBanner')}</span>
           <button
             type="button"
             onclick={() => (activeTab = 'settings')}
             class="underline font-semibold"
           >
-            Settings
+            {t('nav.settings')}
           </button>
         </div>
       {/if}

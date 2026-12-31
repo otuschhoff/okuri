@@ -1,5 +1,6 @@
 <script lang="ts">
   import { apiRequest } from '../api';
+  import { t } from '../i18n.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
   interface SearchHit {
@@ -126,7 +127,7 @@
         type="search"
         bind:value={query}
         oninput={() => triggerSearch(query)}
-        placeholder="Full-text search (consignments, customers, parts, serials, tracking) or jump to view…"
+        placeholder={t('palette.placeholder')}
         class="mb-2 w-full"
         onkeydown={(e) => {
           if (e.key === 'Escape') onClose();

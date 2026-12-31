@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { apiRequest, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../lib/filter';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
@@ -74,16 +75,16 @@
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
-  const stateOptions = [
-    { value: 'O', label: 'Open' },
-    { value: 'F', label: 'Released' },
-    { value: 'V', label: 'Shipped' },
-    { value: 'E', label: 'Exported' },
-    { value: 'R', label: 'Ready' },
-    { value: 'S', label: 'Shipped' },
-    { value: 'C', label: 'Closed' },
-    { value: 'X', label: 'Cancelled' }
-  ];
+  const stateOptions = $derived([
+    { value: 'O', label: formatState('O') },
+    { value: 'F', label: formatState('F') },
+    { value: 'V', label: formatState('V') },
+    { value: 'E', label: formatState('E') },
+    { value: 'R', label: formatState('R') },
+    { value: 'S', label: formatState('S') },
+    { value: 'C', label: formatState('C') },
+    { value: 'X', label: formatState('X') }
+  ]);
 
   function cellText(c: Consignment, key: ColKey): string {
     switch (key) {
@@ -377,9 +378,9 @@
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-xl font-bold">Consignments</h1>
+      <h1 class="text-xl font-bold">{t('consignments.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Showing {filtered.length} of {items.length} loaded consignments (newest first).
+        {filtered.length} / {items.length}
       </p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
@@ -388,17 +389,17 @@
         class="rounded-md border px-2.5 py-1.5 text-xs font-semibold"
         style="border-color: var(--border-color); background: var(--bg-card);"
       >
-        Export XLSX
+        {t('consignments.exportXLSX')}
       </a>
       <a
         href="/api/consignments/export.csv"
         class="rounded-md border px-2.5 py-1.5 text-xs font-semibold"
         style="border-color: var(--border-color); background: var(--bg-card);"
       >
-        Export CSV
+        {t('consignments.exportCSV')}
       </a>
-      <input type="text" bind:value={company} placeholder="Company" class="w-20" />
-      <input type="number" min="1" bind:value={consignmentNumber} placeholder="Number" class="w-24" />
+      <input type="text" bind:value={company} placeholder={t('consignments.col.company')} class="w-20" />
+      <input type="number" min="1" bind:value={consignmentNumber} placeholder={t('consignments.col.number')} class="w-24" />
       <input type="text" bind:value={destCountry} placeholder="ISO2" maxlength={2} class="w-16 uppercase" />
       <button
         type="button"
@@ -406,7 +407,7 @@
         class="rounded-md px-3 py-1.5 text-xs font-semibold text-white"
         style="background: var(--accent-strong);"
       >
-        + New Consignment
+        {t('consignments.new')}
       </button>
     </div>
   </div>

@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import { formatCountry, formatState } from '../lib/labels';
+  import { t } from '../lib/i18n.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import PieChart from '../lib/components/PieChart.svelte';
   import StackedTimelineChart, { type TimelinePoint } from '../lib/components/StackedTimelineChart.svelte';
@@ -122,9 +123,9 @@
 <div class="space-y-6">
   <div class="flex items-center justify-between">
     <div>
-      <h1 class="text-xl font-bold">Operations Dashboard</h1>
+      <h1 class="text-xl font-bold">{t('dashboard.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">
-        Live SQL aggregates across all consignments, stacked timeline, carrier events, and SSE stream.
+        {t('dashboard.subtitle')}
       </p>
     </div>
     <button
@@ -133,7 +134,7 @@
       class="rounded-md border px-3 py-1.5 text-xs font-semibold"
       style="border-color: var(--border-color); background: var(--bg-card);"
     >
-      Refresh
+      {t('common.refresh')}
     </button>
   </div>
 
@@ -145,7 +146,7 @@
 
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-4">
     <div class="okuri-card rounded-xl p-4">
-      <div class="text-xs font-medium" style="color: var(--text-muted);">Total Consignments</div>
+      <div class="text-xs font-medium" style="color: var(--text-muted);">{t('dashboard.totalConsignments')}</div>
       <div class="mt-1 text-2xl font-bold">{loading ? '…' : (stats?.total_consignments ?? 0).toLocaleString()}</div>
     </div>
     {#each (stats?.by_state ?? []).slice(0, 3) as st}
@@ -160,10 +161,10 @@
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">
       <section class="okuri-surface rounded-xl p-4">
         <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-bold">By State</h2>
+          <h2 class="text-sm font-bold">{t('dashboard.byState')}</h2>
           <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
-            <button type="button" onclick={() => setCardMode('state', 'pie')} class="rounded px-2 py-0.5" style={cardModes.state === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
-            <button type="button" onclick={() => setCardMode('state', 'bars')} class="rounded px-2 py-0.5" style={cardModes.state === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+            <button type="button" onclick={() => setCardMode('state', 'pie')} class="rounded px-2 py-0.5" style={cardModes.state === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.pie')}</button>
+            <button type="button" onclick={() => setCardMode('state', 'bars')} class="rounded px-2 py-0.5" style={cardModes.state === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.bars')}</button>
           </div>
         </div>
         {#if cardModes.state === 'pie'}
@@ -190,10 +191,10 @@
 
       <section class="okuri-surface rounded-xl p-4">
         <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-bold">By Company</h2>
+          <h2 class="text-sm font-bold">{t('dashboard.byCompany')}</h2>
           <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
-            <button type="button" onclick={() => setCardMode('company', 'pie')} class="rounded px-2 py-0.5" style={cardModes.company === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
-            <button type="button" onclick={() => setCardMode('company', 'bars')} class="rounded px-2 py-0.5" style={cardModes.company === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+            <button type="button" onclick={() => setCardMode('company', 'pie')} class="rounded px-2 py-0.5" style={cardModes.company === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.pie')}</button>
+            <button type="button" onclick={() => setCardMode('company', 'bars')} class="rounded px-2 py-0.5" style={cardModes.company === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.bars')}</button>
           </div>
         </div>
         {#if cardModes.company === 'pie'}
@@ -220,10 +221,10 @@
 
       <section class="okuri-surface rounded-xl p-4">
         <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-sm font-bold">Top Destinations</h2>
+          <h2 class="text-sm font-bold">{t('dashboard.topDestinations')}</h2>
           <div class="inline-flex rounded border p-0.5 text-[11px] font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">
-            <button type="button" onclick={() => setCardMode('country', 'pie')} class="rounded px-2 py-0.5" style={cardModes.country === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Pie</button>
-            <button type="button" onclick={() => setCardMode('country', 'bars')} class="rounded px-2 py-0.5" style={cardModes.country === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>Bars</button>
+            <button type="button" onclick={() => setCardMode('country', 'pie')} class="rounded px-2 py-0.5" style={cardModes.country === 'pie' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.pie')}</button>
+            <button type="button" onclick={() => setCardMode('country', 'bars')} class="rounded px-2 py-0.5" style={cardModes.country === 'bars' ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}>{t('common.bars')}</button>
           </div>
         </div>
         {#if cardModes.country === 'pie'}
@@ -252,9 +253,9 @@
     <section class="okuri-surface space-y-3 rounded-xl p-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 class="text-sm font-bold">Consignment Timeline (Stacked by State)</h2>
+          <h2 class="text-sm font-bold">{t('dashboard.timelineTitle')}</h2>
           <p class="text-[11px]" style="color: var(--text-muted);">
-            Monthly shipment volume stacked by state — filter by state and/or destination country.
+            {t('dashboard.timelineSubtitle')}
           </p>
         </div>
         {#if tlCountries.length > 0 || tlStates.length > 0}
@@ -268,7 +269,7 @@
             class="rounded border px-2 py-1 text-xs"
             style="border-color: var(--border-color); background: var(--bg-card);"
           >
-            Clear Timeline Filters
+            {t('dashboard.clearTimeline')}
           </button>
         {/if}
       </div>
@@ -300,9 +301,9 @@
 
   <div class="grid grid-cols-1 gap-4 lg:grid-cols-2">
     <section class="okuri-surface rounded-xl p-4">
-      <h2 class="mb-3 text-sm font-bold">Recent Carrier Events</h2>
+      <h2 class="mb-3 text-sm font-bold">{t('dashboard.recentCarrier')}</h2>
       {#if carrierEvents.length === 0}
-        <p class="text-xs" style="color: var(--text-muted);">No carrier events recorded yet.</p>
+        <p class="text-xs" style="color: var(--text-muted);">{t('dashboard.noCarrierEvents')}</p>
       {:else}
         <ul class="space-y-2 text-xs">
           {#each carrierEvents as ev}
@@ -324,9 +325,9 @@
     </section>
 
     <section class="okuri-surface rounded-xl p-4">
-      <h2 class="mb-3 text-sm font-bold">Live SSE Event Stream</h2>
+      <h2 class="mb-3 text-sm font-bold">{t('dashboard.liveSSE')}</h2>
       {#if sseMessages.length === 0}
-        <p class="text-xs" style="color: var(--text-muted);">Listening on /api/events…</p>
+        <p class="text-xs" style="color: var(--text-muted);">{t('dashboard.listeningSSE')}</p>
       {:else}
         <ul class="space-y-1.5 font-mono text-xs">
           {#each sseMessages as msg}
