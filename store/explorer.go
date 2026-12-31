@@ -543,7 +543,7 @@ func (s *MasterDataStore) ListCustomers(
 	query := `SELECT sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` + countryExpr + `, COUNT(DISTINCT xidOwner) AS cnt
 		FROM bAddress WHERE ` + strings.Join(where, " AND ") +
 		` GROUP BY sName1, COALESCE(sStreet1, ''), COALESCE(sZip, ''), COALESCE(sCity, ''), ` + countryExpr +
-		` ORDER BY cnt DESC, sName1 ASC ` + d.LimitOffset(limitIdx, offsetIdx)
+		` ORDER BY sName1 ASC, cnt DESC ` + d.LimitOffset(limitIdx, offsetIdx)
 
 	return queryList(ctx, s.h.Reader(), "customers", limit, query, pb.args, func(rows *sql.Rows) (CustomerSummary, error) {
 		var cs CustomerSummary
