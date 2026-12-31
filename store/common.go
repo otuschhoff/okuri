@@ -8,8 +8,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/otuschhoff/okuri/db"
 	"github.com/otuschhoff/okuri/domain"
@@ -282,9 +285,122 @@ func scanWithAudit(rs rowScanner, meta *domain.AuditMeta, fields ...any) error {
 	dest := make([]any, 0, len(fields)+6)
 	dest = append(dest, fields...)
 	dest = append(dest, &meta.InsertUser, &au.insT, &meta.Changed, &meta.ChangeUser, &au.chgT, &au.rv)
-	if err := rs.Scan(dest...); err != nil {
+	if err := scanNullSafe(rs, dest...); err != nil {
 		return fmt.Errorf("scan row: %w", err)
 	}
 	au.apply(meta)
+	return nil
+}
+
+// scanNullSafe wraps bare *string, *int, *int16, and *bool scan destinations so
+// nullable legacy SQL Server columns (including uniqueidentifier 16-byte GUIDs)
+// decode to Go zero values instead of failing with "converting NULL is unsupported".
+func scanNullSafe(rs rowScanner, dest ...any) error {
+	wrapped := make([]any, len(dest))
+	for i, d := range dest {
+		switch p := d.(type) {
+		case *string:
+			wrapped[i] = &nullStr{dst: p}
+		case *int:
+			wrapped[i] = &nullInt{dst: p}
+		case *int16:
+			wrapped[i] = &nullInt16{dst: p}
+		case *bool:
+			wrapped[i] = &nullBool{dst: p}
+		default:
+			wrapped[i] = d
+		}
+	}
+	return rs.Scan(wrapped...) //nolint:wrapcheck // caller adds table/query context
+}
+
+type nullStr struct{ dst *string }
+
+func (n *nullStr) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*n.dst = ""
+	case string:
+		*n.dst = v
+	case []byte:
+		if len(v) == 16 {
+			// MSSQL uniqueidentifier is stored mixed-endian (first 3 groups little-endian).
+			var b [16]byte
+			b[0], b[1], b[2], b[3] = v[3], v[2], v[1], v[0]
+			b[4], b[5] = v[5], v[4]
+			b[6], b[7] = v[7], v[6]
+			copy(b[8:], v[8:])
+			if u, err := uuid.FromBytes(b[:]); err == nil {
+				*n.dst = u.String()
+				return nil
+			}
+		}
+		*n.dst = string(v)
+	default:
+		*n.dst = fmt.Sprint(v)
+	}
+	return nil
+}
+
+type nullInt struct{ dst *int }
+
+func (n *nullInt) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*n.dst = 0
+	case int64:
+		*n.dst = int(v)
+	case int32:
+		*n.dst = int(v)
+	case int16:
+		*n.dst = int(v)
+	case uint8:
+		*n.dst = int(v)
+	case []byte:
+		parsed, err := strconv.Atoi(strings.TrimSpace(string(v)))
+		if err != nil {
+			return fmt.Errorf("parse int: %w", err)
+		}
+		*n.dst = parsed
+	case string:
+		parsed, err := strconv.Atoi(strings.TrimSpace(v))
+		if err != nil {
+			return fmt.Errorf("parse int: %w", err)
+		}
+		*n.dst = parsed
+	default:
+		return fmt.Errorf("unsupported int scan type %T", src)
+	}
+	return nil
+}
+
+type nullInt16 struct{ dst *int16 }
+
+func (n *nullInt16) Scan(src any) error {
+	var tmp int
+	if err := (&nullInt{dst: &tmp}).Scan(src); err != nil {
+		return err
+	}
+	*n.dst = int16(tmp) //nolint:gosec // G115: legacy SQL SMALLINT column fits int16
+	return nil
+}
+
+type nullBool struct{ dst *bool }
+
+func (n *nullBool) Scan(src any) error {
+	switch v := src.(type) {
+	case nil:
+		*n.dst = false
+	case bool:
+		*n.dst = v
+	case int64:
+		*n.dst = v != 0
+	case int32:
+		*n.dst = v != 0
+	case uint8:
+		*n.dst = v != 0
+	default:
+		return fmt.Errorf("unsupported bool scan type %T", src)
+	}
 	return nil
 }

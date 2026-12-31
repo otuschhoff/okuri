@@ -258,7 +258,7 @@ func (s *ConsignmentStore) ListConsignmentLogs(ctx context.Context, consignmentI
 		var dt sqlTime
 		var actionInt int
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&entry.ID, &entry.ConsignmentID, &dt, &actionInt,
 			&entry.Info, &entry.AdditionalInfo, &entry.User, &entry.InsertUser, &rv,
 		); err != nil {
@@ -357,7 +357,7 @@ func (s *ConsignmentStore) ListSerialNumbers(
 		var sn domain.DocumentItemSerialNumber
 		var insT, chgT sqlTime
 		var rv []byte
-		if err := rows.Scan(
+		if err := scanNullSafe(rows,
 			&sn.GUID, &sn.DocumentItemGUID, &sn.SerialNumber, &sn.SerialNumberII,
 			&sn.Description, &sn.CIP,
 			&sn.Audit.InsertUser, &insT, &sn.Audit.Changed, &sn.Audit.ChangeUser, &chgT, &rv,
@@ -380,7 +380,7 @@ func scanConsignment(rs rowScanner) (domain.Consignment, error) {
 	var consDate, insT, chgT sqlTime
 	var stateStr string
 	var rv []byte
-	if err := rs.Scan(
+	if err := scanNullSafe(rs,
 		&c.ID, &c.GUID, &c.TableID, &c.Company, &c.ConsignmentNumber,
 		&consDate, &stateStr, &c.MainDocumentID, &c.CustomerVATNumber, &c.CustomerAddressGUID,
 		&c.DestinationCountry, &c.TradeType, &c.TradeCountry, &c.SupplierNumberGR, &c.SupplierNumberDR,
