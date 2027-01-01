@@ -13,21 +13,27 @@ import (
 )
 
 const (
-	blobDirPerm  = 0o750
-	blobFilePerm = 0o400
+	blobDirPerm    = 0o750
+	blobFilePerm   = 0o400
+	defaultBlobExt = ".bin"
 )
 
 // VoucherBlob represents an immutable, content-addressed file stored outside SQLite.
+// DisplayName, DocLabel, Carrier, and EventTime are computed read-time presentation fields.
 type VoucherBlob struct {
-	ID         int64  `json:"id"`
-	SHA256     string `json:"sha256"`
-	EntityType string `json:"entity_type"`
-	EntityID   string `json:"entity_id"`
-	DocType    string `json:"doc_type"`
-	FileName   string `json:"file_name"`
-	RelPath    string `json:"rel_path"`
-	SizeBytes  int64  `json:"size_bytes"`
-	CreatedAt  string `json:"created_at"`
+	ID          int64  `json:"id"`
+	SHA256      string `json:"sha256"`
+	EntityType  string `json:"entity_type"`
+	EntityID    string `json:"entity_id"`
+	DocType     string `json:"doc_type"`
+	FileName    string `json:"file_name"`
+	RelPath     string `json:"rel_path"`
+	SizeBytes   int64  `json:"size_bytes"`
+	CreatedAt   string `json:"created_at"`
+	DisplayName string `json:"display_name,omitempty"`
+	DocLabel    string `json:"doc_label,omitempty"`
+	Carrier     string `json:"carrier,omitempty"`
+	EventTime   string `json:"event_time,omitempty"`
 }
 
 // BlobStore manages read-only, content-addressed WORM blobs on disk
@@ -162,11 +168,11 @@ func (b *BlobStore) Root() string {
 func sanitizeBlobExt(ext string) string {
 	ext = strings.ToLower(strings.TrimSpace(ext))
 	if ext == "" || len(ext) > 8 || ext[0] != '.' {
-		return ".bin"
+		return defaultBlobExt
 	}
 	for _, r := range ext[1:] {
 		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
-			return ".bin"
+			return defaultBlobExt
 		}
 	}
 	return ext

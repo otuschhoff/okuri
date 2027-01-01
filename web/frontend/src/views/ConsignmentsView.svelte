@@ -10,6 +10,8 @@
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import CarrierBadge from '../lib/components/CarrierBadge.svelte';
+  import FileTypeIcon from '../lib/components/FileTypeIcon.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
 
   interface Props {
@@ -191,12 +193,23 @@
     entity_id: string;
     doc_type: string;
     file_name: string;
+    display_name?: string;
+    doc_label?: string;
+    carrier?: string;
+    event_time?: string;
     size_bytes: number;
     created_at: string;
   }
 
+  interface CarrierInfo {
+    carrier?: string;
+    tracking_ids?: string[];
+    carrier_order?: string;
+  }
+
   let activeFiles = $state<StoredFile[]>([]);
   let activeWormBlobs = $state<VoucherBlob[]>([]);
+  let activeCarrierInfo = $state<CarrierInfo | null>(null);
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
@@ -481,6 +494,7 @@
     activeConsignment = c;
     if (updateURL) onSelectId?.(String(c.id));
     activeCustomer = null;
+    activeCarrierInfo = null;
     activeLogs = [];
     activeDocs = [];
     activeFiles = [];
@@ -492,6 +506,7 @@
         apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${c.id}`),
         apiRequest<{
           customer?: LinkedCustomer | null;
+          carrier_info?: CarrierInfo | null;
           documents: ConsignmentDocument[];
           files?: StoredFile[];
           items: DocumentItem[];
@@ -501,6 +516,7 @@
       ]);
       activeConsignment = detail.consignment ?? c;
       activeCustomer = docsResp.customer ?? null;
+      activeCarrierInfo = docsResp.carrier_info ?? null;
       activeLogs = detail.logs ?? [];
       activeDocs = docsResp.documents ?? [];
       activeFiles = docsResp.files ?? [];
@@ -915,6 +931,52 @@
         </div>
       {/if}
 
+      {#if activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order)}
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
+          <div class="flex flex-wrap items-center gap-2">
+            <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Carrier</span>
+            {#if activeCarrierInfo.carrier}
+              <CarrierBadge carrier={activeCarrierInfo.carrier} />
+            {/if}
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            {#if activeCarrierInfo.tracking_ids && activeCarrierInfo.tracking_ids.length > 0}
+              {#each activeCarrierInfo.tracking_ids as tid}
+                <a
+                  href={`/tracking-ids/${encodeURIComponent(tid)}`}
+                  onclick={(e) => {
+                    if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                      e.preventDefault();
+                      onNavigate?.('tracking-ids', tid);
+                    }
+                  }}
+                  class="select-text rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                  style="border-color: var(--border-color); background: var(--bg-main); color: var(--accent);"
+                >
+                  {tid}
+                </a>
+              {/each}
+            {/if}
+            {#if activeCarrierInfo.carrier_order}
+              <a
+                href={`/carrier-orders/${encodeURIComponent(activeCarrierInfo.carrier_order)}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                    e.preventDefault();
+                    onNavigate?.('carrier-orders', activeCarrierInfo?.carrier_order);
+                  }
+                }}
+                class="select-text font-mono text-[11px] underline-offset-2 hover:underline"
+                style="color: var(--text-muted);"
+                title="Carrier booking order"
+              >
+                Order {activeCarrierInfo.carrier_order}
+              </a>
+            {/if}
+          </div>
+        </div>
+      {/if}
+
       <div class="flex flex-wrap gap-2">
         <a href={`/api/consignments/${activeConsignment.id}/pdf/delivery_note`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Delivery Note PDF</a>
         <a href={`/api/consignments/${activeConsignment.id}/pdf/packing_list`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Packing List PDF</a>
@@ -1059,14 +1121,20 @@
           </h3>
           <ul class="space-y-1.5">
             {#each activeWormBlobs as b}
-              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 truncate font-semibold">
-                    <Paperclip class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
-                    <span class="truncate" title={b.file_name}>{b.file_name}</span>
-                  </div>
-                  <div class="mt-0.5 font-mono text-[10px]" style="color: var(--text-muted);">
-                    {b.doc_type} · {formatBytes(b.size_bytes)} · sha256:{b.sha256.slice(0, 12)}
+              <li class="flex items-center justify-between gap-2.5 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="flex min-w-0 items-center gap-2.5">
+                  <FileTypeIcon filename={b.display_name || b.file_name} size={26} />
+                  <div class="min-w-0">
+                    <div class="select-text truncate font-semibold" title={`Original archived file: ${b.file_name}`}>
+                      {b.display_name || b.file_name}
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]" style="color: var(--text-muted);">
+                      <span>{b.doc_label || b.doc_type}</span>
+                      <span>·</span>
+                      <span>{formatBytes(b.size_bytes)}</span>
+                      <span>·</span>
+                      <span class="select-text font-mono">sha256:{b.sha256.slice(0, 12)}</span>
+                    </div>
                   </div>
                 </div>
                 <a

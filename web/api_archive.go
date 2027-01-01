@@ -56,7 +56,7 @@ func (s *Server) handleListArchiveBlobs(w http.ResponseWriter, r *http.Request) 
 			writeDomainError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, blobs)
+		writeJSON(w, http.StatusOK, s.deps.V2Store.EnrichVoucherBlobs(r.Context(), blobs))
 		return
 	}
 	limit, _ := strconv.Atoi(q.Get("limit"))
@@ -65,7 +65,7 @@ func (s *Server) handleListArchiveBlobs(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, blobs)
+	writeJSON(w, http.StatusOK, s.deps.V2Store.EnrichVoucherBlobs(r.Context(), blobs))
 }
 
 func (s *Server) handleDownloadArchiveBlob(w http.ResponseWriter, r *http.Request) {
@@ -83,6 +83,7 @@ func (s *Server) handleDownloadArchiveBlob(w http.ResponseWriter, r *http.Reques
 		writeDomainError(w, err)
 		return
 	}
+	meta = s.deps.V2Store.EnrichVoucherBlob(r.Context(), meta)
 	payload, err := s.deps.BlobStore.Read(meta.RelPath, meta.SHA256)
 	if err != nil {
 		if errors.Is(err, v2.ErrBlobIntegrity) {
@@ -105,7 +106,11 @@ func (s *Server) handleDownloadArchiveBlob(w http.ResponseWriter, r *http.Reques
 		})
 	}
 
-	safeName := strings.ReplaceAll(textutil.SingleLineUTF8(meta.FileName, maxPDFFilenameRunes), `"`, "")
+	downloadName := meta.DisplayName
+	if downloadName == "" {
+		downloadName = meta.FileName
+	}
+	safeName := strings.ReplaceAll(textutil.SingleLineUTF8(downloadName, maxPDFFilenameRunes), `"`, "")
 	if safeName == "" {
 		safeName = "archive-document.bin"
 	}

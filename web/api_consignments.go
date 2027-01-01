@@ -14,6 +14,7 @@ import (
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/reports"
 	"github.com/otuschhoff/okuri/store"
+	v2 "github.com/otuschhoff/okuri/v2"
 )
 
 func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
@@ -161,9 +162,14 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		return
 	}
 	var customer *store.CustomerSummary
+	var carrierInfo *v2.ConsignmentCarrierInfo
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
 		if cs, ok := s.deps.V2Store.GetCustomerForConsignment(r.Context(), c.ID); ok {
 			customer = &cs
+		}
+		ci := s.deps.V2Store.GetConsignmentCarrierInfo(r.Context(), int64(c.ID))
+		if ci.Carrier != "" || len(ci.TrackingIDs) > 0 || ci.CarrierOrder != "" {
+			carrierInfo = &ci
 		}
 	}
 	if customer == nil {
@@ -180,6 +186,7 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 	writeJSON(w, http.StatusOK, map[string]any{
 		"consignment":   c,
 		jsonKeyCustomer: customer,
+		"carrier_info":  carrierInfo,
 		"documents":     docs,
 		"files":         files,
 		"items":         items,

@@ -10,6 +10,8 @@
   import DetailPane from '../lib/components/DetailPane.svelte';
   import ShipmentContextSection from '../lib/components/ShipmentContextSection.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
+  import CarrierBadge from '../lib/components/CarrierBadge.svelte';
+  import FileTypeIcon from '../lib/components/FileTypeIcon.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
   interface Props {
@@ -70,6 +72,10 @@
     entity_id: string;
     doc_type: string;
     file_name: string;
+    display_name?: string;
+    doc_label?: string;
+    carrier?: string;
+    event_time?: string;
     size_bytes: number;
     created_at: string;
   }
@@ -302,7 +308,7 @@
         <div class="flex items-center justify-between gap-2">
           <div class="select-text font-mono text-sm font-bold">{selected.tracking_id}</div>
           {#if selected.carrier_guess}
-            <StatusBadge label={selected.carrier_guess} tone="ok" />
+            <CarrierBadge carrier={selected.carrier_guess} />
           {/if}
         </div>
         <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
@@ -427,11 +433,20 @@
           </h3>
           <ul class="space-y-1.5">
             {#each archivedBlobs as b}
-              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="min-w-0">
-                  <div class="truncate font-semibold" title={b.file_name}>{b.file_name}</div>
-                  <div class="mt-0.5 font-mono text-[10px]" style="color: var(--text-muted);">
-                    {b.doc_type} · {(b.size_bytes / 1024).toFixed(1)} KiB · sha256:{b.sha256.slice(0, 12)}
+              <li class="flex items-center justify-between gap-2.5 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="flex min-w-0 items-center gap-2.5">
+                  <FileTypeIcon filename={b.display_name || b.file_name} size={26} />
+                  <div class="min-w-0">
+                    <div class="select-text truncate font-semibold" title={`Original archived file: ${b.file_name}`}>
+                      {b.display_name || b.file_name}
+                    </div>
+                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]" style="color: var(--text-muted);">
+                      <span>{b.doc_label || b.doc_type}</span>
+                      <span>·</span>
+                      <span>{(b.size_bytes / 1024).toFixed(1)} KiB</span>
+                      <span>·</span>
+                      <span class="select-text font-mono">sha256:{b.sha256.slice(0, 12)}</span>
+                    </div>
                   </div>
                 </div>
                 <a
@@ -441,7 +456,7 @@
                   class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
                   style="border-color: var(--border-color); background: var(--bg-main);"
                 >
-                  Open PDF
+                  Open
                   <ExternalLink class="h-2.5 w-2.5 opacity-60" />
                 </a>
               </li>

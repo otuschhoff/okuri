@@ -103,3 +103,67 @@ func TestArchiveHelpersDecodeAndGunzip(t *testing.T) {
 		t.Fatalf("gunzip failed: err=%v got=%q", err, plain)
 	}
 }
+
+func TestFormatVoucherBlobDisplayName(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name      string
+		blob      VoucherBlob
+		eventTime string
+		carrier   string
+		wantName  string
+		wantLabel string
+	}{
+		{
+			name:      "UUID shipping label with full timestamp",
+			blob:      VoucherBlob{DocType: "carrier_label", FileName: "73C9C13F-6AC9-41F9-AA6B-5348797759F2.pdf"},
+			eventTime: "2026-12-15 10:43:17",
+			carrier:   "FedEx",
+			wantName:  "2026-12-15 - 10-43-17 - FedEx Shipping Label.pdf",
+			wantLabel: "Shipping Label",
+		},
+		{
+			name:      "Closing handover manifest XML",
+			blob:      VoucherBlob{DocType: "closing_manifest", FileName: "List_b51c9b3a-dba0-4f05-9847-240d83c0d7ea_1_FED_701.xml"},
+			eventTime: "2026-12-15 16:05:12",
+			carrier:   "FedEx",
+			wantName:  "2026-12-15 - 16-05-12 - FedEx Handover Manifest.xml",
+			wantLabel: "Handover Manifest",
+		},
+		{
+			name:      "Closing shipments XML",
+			blob:      VoucherBlob{DocType: "closing_shipments", FileName: "Shipments_b51c9b3a-dba0-4f05-9847-240d83c0d7ea_1_FED_701.xml"},
+			eventTime: "2026-12-15 16:05:12",
+			carrier:   "FedEx",
+			wantName:  "2026-12-15 - 16-05-12 - FedEx Closing Shipments.xml",
+			wantLabel: "Closing Shipments",
+		},
+		{
+			name:      "ATLAS export declaration strips embedded date tail",
+			blob:      VoucherBlob{DocType: "carrier_label", FileName: "EXP-1-DE2000970-0030-DE007602_00000003796225680-A#20250206-123130226 (002).pdf"},
+			eventTime: "2025-02-06 12:31:30",
+			carrier:   "DHL",
+			wantName:  "2025-02-06 - 12-31-30 - DHL Export Customs Declaration.pdf",
+			wantLabel: "Export Customs Declaration",
+		},
+		{
+			name:      "Custom attached PDF strips trailing YYMMDD date hint",
+			blob:      VoucherBlob{DocType: "carrier_label", FileName: "SNK_CONTI241226.pdf"},
+			eventTime: "2024-12-26 09:15:00",
+			carrier:   "DHL",
+			wantName:  "2024-12-26 - 09-15-00 - SNK CONTI.pdf",
+			wantLabel: "Customs / Shipping Document",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			gotName, gotLabel := FormatVoucherBlobDisplayName(tc.blob, tc.eventTime, tc.carrier)
+			if gotName != tc.wantName || gotLabel != tc.wantLabel {
+				t.Fatalf("got (%q, %q), want (%q, %q)", gotName, gotLabel, tc.wantName, tc.wantLabel)
+			}
+		})
+	}
+}
