@@ -384,6 +384,16 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			match_confidence TEXT NOT NULL DEFAULT '',
 			synced_at TEXT NOT NULL DEFAULT ''
 		) STRICT, WITHOUT ROWID`,
+
+		`CREATE TABLE IF NOT EXISTS customer_merges (
+			alias_key TEXT PRIMARY KEY,
+			canonical_key TEXT NOT NULL,
+			reason TEXT NOT NULL DEFAULT 'typo',
+			merged_by TEXT NOT NULL DEFAULT '',
+			merged_at TEXT NOT NULL DEFAULT '',
+			CHECK (alias_key != canonical_key)
+		) STRICT, WITHOUT ROWID`,
+		`CREATE INDEX IF NOT EXISTS idx_customer_merges_canonical ON customer_merges(canonical_key)`,
 	}
 
 	for _, stmt := range stmts {

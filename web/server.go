@@ -233,6 +233,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.registerConsignmentRoutes(mux)
 	mux.Handle("GET /api/files/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDownloadStoredFile)))
 	s.registerMasterDataRoutes(mux)
+	s.registerCustomerMergeRoutes(mux)
 	s.registerDirectoryRoutes(mux)
 	s.registerOrderRoutes(mux)
 	s.registerComplianceRoutes(mux)
@@ -297,7 +298,10 @@ func isMetadataSyncPath(path string) bool {
 	if strings.HasPrefix(path, "/api/tracking-ids/") && strings.HasSuffix(path, "/sync") {
 		return true
 	}
-	if path == "/api/agents/sync-directory" {
+	if path == "/api/agents/sync-directory" ||
+		path == "/api/customers/merge" ||
+		path == "/api/customers/auto-merge" ||
+		strings.HasPrefix(path, "/api/customers/merges/") {
 		return true
 	}
 	return strings.HasPrefix(path, "/api/agents/") && strings.HasSuffix(path, "/directory-link")

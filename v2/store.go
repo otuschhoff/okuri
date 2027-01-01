@@ -83,46 +83,16 @@ func (s *Store) Ready(ctx context.Context) bool {
 	return s != nil && s.Status(ctx).Ready
 }
 
-// ListCustomers returns deduplicated, junk-filtered customers sorted alphabetically by name,
+// ListCustomers returns canonical (non-alias) deduplicated customers with rolled-up order counts,
 // optionally excluding customers belonging exclusively to excludeCompanies.
 func (s *Store) ListCustomers(ctx context.Context, search string, limit, offset int, excludeCompanies ...string) ([]store.CustomerSummary, error) {
-	if limit <= 0 || limit > maxV2Limit {
-		limit = defaultV2Limit
-	}
-	offset = max(offset, 0)
-
-	where, args := buildCustomerFilter(search, excludeCompanies)
-	args = append(args, limit, offset)
-	query := fmt.Sprintf(
-		`SELECT id, name, street, postal_code, city, country_code, order_count FROM customers%s ORDER BY name COLLATE NOCASE ASC, order_count DESC LIMIT ?%d OFFSET ?%d`,
-		where, len(args)-1, len(args),
-	)
-	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("v2 list customers: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	out := make([]store.CustomerSummary, 0, limit)
-	for rows.Next() {
-		var cs store.CustomerSummary
-		if scanErr := rows.Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount); scanErr != nil {
-			return nil, fmt.Errorf("v2 scan customer: %w", scanErr)
-		}
-		out = append(out, cs)
-	}
-	if rErr := rows.Err(); rErr != nil {
-		return nil, fmt.Errorf("v2 iterate customers: %w", rErr)
-	}
-	return out, nil
+	return s.ListCustomersMerged(ctx, search, false, limit, offset, excludeCompanies...)
 }
 
-// CountCustomers returns the unfiltered total customer count (respecting excludeCompanies)
+// CountCustomers returns the unfiltered total canonical customer count (respecting excludeCompanies)
 // and the count matching search.
 func (s *Store) CountCustomers(ctx context.Context, search string, excludeCompanies ...string) (int64, int64, error) {
-	baseWhere, baseArgs := buildCustomerFilter("", excludeCompanies)
-	where, args := buildCustomerFilter(search, excludeCompanies)
-	return s.countTotalAndFiltered(ctx, "customers", "SELECT COUNT(*) FROM customers", baseWhere, baseArgs, search, where, args)
+	return s.CountCustomersMerged(ctx, search, false, excludeCompanies...)
 }
 
 func (s *Store) countTotalAndFiltered(
@@ -146,14 +116,26 @@ func (s *Store) countTotalAndFiltered(
 	return total, matched, nil
 }
 
-func buildCustomerFilter(search string, excludeCompanies []string) (string, []any) {
+func buildCustomerFilter(search string, excludeCompanies []string, includeAliases bool) (string, []any) {
 	var args []any
 	var conds []string
+	if !includeAliases {
+		conds = append(conds, `NOT EXISTS (SELECT 1 FROM customer_merges cm WHERE cm.alias_key = cu.canonical_key)`)
+	}
 	if q := strings.TrimSpace(search); q != "" {
 		like := "%" + q + "%"
 		args = append(args, like)
 		p := len(args)
-		conds = append(conds, fmt.Sprintf("(name LIKE ?%d OR street LIKE ?%d OR postal_code LIKE ?%d OR city LIKE ?%d OR country_code LIKE ?%d)", p, p, p, p, p))
+		conds = append(conds, fmt.Sprintf(
+			`(cu.name LIKE ?%d OR cu.street LIKE ?%d OR cu.postal_code LIKE ?%d OR cu.city LIKE ?%d OR cu.country_code LIKE ?%d
+			  OR EXISTS (
+				SELECT 1 FROM customer_merges cm_s
+				JOIN customers ca ON ca.canonical_key = cm_s.alias_key
+				WHERE cm_s.canonical_key = cu.canonical_key
+				  AND (ca.name LIKE ?%d OR ca.street LIKE ?%d OR ca.postal_code LIKE ?%d OR ca.city LIKE ?%d)
+			  ))`,
+			p, p, p, p, p, p, p, p, p,
+		))
 	}
 	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
 		phs := make([]string, len(cleaned))
@@ -162,7 +144,7 @@ func buildCustomerFilter(search string, excludeCompanies []string) (string, []an
 			phs[i] = fmt.Sprintf("?%d", len(args))
 		}
 		conds = append(conds, fmt.Sprintf(
-			`(NOT EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = customers.id) OR EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = customers.id AND cc.company_code NOT IN (%s)))`,
+			`(NOT EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = cu.id) OR EXISTS (SELECT 1 FROM customer_companies cc WHERE cc.customer_id = cu.id AND cc.company_code NOT IN (%s)))`,
 			strings.Join(phs, ","),
 		))
 	}
@@ -182,32 +164,66 @@ func cleanNonEmptyStrings(vals []string) []string {
 	return out
 }
 
-// GetCustomerByID returns a single normalized customer by primary key ID.
+// GetCustomerByID returns a single normalized customer by primary key ID,
+// enriched with alias count and canonical master metadata if it is a merged alias.
 func (s *Store) GetCustomerByID(ctx context.Context, id int64) (store.CustomerSummary, error) {
 	if id <= 0 {
 		return store.CustomerSummary{}, fmt.Errorf("%w: invalid customer id", domain.ErrValidation)
 	}
 	var cs store.CustomerSummary
+	var rolled int64
 	err := s.h.Reader().QueryRowContext(
 		ctx,
-		`SELECT id, name, street, postal_code, city, country_code, order_count FROM customers WHERE id = ?1`,
+		`SELECT cu.id, cu.name, cu.street, cu.postal_code, cu.city, cu.country_code, cu.order_count,
+			MAX(
+				cu.order_count + COALESCE((
+					SELECT SUM(a2.order_count)
+					FROM customer_merges m2
+					JOIN customers a2 ON a2.canonical_key = m2.alias_key
+					WHERE m2.canonical_key = cu.canonical_key
+				), 0),
+				(
+					SELECT COUNT(DISTINCT l.consignment_id)
+					FROM customer_consignments l
+					JOIN customers c2 ON c2.id = l.customer_id
+					WHERE c2.canonical_key = cu.canonical_key
+					   OR c2.canonical_key IN (SELECT alias_key FROM customer_merges WHERE canonical_key = cu.canonical_key)
+				)
+			),
+			(SELECT COUNT(*) FROM customer_merges m2 JOIN customers a2 ON a2.canonical_key = m2.alias_key WHERE m2.canonical_key = cu.canonical_key),
+			COALESCE(cm_parent.id, 0),
+			COALESCE(cm_parent.name, ''),
+			COALESCE(cm_self.reason, '')
+		FROM customers cu
+		LEFT JOIN customer_merges cm_self ON cm_self.alias_key = cu.canonical_key
+		LEFT JOIN customers cm_parent ON cm_parent.canonical_key = cm_self.canonical_key
+		WHERE cu.id = ?1`,
 		id,
-	).Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount)
+	).Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.ExactOrderCount, &rolled, &cs.AliasCount, &cs.CanonicalID, &cs.CanonicalName, &cs.AliasReason)
 	if err != nil {
 		return store.CustomerSummary{}, fmt.Errorf("%w: customer %d", domain.ErrNotFound, id)
+	}
+	if cs.CanonicalID > 0 {
+		cs.RecordCount = cs.ExactOrderCount
+	} else {
+		cs.RecordCount = rolled
 	}
 	return cs, nil
 }
 
-// GetCustomerForConsignment returns the primary normalized customer linked to consignmentID.
+// GetCustomerForConsignment returns the customer linked to consignmentID,
+// annotated with CanonicalID/CanonicalName when the consignment used a merged legacy alias.
 func (s *Store) GetCustomerForConsignment(ctx context.Context, consignmentID int) (store.CustomerSummary, bool) {
 	if consignmentID <= 0 {
 		return store.CustomerSummary{}, false
 	}
 	var cs store.CustomerSummary
 	err := s.h.Reader().QueryRowContext(ctx, `
-		SELECT cu.id, cu.name, cu.street, cu.postal_code, cu.city, cu.country_code, cu.order_count
+		SELECT cu.id, cu.name, cu.street, cu.postal_code, cu.city, cu.country_code, cu.order_count,
+		       COALESCE(cm_parent.id, 0), COALESCE(cm_parent.name, ''), COALESCE(cm_self.reason, '')
 		FROM customers cu
+		LEFT JOIN customer_merges cm_self ON cm_self.alias_key = cu.canonical_key
+		LEFT JOIN customers cm_parent ON cm_parent.canonical_key = cm_self.canonical_key
 		WHERE cu.id = (
 			SELECT COALESCE(
 				(SELECT customer_id FROM consignments WHERE id = ?1 AND customer_id IS NOT NULL),
@@ -215,7 +231,7 @@ func (s *Store) GetCustomerForConsignment(ctx context.Context, consignmentID int
 			)
 		)`,
 		consignmentID,
-	).Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount)
+	).Scan(&cs.ID, &cs.Name, &cs.Street, &cs.Zip, &cs.City, &cs.Country, &cs.RecordCount, &cs.CanonicalID, &cs.CanonicalName, &cs.AliasReason)
 	if err != nil {
 		return store.CustomerSummary{}, false
 	}

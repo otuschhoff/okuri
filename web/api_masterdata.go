@@ -102,14 +102,15 @@ func (s *Server) handleListCustomers(w http.ResponseWriter, r *http.Request) {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	searchQ := q.Get("q")
+	includeAliases := q.Get("include_aliases") == "1" || strings.EqualFold(q.Get("include_aliases"), "true")
 	excl := s.excludedCompanies(r)
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		list, err := s.deps.V2Store.ListCustomers(r.Context(), searchQ, limit, offset, excl...)
+		list, err := s.deps.V2Store.ListCustomersMerged(r.Context(), searchQ, includeAliases, limit, offset, excl...)
 		if err != nil {
 			writeDomainError(w, err)
 			return
 		}
-		if total, matched, cErr := s.deps.V2Store.CountCustomers(r.Context(), searchQ, excl...); cErr == nil {
+		if total, matched, cErr := s.deps.V2Store.CountCustomersMerged(r.Context(), searchQ, includeAliases, excl...); cErr == nil {
 			w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
 			w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
 		}

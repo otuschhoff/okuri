@@ -515,13 +515,18 @@ func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context) (Consignment
 
 // CustomerSummary aggregates a distinct customer company and address from bAddress.
 type CustomerSummary struct {
-	ID          int64  `json:"id,omitempty"`
-	Name        string `json:"name"`
-	Street      string `json:"street"`
-	Zip         string `json:"zip"`
-	City        string `json:"city"`
-	Country     string `json:"country"`
-	RecordCount int64  `json:"record_count"`
+	ID              int64  `json:"id,omitempty"`
+	Name            string `json:"name"`
+	Street          string `json:"street"`
+	Zip             string `json:"zip"`
+	City            string `json:"city"`
+	Country         string `json:"country"`
+	RecordCount     int64  `json:"record_count"`
+	ExactOrderCount int64  `json:"exact_order_count,omitempty"`
+	AliasCount      int    `json:"alias_count,omitempty"`
+	CanonicalID     int64  `json:"canonical_id,omitempty"`
+	CanonicalName   string `json:"canonical_name,omitempty"`
+	AliasReason     string `json:"alias_reason,omitempty"`
 }
 
 // ListCustomers returns distinct customer companies and addresses (sType IN ('D','I'))

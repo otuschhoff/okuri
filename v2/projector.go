@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,7 +205,6 @@ func writeV2Snapshot(
 		`DELETE FROM customer_consignments`,
 		`DELETE FROM customer_companies`,
 		`DELETE FROM consignments`,
-		`DELETE FROM customers`,
 		`DELETE FROM companies`,
 		`DELETE FROM notes`,
 	}
@@ -250,10 +250,20 @@ func insertV2Customers(
 	custMap map[string]*rawCustomerAgg,
 	nowISO string,
 ) (map[string]int64, error) {
+	existing := loadCustomerKeyMap(ctx, tx)
 	stmt, err := tx.PrepareContext(
 		ctx,
 		`INSERT INTO customers (canonical_key, name, street, postal_code, city, country_code, order_count, merged_variant_count, created_at, updated_at)
-		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)`,
+		 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+		 ON CONFLICT(canonical_key) DO UPDATE SET
+		   name = CASE WHEN customers.name = '[ANONYMIZED]' THEN customers.name ELSE excluded.name END,
+		   street = CASE WHEN customers.name = '[ANONYMIZED]' THEN customers.street ELSE excluded.street END,
+		   postal_code = CASE WHEN customers.name = '[ANONYMIZED]' THEN customers.postal_code ELSE excluded.postal_code END,
+		   city = CASE WHEN customers.name = '[ANONYMIZED]' THEN customers.city ELSE excluded.city END,
+		   country_code = CASE WHEN customers.name = '[ANONYMIZED]' THEN customers.country_code ELSE excluded.country_code END,
+		   order_count = excluded.order_count,
+		   merged_variant_count = excluded.merged_variant_count,
+		   updated_at = excluded.updated_at`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("prepare customers: %w", err)
@@ -269,17 +279,27 @@ func insertV2Customers(
 	}
 	defer func() { _ = ccStmt.Close() }()
 
+	keys := make([]string, 0, len(custMap))
+	for k := range custMap {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+
 	keyToID := make(map[string]int64, len(custMap))
-	for k, agg := range custMap {
+	for _, k := range keys {
+		agg := custMap[k]
 		res, eErr := stmt.ExecContext(
 			ctx, k, agg.name, agg.street, agg.zip, agg.city, agg.country, len(agg.owners), agg.rawVariants, nowISO, nowISO,
 		)
 		if eErr != nil {
-			return nil, fmt.Errorf("insert customer %q: %w", agg.name, eErr)
+			return nil, fmt.Errorf("upsert customer %q: %w", agg.name, eErr)
 		}
-		id, idErr := res.LastInsertId()
-		if idErr != nil {
-			return nil, fmt.Errorf("customer last insert id: %w", idErr)
+		id, existed := existing[k]
+		if !existed {
+			id, eErr = res.LastInsertId()
+			if eErr != nil {
+				return nil, fmt.Errorf("customer last insert id: %w", eErr)
+			}
 		}
 		keyToID[k] = id
 		for co := range agg.companies {
