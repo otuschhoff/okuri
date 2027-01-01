@@ -124,7 +124,7 @@ func (s *Store) GetArchiveSummary(ctx context.Context) (ArchiveSummary, error) {
 	_ = r.QueryRowContext(ctx, `
 		SELECT
 			COUNT(*),
-			COALESCE(SUM(CASE WHEN entity_type = 'tracking' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN entity_type IN ('tracking', 'package') THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(CASE WHEN entity_type = 'closing' THEN 1 ELSE 0 END), 0),
 			COALESCE(SUM(size_bytes), 0)
 		FROM voucher_blobs`).Scan(&out.TotalBlobs, &out.CarrierLabels, &out.ClosingDocs, &out.TotalBlobBytes)
@@ -195,6 +195,12 @@ func (s *Store) ListConsignmentVoucherBlobs(ctx context.Context, consignmentID i
 				SELECT LOWER(a.tracking_id)
 				FROM archived_shipments a
 				WHERE a.consignment_id = ?2 AND a.tracking_id != ''
+		   ))
+		   OR (vb.entity_type = 'package' AND UPPER(vb.entity_id) IN (
+				SELECT UPPER(ap.external_id)
+				FROM archived_packages ap
+				JOIN archived_shipments a ON a.external_id = ap.shipment_external_id
+				WHERE a.consignment_id = ?2
 		   ))
 		   OR (vb.entity_type = 'closing' AND LOWER(vb.entity_id) IN (
 				SELECT LOWER(a.closing_id)
