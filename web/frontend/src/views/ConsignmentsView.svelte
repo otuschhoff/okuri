@@ -1223,55 +1223,60 @@
       </div>
 
       <div>
-        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Audit Trail ({activeLogs.length})</h3>
+        <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">Audit Trail ({activeLogs.length})</h3>
         {#if activeLogs.length === 0}
           <p style="color: var(--text-muted);">No log entries recorded.</p>
         {:else}
-          <ul class="space-y-1.5">
+          <ul
+            class="divide-y overflow-hidden rounded-lg border"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
             {#each activeLogs as log}
-              <li class="rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <StatusBadge
-                    label={formatAuditAction(log.action_type, log.info).title}
-                    tone={formatAuditAction(log.action_type, log.info).tone}
-                  />
-                  {#if formatAuditAction(log.action_type, log.info).detail}
+              {@const act = formatAuditAction(log.action_type, log.info)}
+              <li
+                class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                style="border-color: var(--border-color);"
+                title={[act.title, act.detail, log.user, formatDateTime(log.date)].filter(Boolean).join(' · ')}
+              >
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <StatusBadge label={act.title} tone={act.tone} />
+                  {#if act.detail}
                     {#if log.action_type === 20}
                       <a
-                        href={`/carrier-orders/${encodeURIComponent(formatAuditAction(log.action_type, log.info).detail)}`}
+                        href={`/carrier-orders/${encodeURIComponent(act.detail)}`}
                         onclick={(e) => {
                           if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                             e.preventDefault();
-                            onNavigate?.('carrier-orders', formatAuditAction(log.action_type, log.info).detail);
+                            onNavigate?.('carrier-orders', act.detail);
                           }
                         }}
-                        class="select-text font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
                         style="color: var(--accent);"
                       >
-                        {formatAuditAction(log.action_type, log.info).detail}
+                        {act.detail}
                       </a>
-                    {:else if log.action_type === 17 && formatAuditAction(log.action_type, log.info).detail.length >= 8}
+                    {:else if log.action_type === 17 && act.detail.length >= 8}
                       <a
-                        href={`/tracking-ids/${encodeURIComponent(formatAuditAction(log.action_type, log.info).detail)}`}
+                        href={`/tracking-ids/${encodeURIComponent(act.detail)}`}
                         onclick={(e) => {
                           if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                             e.preventDefault();
-                            onNavigate?.('tracking-ids', formatAuditAction(log.action_type, log.info).detail);
+                            onNavigate?.('tracking-ids', act.detail);
                           }
                         }}
-                        class="select-text font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
                         style="color: var(--accent);"
                       >
-                        {formatAuditAction(log.action_type, log.info).detail}
+                        {act.detail}
                       </a>
                     {:else}
-                      <span class="select-text font-mono text-[11px] font-semibold">
-                        {formatAuditAction(log.action_type, log.info).detail}
+                      <span class="select-text truncate font-mono text-[11px]">
+                        {act.detail}
                       </span>
                     {/if}
                   {/if}
-                </div>
-                <div class="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">
+                </span>
+                <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
                   {#if log.user}
                     <a
                       href={`/agents/${encodeURIComponent(log.user)}`}
@@ -1288,8 +1293,8 @@
                     </a>
                     <span>·</span>
                   {/if}
-                  <span>{formatDateTime(log.date)}</span>
-                </div>
+                  <span class="font-mono">{formatDateTime(log.date)}</span>
+                </span>
               </li>
             {/each}
           </ul>

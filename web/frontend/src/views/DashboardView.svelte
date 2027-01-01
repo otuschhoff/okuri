@@ -315,15 +315,21 @@
       {#if carrierEvents.length === 0}
         <p class="text-xs" style="color: var(--text-muted);">{t('dashboard.noCarrierEvents')}</p>
       {:else}
-        <ul class="space-y-2 text-xs">
+        <ul
+          class="divide-y overflow-hidden rounded-lg border text-xs"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+        >
           {#each carrierEvents as ev}
-            <li class="flex items-center justify-between rounded-md p-2" style="background: var(--bg-card);">
-              <div>
+            <li
+              class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+              style="border-color: var(--border-color);"
+            >
+              <span class="min-w-0 truncate">
                 <span class="font-semibold">{ev.carrier}</span> · {ev.command}
                 {#if ev.tracking_number}
                   <span class="ml-1 font-mono">{ev.tracking_number}</span>
                 {/if}
-              </div>
+              </span>
               <StatusBadge
                 label={ev.status}
                 tone={ev.status === 'succeeded' ? 'ok' : ev.status === 'failed' ? 'err' : 'warn'}

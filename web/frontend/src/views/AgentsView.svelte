@@ -548,21 +548,32 @@
         {:else if agentActions.length === 0}
           <p style="color: var(--text-muted);">{t('agents.noActions')}</p>
         {:else}
-          <ul class="space-y-2">
+          <ul
+            class="divide-y overflow-hidden rounded-lg border"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
             {#each agentActions as act}
-              <li class="rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <StatusBadge
-                      label={formatAuditAction(act.action_type, act.info).title}
-                      tone={formatAuditAction(act.action_type, act.info).tone}
-                    />
-                    {#if formatAuditAction(act.action_type, act.info).detail}
-                      <span class="font-mono text-[11px] font-semibold">
-                        {formatAuditAction(act.action_type, act.info).detail}
-                      </span>
-                    {/if}
-                  </div>
+              {@const fmt = formatAuditAction(act.action_type, act.info)}
+              <li
+                class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                style="border-color: var(--border-color);"
+                title={[
+                  fmt.title,
+                  fmt.detail,
+                  act.company_code ? formatCompany(act.company_code, companyNames) : '',
+                  act.destination_country ? formatCountry(act.destination_country) : '',
+                  formatDateTime(act.logged_at)
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <StatusBadge label={fmt.title} tone={fmt.tone} />
+                  {#if fmt.detail}
+                    <span class="select-text truncate font-mono text-[11px]">{fmt.detail}</span>
+                  {/if}
+                </span>
+                <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
                   {#if act.consignment_id > 0}
                     <a
                       href={`/consignments/${act.consignment_id}`}
@@ -572,22 +583,15 @@
                           onNavigate?.('consignments', String(act.consignment_id));
                         }
                       }}
-                      class="shrink-0 select-text font-mono text-[11px] font-bold underline-offset-2 hover:underline"
+                      class="select-text font-mono font-bold underline-offset-2 hover:underline"
                       style="color: var(--accent);"
                     >
                       #{act.consignment_number || act.consignment_id}
                     </a>
+                    <span>·</span>
                   {/if}
-                </div>
-                <div class="mt-1 flex flex-wrap items-center gap-2 text-[11px]" style="color: var(--text-muted);">
-                  <span>{formatDateTime(act.logged_at)}</span>
-                  {#if act.company_code}
-                    <span>· {formatCompany(act.company_code, companyNames)}</span>
-                  {/if}
-                  {#if act.destination_country}
-                    <span>· {formatCountry(act.destination_country)}</span>
-                  {/if}
-                </div>
+                  <span class="font-mono">{formatDateTime(act.logged_at)}</span>
+                </span>
               </li>
             {/each}
           </ul>

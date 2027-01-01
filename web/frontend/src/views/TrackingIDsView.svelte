@@ -143,6 +143,15 @@
     void loadCarrierEvents(tid);
   });
 
+  function trackingDotColor(code: string, desc: string): string {
+    const c = (code || '').trim().toUpperCase();
+    const d = (desc || '').toLowerCase();
+    if (c === 'DL' || c === 'OK' || d.includes('delivered')) return '#22c55e';
+    if (c === 'DE' || c === 'SE' || c === 'EX' || d.includes('exception') || d.includes('delay')) return '#ef4444';
+    if (c === 'OD' || c === 'WC' || c === 'CC' || c === 'CR') return '#f59e0b';
+    return 'var(--accent)';
+  }
+
   function externalTrackingUrl(carrier: string, id: string): string {
     const enc = encodeURIComponent(id);
     if (carrier === 'DHL') return `https://www.dhl.com/en/express/tracking.html?AWB=${enc}`;
@@ -497,18 +506,43 @@
             {/if}
           </p>
         {:else}
-          <ul class="space-y-1.5">
+          <ul
+            class="divide-y overflow-hidden rounded-lg border"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
             {#each carrierEvents as ev}
-              <li class="rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex items-start justify-between gap-2">
-                  <span class="font-semibold">{ev.description || ev.status_code || 'Milestone'}</span>
-                  {#if ev.status_code}
-                    <StatusBadge label={ev.status_code} tone="neutral" />
+              <li
+                class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                style="border-color: var(--border-color);"
+                title={[
+                  ev.description || 'Milestone',
+                  ev.status_code ? `Carrier code: ${ev.status_code}` : '',
+                  ev.location,
+                  formatDateTime(ev.event_time)
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              >
+                <span class="flex min-w-0 items-center gap-1.5">
+                  <span
+                    class="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={`background: ${trackingDotColor(ev.status_code, ev.description)};`}
+                  ></span>
+                  <span class="select-text truncate text-[11px] font-medium">
+                    {ev.description || ev.status_code || 'Milestone'}
+                  </span>
+                  {#if ev.location}
+                    <span class="hidden shrink-0 truncate text-[10px] sm:inline" style="color: var(--text-muted);">
+                      · {ev.location}
+                    </span>
                   {/if}
-                </div>
-                <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
-                  {[formatDateTime(ev.event_time), ev.location].filter(Boolean).join(' · ')}
-                </div>
+                </span>
+                <span
+                  class="shrink-0 whitespace-nowrap font-mono text-[10px]"
+                  style="color: var(--text-muted);"
+                >
+                  {formatDateTime(ev.event_time)}
+                </span>
               </li>
             {/each}
           </ul>
