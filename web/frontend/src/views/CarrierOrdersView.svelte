@@ -206,7 +206,7 @@
 
       <dl class="space-y-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
         <div class="flex items-center justify-between gap-2">
-          <dt style="color: var(--text-muted);">Consignment</dt>
+          <dt style="color: var(--text-muted);">Shipment</dt>
           <dd>
             <a
               href={`/consignments/${selected.consignment_id}`}

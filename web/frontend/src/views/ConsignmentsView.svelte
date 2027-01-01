@@ -131,7 +131,7 @@
     { key: 'recipient', label: 'Recipient' },
     { key: 'company', label: 'Sender' },
     { key: 'dest', label: 'Destination' },
-    { key: 'state', label: 'State' },
+    { key: 'state', label: 'Status' },
     { key: 'docs', label: 'Docs' }
   ];
 
@@ -796,7 +796,11 @@
           <tr aria-hidden="true"><td colspan={visibleCols.length + 1} style={`height: ${virtualWindow.padTop}px; padding: 0; border: 0;`}></td></tr>
         {/if}
         {#each virtualWindow.slice as c}
-          <tr class="border-b" style="border-color: var(--border-color); height: {ROW_HEIGHT}px;">
+          <tr
+            class="cursor-pointer border-b transition-colors hover:opacity-90"
+            style="border-color: var(--border-color); height: {ROW_HEIGHT}px;"
+            onclick={() => inspect(c)}
+          >
             {#each visibleCols as col}
               <td class="px-3 py-1.5 whitespace-nowrap {col.key === 'number' || col.key === 'date' ? 'text-right font-mono tabular-nums' : ''}">
                 {#if col.key === 'state'}
@@ -827,16 +831,20 @@
               <div class="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  onclick={() => inspect(c)}
+                  onclick={(e) => {
+                    e.stopPropagation();
+                    void inspect(c);
+                  }}
                   class="rounded border px-2 py-0.5 text-xs"
                   style="border-color: var(--border-color); background: var(--bg-card);"
                 >
-                  Docs &amp; Inspect
+                  {t('consignments.docsInspect')}
                 </button>
                 <a
                   href={`/api/consignments/${c.id}/pdf/delivery_note`}
                   target="_blank"
                   rel="noreferrer"
+                  onclick={(e) => e.stopPropagation()}
                   class="rounded border px-2 py-0.5 text-xs"
                   style="border-color: var(--border-color); background: var(--bg-card);"
                 >

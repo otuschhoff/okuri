@@ -192,7 +192,7 @@
         <div>
           <h2 class="text-sm font-bold">Demo / Template Data</h2>
           <p class="text-xs" style="color: var(--text-muted);">
-            Include records from hidden legacy/template senders ({getHiddenCompanies().join(', ')}) in Dashboard, Consignments, Recipients, Products, and Agents.
+            Include records from hidden legacy/template senders ({getHiddenCompanies().join(', ')}) in Dashboard, Shipments, Recipients, Products, and Agents.
           </p>
         </div>
         <div

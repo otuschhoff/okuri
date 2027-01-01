@@ -49,12 +49,12 @@
     { key: 'all', label: 'All results', singular: 'All', icon: Layers },
     { key: 'agent', label: 'Agents', singular: 'Agent', icon: Users },
     { key: 'carrier_order', label: 'Carrier Orders', singular: 'Carrier Order', icon: Send },
-    { key: 'consignment', label: 'Consignments', singular: 'Consignment', icon: Package },
-    { key: 'customer_order', label: 'Customer Orders', singular: 'Customer Order', icon: ClipboardList },
     { key: 'item', label: 'Line Items', singular: 'Line Item', icon: List },
     { key: 'part', label: 'Products', singular: 'Product', icon: Cpu },
+    { key: 'customer_order', label: 'Purchase Orders', singular: 'Purchase Order', icon: ClipboardList },
     { key: 'customer', label: 'Recipients', singular: 'Recipient', icon: Building2 },
     { key: 'serial', label: 'Serials', singular: 'Serial', icon: Hash },
+    { key: 'consignment', label: 'Shipments', singular: 'Shipment', icon: Package },
     { key: 'tracking', label: 'Tracking IDs', singular: 'Tracking ID', icon: ScanBarcode },
     { key: 'view', label: 'Views', singular: 'View', icon: Compass }
   ];
@@ -204,21 +204,21 @@
   });
 
   const actions: { id: NavTab; title: string; subtitle: string }[] = [
-    { id: 'dashboard', title: 'Dashboard', subtitle: 'KPI overview, stacked timeline, and live SSE stream' },
-    { id: 'consignments', title: 'Consignments', subtitle: 'Search, create, transition, and export shipping documents' },
-    { id: 'customers', title: 'Recipients', subtitle: 'Browse recipients, addresses, variants, and linked consignments' },
-    { id: 'customer-orders', title: 'Customer Orders', subtitle: 'Purchase order references linked across consignments' },
+    { id: 'dashboard', title: 'Dashboard', subtitle: 'Shipment overview, monthly trends, and live activity' },
+    { id: 'consignments', title: 'Shipments', subtitle: 'Search, create, transition, and export shipping documents' },
+    { id: 'customers', title: 'Recipients', subtitle: 'Browse recipients, addresses, variants, and linked shipments' },
+    { id: 'customer-orders', title: 'Purchase Orders', subtitle: 'Purchase order (PO) references linked across shipments' },
     { id: 'products', title: 'Products', subtitle: 'Part catalog, commodity codes, and shipment references' },
     { id: 'carrier-orders', title: 'Carrier Orders', subtitle: 'Carrier booking orders and linked dispatches' },
     { id: 'tracking-ids', title: 'Tracking IDs', subtitle: 'Waybills, live carrier milestones, and archived labels' },
     { id: 'agents', title: 'Agents', subtitle: 'Operators matched with AD / Entra directory identities' },
-    { id: 'packing', title: 'Packing & HU', subtitle: 'Handling unit trees, packages, and serial items' },
-    { id: 'carrier', title: 'Carrier Bridge', subtitle: 'Dispatch DHL/FedEx/UPS labels, archive, and queue' },
-    { id: 'masterdata', title: 'Master Data', subtitle: 'Database explorer, addresses, and commodity codes' },
-    { id: 'routing', title: 'Forwarder Routing', subtitle: 'Country/ZIP routing matrix and zone costs' },
-    { id: 'prefcalc', title: 'Preference Calculation', subtitle: 'BOM origin rollup and customs preference rules' },
-    { id: 'migration', title: 'Database Migration', subtitle: 'MSSQL -> SQLite sync, SHA-256 verify, cutover, CSV archive' },
-    { id: 'audit', title: 'Audit & Compliance', subtitle: 'GoBD hash chain, WORM archive, GDPR retention, jobs' },
+    { id: 'packing', title: 'Packing', subtitle: 'Handling unit trees, packages, and serial items' },
+    { id: 'carrier', title: 'Carrier Dispatch', subtitle: 'Dispatch DHL/FedEx/UPS labels, archive, and queue' },
+    { id: 'masterdata', title: 'Data Explorer', subtitle: 'Database table explorer, addresses, and commodity codes' },
+    { id: 'routing', title: 'Routing & Costs', subtitle: 'Country/ZIP routing matrix and zone costs' },
+    { id: 'prefcalc', title: 'Origin & Preference', subtitle: 'BOM origin rollup and customs preference rules' },
+    { id: 'migration', title: 'DB Migration', subtitle: 'MSSQL -> SQLite sync, SHA-256 verify, cutover, CSV archive' },
+    { id: 'audit', title: 'Compliance & Audit', subtitle: 'GoBD hash chain, WORM archive, GDPR retention, jobs' },
     { id: 'settings', title: 'Settings', subtitle: 'Read-only safety mode, language, demo data, security posture' }
   ];
 

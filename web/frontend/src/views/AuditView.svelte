@@ -138,7 +138,7 @@
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-2">
     <div>
-      <h1 class="text-xl font-bold">Audit, Compliance &amp; Background Jobs</h1>
+      <h1 class="text-xl font-bold">Compliance, Audit &amp; Background Jobs</h1>
       <p class="text-xs" style="color: var(--text-muted);">
         GoBD append-only hash chain, Z3 tax archive export, GDPR 10-year retention posture, and runtime health.
       </p>

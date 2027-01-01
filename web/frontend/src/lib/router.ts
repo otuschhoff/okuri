@@ -36,7 +36,12 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
     return query ? { tab: 'dashboard', query } : { tab: 'dashboard' };
   }
   const rawFirst = segments[0].toLowerCase();
-  const first = (rawFirst === 'recipients' ? 'customers' : rawFirst) as NavTab;
+  const aliasMap: Record<string, NavTab> = {
+    recipients: 'customers',
+    shipments: 'consignments',
+    'purchase-orders': 'customer-orders'
+  };
+  const first = (aliasMap[rawFirst] ?? rawFirst) as NavTab;
   if (!VALID_TABS.has(first)) {
     return { tab: 'dashboard' };
   }

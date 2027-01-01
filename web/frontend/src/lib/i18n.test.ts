@@ -14,7 +14,7 @@ describe('i18n locale switching (en, de, jp)', () => {
     setLocale('en');
     expect(getLocale()).toBe('en');
     expect(intlLocale()).toBe('en');
-    expect(t('nav.consignments')).toBe('Consignments');
+    expect(t('nav.consignments')).toBe('Shipments');
     expect(t('state.O')).toBe('Open');
 
     setLocale('de');

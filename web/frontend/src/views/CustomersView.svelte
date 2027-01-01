@@ -834,7 +834,7 @@
       <div>
         <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <h3 class="text-xs font-bold uppercase" style="color: var(--text-muted);">
-            Orders / Consignments ({loadingOrders ? '…' : customerOrders.length})
+            {t('customers.orders')} ({loadingOrders ? '…' : customerOrders.length})
           </h3>
         </div>
 

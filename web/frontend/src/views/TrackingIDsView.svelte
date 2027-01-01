@@ -242,7 +242,7 @@
       { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
       { key: 'latest_status', header: 'Latest Milestone', align: 'left', kind: 'text' },
       { key: 'events', header: 'Events', align: 'right', kind: 'number' },
-      { key: 'consignment', header: 'Consignment', align: 'right', kind: 'number' },
+      { key: 'consignment', header: 'Shipment', align: 'right', kind: 'number' },
       { key: 'customer', header: t('customers.col.company'), align: 'left', kind: 'text' },
       { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
       { key: 'logged_at', header: 'Date', align: 'right', kind: 'date' }
@@ -341,7 +341,7 @@
 
       <dl class="space-y-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
         <div class="flex items-center justify-between gap-2">
-          <dt style="color: var(--text-muted);">Consignment</dt>
+          <dt style="color: var(--text-muted);">Shipment</dt>
           <dd>
             <a
               href={`/consignments/${selected.consignment_id}`}
