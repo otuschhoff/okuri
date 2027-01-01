@@ -36,6 +36,12 @@ const (
 	StateReady ConsignmentState = "R"
 	// StateShipped indicates carrier labels have been issued and goods dispatched.
 	StateShipped ConsignmentState = "S"
+	// StateDispatched indicates legacy V-LOG carrier dispatch / handover (Versendet).
+	StateDispatched ConsignmentState = "V"
+	// StateExported indicates export declaration / closure completed (Exportiert).
+	StateExported ConsignmentState = "E"
+	// StateDelivered indicates carrier tracking confirmed final delivery.
+	StateDelivered ConsignmentState = "D"
 	// StateClosed indicates daily carrier closing is complete and the consignment is finalized.
 	StateClosed ConsignmentState = "C"
 	// StateCancelled indicates the consignment was cancelled and must not be shipped.
@@ -45,7 +51,7 @@ const (
 // Valid reports whether s is a recognized ConsignmentState.
 func (s ConsignmentState) Valid() bool {
 	switch s {
-	case StateOpen, StateReady, StateShipped, StateClosed, StateCancelled:
+	case StateOpen, StateReady, StateShipped, StateDispatched, StateExported, StateDelivered, StateClosed, StateCancelled:
 		return true
 	default:
 		return false
@@ -62,9 +68,11 @@ func (s ConsignmentState) CanTransitionTo(next ConsignmentState) bool {
 		return next == StateReady || next == StateCancelled
 	case StateReady:
 		return next == StateOpen || next == StateShipped || next == StateCancelled
-	case StateShipped:
-		return next == StateClosed || next == StateCancelled
-	case StateClosed, StateCancelled:
+	case StateShipped, StateDispatched:
+		return next == StateDelivered || next == StateExported || next == StateClosed || next == StateCancelled
+	case StateExported:
+		return next == StateDelivered || next == StateClosed
+	case StateDelivered, StateClosed, StateCancelled:
 		return false
 	default:
 		return false
@@ -138,6 +146,7 @@ type Consignment struct {
 	SupplierNumberGR    string           `json:"supplier_number_gr,omitempty"`
 	SupplierNumberDR    string           `json:"supplier_number_dr,omitempty"`
 	DocumentCount       int16            `json:"document_count"`
+	EffectiveState      ConsignmentState `json:"effective_state,omitempty"`
 	RecipientID         int64            `json:"recipient_id,omitempty"`
 	RecipientName       string           `json:"recipient_name,omitempty"`
 	Audit               AuditMeta        `json:"audit"`

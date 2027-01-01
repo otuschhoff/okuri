@@ -290,7 +290,12 @@ func (s *Store) ListCustomerConsignments(
 			return nil, fmt.Errorf("list exact customer consignments: %w", err)
 		}
 		defer func() { _ = rows.Close() }()
-		return scanConsignmentRows(rows)
+		out, sErr := scanConsignmentRows(rows)
+		if sErr != nil {
+			return nil, sErr
+		}
+		s.EnrichConsignments(ctx, out)
+		return out, nil
 	}
 
 	cluster, err := s.GetCustomerCluster(ctx, customerID)
@@ -315,7 +320,12 @@ func (s *Store) ListCustomerConsignments(
 		return nil, fmt.Errorf("list consolidated customer consignments: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return scanConsignmentRows(rows)
+	out, err := scanConsignmentRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	s.EnrichConsignments(ctx, out)
+	return out, nil
 }
 
 // FindCustomerDuplicateClusters scans unmerged canonical customers and returns

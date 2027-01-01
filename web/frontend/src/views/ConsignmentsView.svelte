@@ -219,15 +219,20 @@
   );
 
   const stateOptions = $derived([
-    { value: 'O', label: formatState('O') },
-    { value: 'F', label: formatState('F') },
+    { value: 'D', label: formatState('D') },
     { value: 'V', label: formatState('V') },
     { value: 'E', label: formatState('E') },
+    { value: 'O', label: formatState('O') },
+    { value: 'F', label: formatState('F') },
     { value: 'R', label: formatState('R') },
     { value: 'S', label: formatState('S') },
     { value: 'C', label: formatState('C') },
     { value: 'X', label: formatState('X') }
   ]);
+
+  function displayState(c: Consignment): string {
+    return c.effective_state || c.state;
+  }
 
   function cellText(c: Consignment, key: ColKey): string {
     switch (key) {
@@ -242,7 +247,7 @@
       case 'dest':
         return formatCountry(c.destination_country);
       case 'state':
-        return formatState(c.state);
+        return formatState(displayState(c));
       case 'docs':
         return String(c.document_count);
     }
@@ -804,7 +809,7 @@
             {#each visibleCols as col}
               <td class="px-3 py-1.5 whitespace-nowrap {col.key === 'number' || col.key === 'date' ? 'text-right font-mono tabular-nums' : ''}">
                 {#if col.key === 'state'}
-                  <StatusBadge label={formatState(c.state)} tone={stateTone(c.state)} />
+                  <StatusBadge label={formatState(displayState(c))} tone={stateTone(displayState(c))} />
                 {:else if col.key === 'number'}
                   <span class="font-semibold">{c.consignment_number}</span>
                 {:else if col.key === 'recipient' && c.recipient_name}
@@ -883,7 +888,7 @@
 </div>
 
 <DetailPane
-  title={activeConsignment ? `Consignment #${activeConsignment.consignment_number}` : 'Consignment'}
+  title={activeConsignment ? `Shipment #${activeConsignment.consignment_number}` : 'Shipment'}
   open={activeConsignment !== null}
   onClose={() => {
     activeConsignment = null;
@@ -895,7 +900,19 @@
       <div class="grid grid-cols-2 gap-2 rounded-lg p-3" style="background: var(--bg-card);">
         <div><span style="color: var(--text-muted);">Sender:</span> <strong>{formatCompany(activeConsignment.company, companyNames)}</strong></div>
         <div><span style="color: var(--text-muted);">Destination:</span> <strong>{formatCountry(activeConsignment.destination_country)}</strong></div>
-        <div><span style="color: var(--text-muted);">State:</span> <StatusBadge label={formatState(activeConsignment.state)} tone={stateTone(activeConsignment.state)} /></div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span style="color: var(--text-muted);">Status:</span>
+          <StatusBadge label={formatState(displayState(activeConsignment))} tone={stateTone(displayState(activeConsignment))} />
+          {#if activeConsignment.effective_state && activeConsignment.effective_state !== activeConsignment.state}
+            <span
+              class="text-[10px]"
+              style="color: var(--text-muted);"
+              title={`Raw legacy sState in dConsignment is "${activeConsignment.state}" (${formatState(activeConsignment.state)}); derived status reflects carrier dispatch/delivery evidence`}
+            >
+              (legacy: {formatState(activeConsignment.state)})
+            </span>
+          {/if}
+        </div>
         <div><span style="color: var(--text-muted);">Handling Units:</span> <strong>{activePackingCount}</strong></div>
       </div>
 

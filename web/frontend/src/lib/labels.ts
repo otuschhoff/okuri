@@ -14,7 +14,7 @@ function getRegionDisplay(lang: string): Intl.DisplayNames | null {
   return dn;
 }
 
-const KNOWN_STATES = new Set(['O', 'F', 'R', 'V', 'S', 'E', 'C', 'X']);
+const KNOWN_STATES = new Set(['O', 'F', 'R', 'V', 'S', 'E', 'D', 'C', 'X']);
 
 export function formatCountry(code: string | undefined): string {
   const iso = (code ?? '').trim().toUpperCase();
@@ -51,7 +51,7 @@ export function formatState(state: string | undefined): string {
 
 export function stateTone(state: string | undefined): 'ok' | 'warn' | 'err' | 'neutral' {
   const s = (state ?? '').trim().toUpperCase();
-  if (s === 'S' || s === 'V' || s === 'E' || s === 'C') return 'ok';
+  if (s === 'D' || s === 'S' || s === 'V' || s === 'E' || s === 'C') return 'ok';
   if (s === 'R' || s === 'F') return 'warn';
   if (s === 'X') return 'err';
   return 'neutral';

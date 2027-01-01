@@ -78,19 +78,32 @@ func (s *Server) handleConsignmentFacets(w http.ResponseWriter, r *http.Request)
 		writeDomainError(w, err)
 		return
 	}
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		if effStates, sErr := s.deps.V2Store.GetEffectiveStateBuckets(r.Context(), s.excludedCompanies(r)...); sErr == nil && len(effStates) > 0 {
+			facets.States = effStates
+		}
+	}
 	writeJSON(w, http.StatusOK, facets)
 }
 
 func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) {
 	f := parseConsignmentFilter(r)
 	f.ExcludeCompanies = s.excludedCompanies(r)
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		items, total, matched, err := s.deps.V2Store.ListConsignmentsByFilter(r.Context(), f)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
+		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))
+		writeJSON(w, http.StatusOK, items)
+		return
+	}
 	items, err := s.deps.Consignments.ListConsignments(r.Context(), f)
 	if err != nil {
 		writeDomainError(w, err)
 		return
-	}
-	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		s.deps.V2Store.EnrichConsignmentRecipients(r.Context(), items)
 	}
 	if total, matched, cErr := s.deps.Consignments.CountConsignments(r.Context(), f); cErr == nil {
 		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
@@ -122,6 +135,11 @@ func (s *Server) handleGetConsignment(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeDomainError(w, err)
 		return
+	}
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		slice := []domain.Consignment{c}
+		s.deps.V2Store.EnrichConsignments(r.Context(), slice)
+		c = slice[0]
 	}
 	logs, err := s.deps.Consignments.ListConsignmentLogs(r.Context(), id)
 	if err != nil {

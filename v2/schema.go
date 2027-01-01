@@ -187,6 +187,7 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			username TEXT NOT NULL DEFAULT ''
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS idx_consignment_logs_consignment ON consignment_logs(consignment_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_consignment_logs_cons_action ON consignment_logs(consignment_id, action_type)`,
 		`CREATE INDEX IF NOT EXISTS idx_consignment_logs_action ON consignment_logs(action_type, logged_at DESC)`,
 
 		`CREATE TABLE IF NOT EXISTS customer_orders (
@@ -394,6 +395,49 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			CHECK (alias_key != canonical_key)
 		) STRICT, WITHOUT ROWID`,
 		`CREATE INDEX IF NOT EXISTS idx_customer_merges_canonical ON customer_merges(canonical_key)`,
+
+		`DROP VIEW IF EXISTS consignment_effective_states`,
+		`CREATE VIEW consignment_effective_states AS
+		 SELECT
+			c.id AS consignment_id,
+			c.state AS raw_state,
+			CASE
+				WHEN c.state = 'X' THEN 'X'
+				WHEN EXISTS (
+					SELECT 1 FROM tracking_sync_state ts
+					WHERE ts.delivered = 1 AND (
+						LOWER(ts.tracking_id) IN (
+							SELECT LOWER(a.tracking_id) FROM archived_shipments a
+							WHERE a.consignment_id = c.id AND a.tracking_id != ''
+						)
+						OR LOWER(ts.tracking_id) IN (
+							SELECT LOWER(pl.tracking_number)
+							FROM packing_labels pl
+							JOIN packing_units pu ON pu.legacy_guid = pl.packing_guid
+							WHERE pu.owner_guid = c.legacy_guid AND pl.tracking_number != ''
+						)
+					)
+				) THEN 'D'
+				WHEN c.state IN ('C', 'E') THEN c.state
+				WHEN c.state IN ('V', 'S')
+					OR EXISTS (
+						SELECT 1 FROM consignment_logs l
+						WHERE l.consignment_id = c.id AND l.action_type IN (20, 29)
+					)
+					OR EXISTS (
+						SELECT 1 FROM archived_shipments a
+						WHERE a.consignment_id = c.id
+					)
+					OR EXISTS (
+						SELECT 1 FROM packing_labels pl
+						JOIN packing_units pu ON pu.legacy_guid = pl.packing_guid
+						WHERE pu.owner_guid = c.legacy_guid AND pl.tracking_number != ''
+					)
+				THEN 'V'
+				WHEN c.state != '' THEN c.state
+				ELSE 'O'
+			END AS effective_state
+		 FROM consignments c`,
 	}
 
 	for _, stmt := range stmts {

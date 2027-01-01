@@ -905,7 +905,7 @@
                   >
                     #{o.consignment_number}
                   </a>
-                  <StatusBadge label={formatState(o.state)} tone={stateTone(o.state)} />
+                  <StatusBadge label={formatState(o.effective_state || o.state)} tone={stateTone(o.effective_state || o.state)} />
                   <span class="truncate text-[11px]" style="color: var(--text-muted);">
                     {formatCompany(o.company, companyNames)} · {formatCountry(o.destination_country)}
                   </span>

@@ -380,7 +380,12 @@ func (s *Store) ListConsignmentsByCustomerOrder(ctx context.Context, orderNumber
 		return nil, fmt.Errorf("list consignments by customer order: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	return scanConsignmentRows(rows)
+	out, err := scanConsignmentRows(rows)
+	if err != nil {
+		return nil, err
+	}
+	s.EnrichConsignments(ctx, out)
+	return out, nil
 }
 
 // TrackingEventRow represents a cached carrier tracking milestone stored in okuri.db.

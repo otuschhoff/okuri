@@ -43,10 +43,16 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleDashboardStats(w http.ResponseWriter, r *http.Request) {
-	stats, err := s.deps.MasterData.GetDashboardStats(r.Context(), s.excludedCompanies(r)...)
+	excl := s.excludedCompanies(r)
+	stats, err := s.deps.MasterData.GetDashboardStats(r.Context(), excl...)
 	if err != nil {
 		writeDomainError(w, err)
 		return
+	}
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		if effStates, sErr := s.deps.V2Store.GetEffectiveStateBuckets(r.Context(), excl...); sErr == nil && len(effStates) > 0 {
+			stats.ByState = effStates
+		}
 	}
 	writeJSON(w, http.StatusOK, stats)
 }
@@ -60,7 +66,17 @@ func (s *Server) handleDashboardTimeline(w http.ResponseWriter, r *http.Request)
 	if raw := strings.TrimSpace(q.Get("state")); raw != "" {
 		states = strings.Split(raw, ",")
 	}
-	points, err := s.deps.MasterData.GetConsignmentTimeline(r.Context(), countries, states, s.excludedCompanies(r)...)
+	excl := s.excludedCompanies(r)
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		points, err := s.deps.V2Store.GetEffectiveTimeline(r.Context(), countries, states, excl...)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, points)
+		return
+	}
+	points, err := s.deps.MasterData.GetConsignmentTimeline(r.Context(), countries, states, excl...)
 	if err != nil {
 		writeDomainError(w, err)
 		return

@@ -15,6 +15,7 @@ export interface Consignment {
   consignment_number: number;
   consignment_date: string;
   state: 'O' | 'R' | 'S' | 'C' | 'X' | string;
+  effective_state?: string;
   destination_country: string;
   customer_vat_number?: string;
   document_count: number;

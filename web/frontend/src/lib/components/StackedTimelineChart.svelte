@@ -14,6 +14,7 @@
   let { points }: Props = $props();
 
   const STATE_STYLES: Record<string, { fill: string; stroke: string }> = {
+    D: { fill: '#2E8B57', stroke: '#1B5E3A' },
     O: { fill: '#5B84B1', stroke: '#2B4C73' },
     E: { fill: '#C98A3E', stroke: '#7D4F19' },
     V: { fill: '#5A9A78', stroke: '#2A5B41' },
