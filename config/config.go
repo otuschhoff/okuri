@@ -4,10 +4,12 @@ package config
 
 import (
 	"bytes"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strconv"
@@ -100,11 +102,15 @@ type Config struct {
 	Logging       LoggingConfig       `yaml:"logging"`
 }
 
-// ServerConfig controls HTTP/HTTPS listener binding, TLS, timeouts, and request limits.
+// ServerConfig controls HTTP/HTTPS listener binding, TLS, timeouts, host/subnet
+// access restrictions, and request limits.
 type ServerConfig struct {
 	ListenAddr           string        `yaml:"listen_addr"`
 	TLSCertFile          string        `yaml:"tls_cert_file"`
 	TLSKeyFile           string        `yaml:"tls_key_file"`
+	AllowedHosts         []string      `yaml:"allowed_hosts"`
+	AllowedCIDRs         []string      `yaml:"allowed_cidrs"`
+	TrustedProxies       []string      `yaml:"trusted_proxies"`
 	ReadTimeout          time.Duration `yaml:"read_timeout"`
 	WriteTimeout         time.Duration `yaml:"write_timeout"`
 	IdleTimeout          time.Duration `yaml:"idle_timeout"`
@@ -139,6 +145,7 @@ type MSSQLConfig struct {
 	Database               string        `yaml:"database"`
 	Encrypt                bool          `yaml:"encrypt"`
 	TrustServerCertificate bool          `yaml:"trust_server_certificate"`
+	TLSCertSHA256          string        `yaml:"tls_cert_sha256"`
 	UseSSPI                bool          `yaml:"use_sspi"`
 	KeytabPath             string        `yaml:"keytab_path"`
 	Principal              string        `yaml:"principal"`
@@ -447,7 +454,59 @@ func (c Config) validateServer() error {
 	if c.Server.MaxBodyBytes <= 0 {
 		return fmt.Errorf("%w: server.max_body_bytes must be positive", ErrInvalidConfig)
 	}
+	if _, err := ParseCIDRList(c.Server.AllowedCIDRs); err != nil {
+		return fmt.Errorf("%w: server.allowed_cidrs: %w", ErrInvalidConfig, err)
+	}
+	if _, err := ParseCIDRList(c.Server.TrustedProxies); err != nil {
+		return fmt.Errorf("%w: server.trusted_proxies: %w", ErrInvalidConfig, err)
+	}
+	for _, rawHost := range c.Server.AllowedHosts {
+		h := strings.TrimSpace(rawHost)
+		if h == "" || strings.ContainsAny(h, " \t\r\n\x00/@?#\\") {
+			return fmt.Errorf("%w: invalid server.allowed_hosts entry %q", ErrInvalidConfig, rawHost)
+		}
+	}
 	return nil
+}
+
+const sha256HexLen = 64
+
+// NormalizeSHA256Pin validates and normalizes a SHA-256 certificate pin
+// (64 hex digits, optional ':' or whitespace separators) into lowercase hex.
+func NormalizeSHA256Pin(raw string) (string, error) {
+	cleaned := strings.ToLower(strings.ReplaceAll(strings.ReplaceAll(strings.TrimSpace(raw), ":", ""), " ", ""))
+	if len(cleaned) != sha256HexLen {
+		return "", fmt.Errorf("expected %d hex characters, got %d", sha256HexLen, len(cleaned))
+	}
+	if _, err := hex.DecodeString(cleaned); err != nil {
+		return "", fmt.Errorf("invalid hex pin: %w", err)
+	}
+	return cleaned, nil
+}
+
+// ParseCIDRList parses IP addresses (treated as /32 or /128) and CIDR prefixes.
+func ParseCIDRList(entries []string) ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(entries))
+	for _, raw := range entries {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return nil, errors.New("empty CIDR/IP entry")
+		}
+		if strings.Contains(trimmed, "/") {
+			pfx, err := netip.ParsePrefix(trimmed)
+			if err != nil {
+				return nil, fmt.Errorf("invalid CIDR %q: %w", trimmed, err)
+			}
+			out = append(out, pfx.Masked())
+			continue
+		}
+		addr, err := netip.ParseAddr(trimmed)
+		if err != nil {
+			return nil, fmt.Errorf("invalid IP address %q: %w", trimmed, err)
+		}
+		out = append(out, netip.PrefixFrom(addr.Unmap(), addr.Unmap().BitLen()))
+	}
+	return out, nil
 }
 
 func (c Config) validateStorage() error {
@@ -492,6 +551,11 @@ func (c Config) validateMSSQL() error {
 			"%w: storage.mssql.trust_server_certificate is forbidden outside dev_mode",
 			ErrInsecureConfig,
 		)
+	}
+	if strings.TrimSpace(m.TLSCertSHA256) != "" {
+		if _, err := NormalizeSHA256Pin(m.TLSCertSHA256); err != nil {
+			return fmt.Errorf("%w: storage.mssql.tls_cert_sha256: %w", ErrInvalidConfig, err)
+		}
 	}
 	if !m.UseSSPI && (strings.TrimSpace(m.KeytabPath) == "" || strings.TrimSpace(m.Principal) == "") {
 		return fmt.Errorf(

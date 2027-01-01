@@ -67,6 +67,7 @@ type Dependencies struct {
 	Search          *search.Index
 	V2Store         *v2.Store
 	V2Projector     *v2.Projector
+	BlobStore       *v2.BlobStore
 	Scheduler       *jobs.Scheduler
 	Sessions        *auth.SessionStore
 	OIDC            *auth.OIDCHandler
@@ -233,6 +234,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.registerMasterDataRoutes(mux)
 	s.registerOrderRoutes(mux)
 	s.registerComplianceRoutes(mux)
+	s.registerArchiveRoutes(mux)
 	s.registerAddressLookupRoutes(mux)
 	s.registerCarrierRoutes(mux)
 	s.registerPrefCalcRoutes(mux)
@@ -244,7 +246,7 @@ func (s *Server) buildHandler() http.Handler {
 
 	tlsEnabled := strings.TrimSpace(s.deps.Config.Server.TLSCertFile) != "" &&
 		strings.TrimSpace(s.deps.Config.Server.TLSKeyFile) != ""
-	return s.recoverMiddleware(securityHeadersMiddleware(tlsEnabled, s.readOnlyMiddleware(mux)))
+	return s.recoverMiddleware(s.accessControlMiddleware(securityHeadersMiddleware(tlsEnabled, s.readOnlyMiddleware(mux))))
 }
 
 func (s *Server) guard(minRole auth.Role, next http.Handler) http.Handler {
@@ -357,9 +359,23 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	if hidden == nil {
 		hidden = []string{}
 	}
+	allowedHosts := s.deps.Config.Server.AllowedHosts
+	if allowedHosts == nil {
+		allowedHosts = []string{}
+	}
+	allowedCIDRs := s.deps.Config.Server.AllowedCIDRs
+	if allowedCIDRs == nil {
+		allowedCIDRs = []string{}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		jsonKeyReadOnly:    s.readOnly.Load(),
 		"hidden_companies": hidden,
+		"allowed_hosts":    allowedHosts,
+		"allowed_cidrs":    allowedCIDRs,
+		"dev_mode":         s.deps.Config.Server.DevMode,
+		"syslog_enabled":   s.deps.Config.Logging.Syslog.Enabled,
+		"oidc_enabled":     s.deps.Config.Auth.OIDC.Enabled,
+		"spnego_enabled":   s.deps.Config.Auth.SPNEGO.Enabled,
 		"storage_mode":     string(s.deps.Config.Storage.Mode),
 		"carrier_mode":     string(s.deps.Config.CarrierBridge.Mode),
 	})

@@ -184,7 +184,19 @@
   let activeCustomer = $state<LinkedCustomer | null>(null);
   let activeLogs = $state<ConsignmentLog[]>([]);
   let activeDocs = $state<ConsignmentDocument[]>([]);
+  interface VoucherBlob {
+    id: number;
+    sha256: string;
+    entity_type: string;
+    entity_id: string;
+    doc_type: string;
+    file_name: string;
+    size_bytes: number;
+    created_at: string;
+  }
+
   let activeFiles = $state<StoredFile[]>([]);
+  let activeWormBlobs = $state<VoucherBlob[]>([]);
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
@@ -472,10 +484,11 @@
     activeLogs = [];
     activeDocs = [];
     activeFiles = [];
+    activeWormBlobs = [];
     activeItems = [];
     activePackingCount = 0;
     try {
-      const [detail, docsResp] = await Promise.all([
+      const [detail, docsResp, wormBlobs] = await Promise.all([
         apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${c.id}`),
         apiRequest<{
           customer?: LinkedCustomer | null;
@@ -483,13 +496,15 @@
           files?: StoredFile[];
           items: DocumentItem[];
           packing: unknown[];
-        }>(`/api/consignments/${c.id}/documents`)
+        }>(`/api/consignments/${c.id}/documents`),
+        apiRequest<VoucherBlob[]>(`/api/archive/blobs?consignment_id=${c.id}`).catch(() => [])
       ]);
       activeConsignment = detail.consignment ?? c;
       activeCustomer = docsResp.customer ?? null;
       activeLogs = detail.logs ?? [];
       activeDocs = docsResp.documents ?? [];
       activeFiles = docsResp.files ?? [];
+      activeWormBlobs = wormBlobs ?? [];
       activeItems = docsResp.items ?? [];
       activePackingCount = (docsResp.packing ?? []).length;
     } catch {
@@ -1023,6 +1038,39 @@
                 </div>
                 <a
                   href={`/api/files/${f.id}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                >
+                  Open
+                  <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      {#if activeWormBlobs.length > 0}
+        <div>
+          <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Carrier Shipping Proofs (WORM · {activeWormBlobs.length})
+          </h3>
+          <ul class="space-y-1.5">
+            {#each activeWormBlobs as b}
+              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 truncate font-semibold">
+                    <Paperclip class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                    <span class="truncate" title={b.file_name}>{b.file_name}</span>
+                  </div>
+                  <div class="mt-0.5 font-mono text-[10px]" style="color: var(--text-muted);">
+                    {b.doc_type} · {formatBytes(b.size_bytes)} · sha256:{b.sha256.slice(0, 12)}
+                  </div>
+                </div>
+                <a
+                  href={`/api/archive/blobs/${b.id}/download`}
                   target="_blank"
                   rel="noopener noreferrer"
                   class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"

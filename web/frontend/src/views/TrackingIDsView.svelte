@@ -63,8 +63,20 @@
     fetched_at: string;
   }
 
+  interface VoucherBlob {
+    id: number;
+    sha256: string;
+    entity_type: string;
+    entity_id: string;
+    doc_type: string;
+    file_name: string;
+    size_bytes: number;
+    created_at: string;
+  }
+
   let selected = $state<TrackingSummary | null>(null);
   let carrierEvents = $state<TrackingEventRow[]>([]);
+  let archivedBlobs = $state<VoucherBlob[]>([]);
   let carrierConfigured = $state(false);
   let loadingEvents = $state(false);
   let syncingEvents = $state(false);
@@ -74,15 +86,23 @@
     loadingEvents = true;
     syncNotice = '';
     carrierEvents = [];
+    archivedBlobs = [];
     try {
-      const resp = await apiRequest<{
-        carrier_configured: boolean;
-        events: TrackingEventRow[];
-      }>(`/api/tracking-ids/${encodeURIComponent(trackingId)}/events`);
+      const [resp, blobs] = await Promise.all([
+        apiRequest<{
+          carrier_configured: boolean;
+          events: TrackingEventRow[];
+        }>(`/api/tracking-ids/${encodeURIComponent(trackingId)}/events`),
+        apiRequest<VoucherBlob[]>(
+          `/api/archive/blobs?entity_type=tracking&entity_id=${encodeURIComponent(trackingId)}`
+        ).catch(() => [])
+      ]);
       carrierConfigured = Boolean(resp.carrier_configured);
       carrierEvents = resp.events ?? [];
+      archivedBlobs = blobs ?? [];
     } catch {
       carrierEvents = [];
+      archivedBlobs = [];
       carrierConfigured = false;
     } finally {
       loadingEvents = false;
@@ -398,6 +418,36 @@
           destinationCountry={selected.destination_country}
           {onNavigate}
         />
+      {/if}
+
+      {#if archivedBlobs.length > 0}
+        <div>
+          <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Archived Carrier Labels (WORM · {archivedBlobs.length})
+          </h3>
+          <ul class="space-y-1.5">
+            {#each archivedBlobs as b}
+              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="min-w-0">
+                  <div class="truncate font-semibold" title={b.file_name}>{b.file_name}</div>
+                  <div class="mt-0.5 font-mono text-[10px]" style="color: var(--text-muted);">
+                    {b.doc_type} · {(b.size_bytes / 1024).toFixed(1)} KiB · sha256:{b.sha256.slice(0, 12)}
+                  </div>
+                </div>
+                <a
+                  href={`/api/archive/blobs/${b.id}/download`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                >
+                  Open PDF
+                  <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                </a>
+              </li>
+            {/each}
+          </ul>
+        </div>
       {/if}
 
       <div>

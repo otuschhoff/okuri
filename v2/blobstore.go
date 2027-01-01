@@ -107,23 +107,56 @@ func (b *BlobStore) Put(
 		if err != nil {
 			return VoucherBlob{}, fmt.Errorf("index voucher blob: %w", err)
 		}
+		_ = b.store.h.Reader().QueryRowContext(ctx, `
+			SELECT id FROM voucher_blobs
+			WHERE sha256 = ?1 AND entity_type = ?2 AND entity_id = ?3 AND doc_type = ?4`,
+			blob.SHA256, blob.EntityType, blob.EntityID, blob.DocType,
+		).Scan(&blob.ID)
 	}
 	return blob, nil
 }
 
-// Verify reads relPath under root and verifies its SHA-256 matches expectedHex.
-func (b *BlobStore) Verify(relPath, expectedHex string) (bool, error) {
+// ErrBlobIntegrity indicates an on-disk WORM blob's SHA-256 no longer matches its indexed hash.
+var ErrBlobIntegrity = errors.New("voucher blob SHA-256 integrity verification failed")
+
+// Read loads relPath under root and verifies its SHA-256 against expectedHex before returning bytes.
+func (b *BlobStore) Read(relPath, expectedHex string) ([]byte, error) {
 	cleaned := filepath.Clean(relPath)
 	if strings.HasPrefix(cleaned, "..") || filepath.IsAbs(cleaned) {
-		return false, errors.New("invalid blob relative path")
+		return nil, errors.New("invalid blob relative path")
 	}
 	absPath := filepath.Join(b.root, cleaned)
 	data, err := os.ReadFile(absPath) //nolint:gosec // G304: path confined to BlobStore root above.
 	if err != nil {
-		return false, fmt.Errorf("read blob %q: %w", relPath, err)
+		return nil, fmt.Errorf("read blob %q: %w", relPath, err)
 	}
 	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]) == strings.ToLower(strings.TrimSpace(expectedHex)), nil
+	got := hex.EncodeToString(sum[:])
+	want := strings.ToLower(strings.TrimSpace(expectedHex))
+	if want != "" && got != want {
+		return nil, fmt.Errorf("%w: got %s want %s", ErrBlobIntegrity, got, want)
+	}
+	return data, nil
+}
+
+// Verify reads relPath under root and verifies its SHA-256 matches expectedHex.
+func (b *BlobStore) Verify(relPath, expectedHex string) (bool, error) {
+	_, err := b.Read(relPath, expectedHex)
+	if err != nil {
+		if errors.Is(err, ErrBlobIntegrity) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+// Root returns the configured filesystem root directory of the WORM blob store.
+func (b *BlobStore) Root() string {
+	if b == nil {
+		return ""
+	}
+	return b.root
 }
 
 func sanitizeBlobExt(ext string) string {

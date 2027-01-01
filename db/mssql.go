@@ -2,15 +2,20 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
 	"database/sql"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
 	"strconv"
 	"strings"
 
-	// Register go-mssqldb driver (Kerberos krb5 provider is registered via adkit in mssql_krb5.go).
-	_ "github.com/microsoft/go-mssqldb"
+	mssql "github.com/microsoft/go-mssqldb"
+	"github.com/microsoft/go-mssqldb/msdsn"
 
 	"github.com/otuschhoff/okuri/config"
 )
@@ -103,6 +108,64 @@ func applyMSSQLAuthParams(q url.Values, cfg config.MSSQLConfig) (*url.Userinfo, 
 	return url.User(strings.TrimSpace(cfg.Principal)), nil
 }
 
+// BuildPinnedTLSConfig builds a TLS 1.2+ config that cryptographically verifies
+// the server's leaf certificate against a SHA-256 hex fingerprint (useful for
+// legacy SQL Servers whose auto-generated self-signed certificate lacks SANs).
+func BuildPinnedTLSConfig(rawPin string) (*tls.Config, error) {
+	norm, err := config.NormalizeSHA256Pin(rawPin)
+	if err != nil {
+		return nil, fmt.Errorf("%w: tls_cert_sha256: %w", config.ErrInvalidConfig, err)
+	}
+	expected, err := hex.DecodeString(norm)
+	if err != nil {
+		return nil, fmt.Errorf("%w: decode tls_cert_sha256: %w", config.ErrInvalidConfig, err)
+	}
+	verifyLeaf := func(rawCert []byte) error {
+		sum := sha256.Sum256(rawCert)
+		if subtle.ConstantTimeCompare(sum[:], expected) != 1 {
+			return fmt.Errorf(
+				"mssql tls pin mismatch: got %s, expected %s",
+				hex.EncodeToString(sum[:]),
+				norm,
+			)
+		}
+		return nil
+	}
+	return &tls.Config{
+		MinVersion:             tls.VersionTLS12,
+		SessionTicketsDisabled: true,
+		// Standard hostname/chain checks are replaced by exact SHA-256 leaf pin verification below.
+		InsecureSkipVerify: true, //nolint:gosec // G402: explicit SHA-256 leaf certificate pinning via VerifyConnection.
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("mssql tls pin: server presented no certificate")
+			}
+			return verifyLeaf(cs.PeerCertificates[0].Raw)
+		},
+	}, nil
+}
+
+func openMSSQLPool(dsn, tlsPin string) (*sql.DB, error) {
+	if strings.TrimSpace(tlsPin) == "" {
+		pool, err := sql.Open(mssqlDriverName, dsn)
+		if err != nil {
+			return nil, fmt.Errorf("open mssql pool: %w", err)
+		}
+		return pool, nil
+	}
+	parsed, err := msdsn.Parse(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("parse mssql dsn: %w", err)
+	}
+	tlsCfg, err := BuildPinnedTLSConfig(tlsPin)
+	if err != nil {
+		return nil, err
+	}
+	parsed.TLSConfig = tlsCfg
+	parsed.Encryption = msdsn.EncryptionRequired
+	return sql.OpenDB(mssql.NewConnectorConfig(parsed)), nil
+}
+
 // OpenMSSQL opens a Kerberos/GSSAPI + mandatory TLS SQL Server pool with explicit pool limits.
 func OpenMSSQL(ctx context.Context, cfg config.MSSQLConfig, devMode bool) (*Handle, error) {
 	if ctx == nil {
@@ -112,9 +175,9 @@ func OpenMSSQL(ctx context.Context, cfg config.MSSQLConfig, devMode bool) (*Hand
 	if err != nil {
 		return nil, err
 	}
-	pool, err := sql.Open(mssqlDriverName, dsn)
+	pool, err := openMSSQLPool(dsn, cfg.TLSCertSHA256)
 	if err != nil {
-		return nil, fmt.Errorf("open mssql pool: %w", err)
+		return nil, err
 	}
 	pool.SetMaxOpenConns(cfg.MaxOpenConns)
 	pool.SetMaxIdleConns(cfg.MaxIdleConns)

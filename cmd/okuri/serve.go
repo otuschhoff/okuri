@@ -114,22 +114,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	}
 	defer closeV2()
 
-	if v2Store != nil {
-		auditLogger.WithLedger(func(aCtx context.Context, ev audit.Event, ts time.Time) {
-			if _, lErr := v2Store.AppendAuditEvent(aCtx, v2.AuditLedgerEntry{
-				TimestampUTC: ts.UTC().Format(time.RFC3339Nano),
-				Actor:        ev.Actor,
-				Role:         ev.Role,
-				Action:       ev.Action,
-				Resource:     ev.Resource,
-				ResourceID:   ev.ResourceID,
-				Outcome:      ev.Outcome,
-				Detail:       ev.Detail,
-			}); lErr != nil {
-				logger.WarnContext(aCtx, "append GoBD audit ledger failed", "error", lErr.Error())
-			}
-		})
+	blobStore, err := initOptionalBlobStore(cfg.Storage.SQLite, v2Store)
+	if err != nil {
+		return err
 	}
+	wireAuditLedger(auditLogger, v2Store, logger)
 
 	initialTrackingSync, err := registerTrackingSyncJob(sched, cfg, v2Store, logger)
 	if err != nil {
@@ -151,6 +140,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Search:          searchIdx,
 		V2Store:         v2Store,
 		V2Projector:     v2Projector,
+		BlobStore:       blobStore,
 		Scheduler:       sched,
 		Sessions:        sessions,
 		OIDC:            oidcHandler,
@@ -168,6 +158,41 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return fmt.Errorf("serve http: %w", err)
 	}
 	return nil
+}
+
+func initOptionalBlobStore(sq config.SQLiteConfig, st *v2.Store) (*v2.BlobStore, error) {
+	if st == nil {
+		return nil, nil //nolint:nilnil // BlobStore disabled when native v2 database is unconfigured.
+	}
+	bDir := resolveBlobDir(sq)
+	if bDir == "" {
+		return nil, nil //nolint:nilnil // BlobStore disabled when no storage directory is configured.
+	}
+	bs, err := v2.NewBlobStore(bDir, st)
+	if err != nil {
+		return nil, fmt.Errorf("init WORM blob store: %w", err)
+	}
+	return bs, nil
+}
+
+func wireAuditLedger(auditLogger *audit.Logger, v2Store *v2.Store, logger *slog.Logger) {
+	if v2Store == nil {
+		return
+	}
+	auditLogger.WithLedger(func(aCtx context.Context, ev audit.Event, ts time.Time) {
+		if _, lErr := v2Store.AppendAuditEvent(aCtx, v2.AuditLedgerEntry{
+			TimestampUTC: ts.UTC().Format(time.RFC3339Nano),
+			Actor:        ev.Actor,
+			Role:         ev.Role,
+			Action:       ev.Action,
+			Resource:     ev.Resource,
+			ResourceID:   ev.ResourceID,
+			Outcome:      ev.Outcome,
+			Detail:       ev.Detail,
+		}); lErr != nil {
+			logger.WarnContext(aCtx, "append GoBD audit ledger failed", "error", lErr.Error())
+		}
+	})
 }
 
 func startBackgroundWorkers(

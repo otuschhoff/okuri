@@ -92,6 +92,7 @@ func newRootCommand(logger *slog.Logger, stdout io.Writer) *cobra.Command {
 		newServeCommand(logger, &cfgPath),
 		newHealthcheckCommand(logger, &cfgPath),
 		newMigrateCommand(logger, &cfgPath),
+		newArchiveCommand(logger, stdout, &cfgPath),
 	)
 	return root
 }

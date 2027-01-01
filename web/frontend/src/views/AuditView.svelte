@@ -39,24 +39,58 @@
     entry_hash: string;
   }
 
+  interface ArchiveSummary {
+    shipments: number;
+    packages: number;
+    closings: number;
+    carrier_labels: number;
+    closing_docs: number;
+    total_blobs: number;
+    total_blob_bytes: number;
+    linked_shipments: number;
+  }
+
+  interface BlobVerifyReport {
+    valid: boolean;
+    checked: number;
+    unique_files: number;
+    failures?: string[];
+    verified_at: string;
+  }
+
   let health = $state<Record<string, unknown> | null>(null);
   let ready = $state<Record<string, unknown> | null>(null);
   let jobsTable = $state<GUITablePayload | null>(null);
   let chainReport = $state<AuditChainReport | null>(null);
   let retentionReport = $state<RetentionReport | null>(null);
+  let archiveSummary = $state<ArchiveSummary | null>(null);
+  let blobVerify = $state<BlobVerifyReport | null>(null);
+  let verifyingBlobs = $state(false);
   let ledgerEvents = $state<AuditLedgerEntry[]>([]);
   let error = $state('');
+
+  async function verifyBlobs(): Promise<void> {
+    verifyingBlobs = true;
+    try {
+      blobVerify = await apiRequest<BlobVerifyReport>('/api/archive/verify');
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'WORM blob verification failed';
+    } finally {
+      verifyingBlobs = false;
+    }
+  }
 
   async function load(): Promise<void> {
     error = '';
     try {
-      const [h, r, j, ch, ret, evs] = await Promise.all([
+      const [h, r, j, ch, ret, evs, arch] = await Promise.all([
         apiRequest<Record<string, unknown>>('/healthz'),
         apiRequest<Record<string, unknown>>('/readyz'),
         apiRequest<GUITablePayload>('/api/jobs?format=tblx'),
         apiRequest<AuditChainReport>('/api/audit/chain/verify').catch(() => null),
         apiRequest<RetentionReport>('/api/gdpr/retention-report').catch(() => null),
-        apiRequest<AuditLedgerEntry[]>('/api/audit/events?limit=100').catch(() => [])
+        apiRequest<AuditLedgerEntry[]>('/api/audit/events?limit=100').catch(() => []),
+        apiRequest<ArchiveSummary>('/api/archive/summary').catch(() => null)
       ]);
       health = h;
       ready = r;
@@ -64,6 +98,7 @@
       chainReport = ch;
       retentionReport = ret;
       ledgerEvents = evs ?? [];
+      archiveSummary = arch;
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to query runtime health';
     }
@@ -167,6 +202,37 @@
           </div>
         </div>
       {/if}
+    </div>
+  {/if}
+
+  {#if archiveSummary}
+    <div class="okuri-surface rounded-xl p-4 text-xs">
+      <div class="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold">WORM Shipping Proof Archive (HGB / Customs)</h2>
+          {#if blobVerify}
+            <StatusBadge
+              label={blobVerify.valid ? `VERIFIED (${blobVerify.unique_files} files)` : `FAILED (${blobVerify.failures?.length ?? 1})`}
+              tone={blobVerify.valid ? 'ok' : 'err'}
+            />
+          {/if}
+        </div>
+        <button
+          type="button"
+          disabled={verifyingBlobs}
+          onclick={verifyBlobs}
+          class="rounded-md border px-2.5 py-1 text-xs font-semibold disabled:opacity-50"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+        >
+          {verifyingBlobs ? 'Verifying SHA-256…' : 'Verify All WORM Blobs'}
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-2 sm:grid-cols-4" style="color: var(--text-muted);">
+        <div>Archived Shipments: <strong class="font-mono" style="color: var(--text-main);">{archiveSummary.shipments.toLocaleString()}</strong> ({archiveSummary.linked_shipments.toLocaleString()} linked)</div>
+        <div>Carrier PDF Labels: <strong class="font-mono" style="color: var(--text-main);">{archiveSummary.carrier_labels.toLocaleString()}</strong></div>
+        <div>Handover Manifests: <strong class="font-mono" style="color: var(--text-main);">{archiveSummary.closing_docs.toLocaleString()}</strong> ({archiveSummary.closings.toLocaleString()} runs)</div>
+        <div>WORM Size: <strong class="font-mono" style="color: var(--text-main);">{(archiveSummary.total_blob_bytes / (1024 * 1024)).toFixed(1)} MiB</strong></div>
+      </div>
     </div>
   {/if}
 

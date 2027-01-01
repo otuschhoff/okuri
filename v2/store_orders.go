@@ -68,7 +68,7 @@ type CustomerOrderSummary struct {
 func GuessCarrier(trackingID string) string {
 	s := strings.ToUpper(strings.TrimSpace(trackingID))
 	if strings.HasPrefix(s, "1Z") && len(s) >= 16 {
-		return "UPS"
+		return carrierUPS
 	}
 	allDigits := len(s) > 0
 	for _, r := range s {
@@ -80,9 +80,9 @@ func GuessCarrier(trackingID string) string {
 	if allDigits {
 		switch len(s) {
 		case dhlTrackingLen:
-			return "DHL"
+			return carrierDHL
 		case fedexTrackingLen1, fedexTrackingLen2, fedexTrackingLen3, fedexTrackingLen4:
-			return "FedEx"
+			return carrierFedEx
 		}
 	}
 	return ""

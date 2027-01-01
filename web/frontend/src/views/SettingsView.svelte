@@ -21,6 +21,12 @@
     read_only: boolean;
     storage_mode: string;
     carrier_mode: string;
+    allowed_hosts?: string[];
+    allowed_cidrs?: string[];
+    dev_mode?: boolean;
+    syslog_enabled?: boolean;
+    oidc_enabled?: boolean;
+    spnego_enabled?: boolean;
   }
 
   interface Props {
@@ -35,6 +41,12 @@
 
   let storageMode = $state('');
   let carrierMode = $state('');
+  let allowedHosts = $state<string[]>([]);
+  let allowedCIDRs = $state<string[]>([]);
+  let devMode = $state(false);
+  let syslogEnabled = $state(false);
+  let oidcEnabled = $state(false);
+  let spnegoEnabled = $state(false);
   let saving = $state(false);
   let statusMsg = $state('');
   let error = $state('');
@@ -47,6 +59,12 @@
       const resp = await apiRequest<SettingsResponse>('/api/settings');
       storageMode = resp.storage_mode;
       carrierMode = resp.carrier_mode || 'disabled';
+      allowedHosts = resp.allowed_hosts ?? [];
+      allowedCIDRs = resp.allowed_cidrs ?? [];
+      devMode = Boolean(resp.dev_mode);
+      syslogEnabled = Boolean(resp.syslog_enabled);
+      oidcEnabled = Boolean(resp.oidc_enabled);
+      spnegoEnabled = Boolean(resp.spnego_enabled);
       onReadOnlyChange(resp.read_only);
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load settings';
@@ -241,6 +259,30 @@
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
         <dt style="color: var(--text-muted);">{t('settings.carrierBridge')}</dt>
         <dd class="mt-0.5 font-mono font-semibold">{carrierMode || '…'}</dd>
+      </div>
+      <div class="rounded-md p-2.5" style="background: var(--bg-card);">
+        <dt style="color: var(--text-muted);">Security Mode / SIEM Syslog</dt>
+        <dd class="mt-0.5 font-mono font-semibold">
+          {devMode ? 'dev_mode (relaxed)' : 'production (strict)'} · syslog {syslogEnabled ? 'on' : 'off'}
+        </dd>
+      </div>
+      <div class="rounded-md p-2.5" style="background: var(--bg-card);">
+        <dt style="color: var(--text-muted);">Auth Providers</dt>
+        <dd class="mt-0.5 font-mono font-semibold">
+          {[spnegoEnabled ? 'Kerberos SPNEGO' : '', oidcEnabled ? 'Entra ID OIDC' : ''].filter(Boolean).join(' + ') || 'none'}
+        </dd>
+      </div>
+      <div class="rounded-md p-2.5 sm:col-span-2" style="background: var(--bg-card);">
+        <dt style="color: var(--text-muted);">Allowed Hosts (Host Header)</dt>
+        <dd class="mt-0.5 select-text font-mono font-semibold">
+          {allowedHosts.length > 0 ? allowedHosts.join(', ') : 'unrestricted (all hosts)'}
+        </dd>
+      </div>
+      <div class="rounded-md p-2.5 sm:col-span-2" style="background: var(--bg-card);">
+        <dt style="color: var(--text-muted);">Allowed Client Subnets (CIDRs)</dt>
+        <dd class="mt-0.5 select-text font-mono font-semibold">
+          {allowedCIDRs.length > 0 ? allowedCIDRs.join(', ') : 'unrestricted (all client IPs)'}
+        </dd>
       </div>
     </dl>
   </section>

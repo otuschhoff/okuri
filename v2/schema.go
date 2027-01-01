@@ -324,6 +324,52 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 		`CREATE TRIGGER IF NOT EXISTS trg_voucher_blobs_no_delete
 			BEFORE DELETE ON voucher_blobs
 			BEGIN SELECT RAISE(ABORT, 'voucher_blobs is immutable (HGB/GoBD)'); END`,
+
+		`CREATE TABLE IF NOT EXISTS archived_shipments (
+			id INTEGER PRIMARY KEY,
+			external_id TEXT NOT NULL UNIQUE,
+			shipment_date TEXT NOT NULL DEFAULT '',
+			mandant TEXT NOT NULL DEFAULT '',
+			carrier TEXT NOT NULL DEFAULT '',
+			reference_1 TEXT NOT NULL DEFAULT '',
+			reference_2 TEXT NOT NULL DEFAULT '',
+			tracking_id TEXT NOT NULL DEFAULT '',
+			recipient_name TEXT NOT NULL DEFAULT '',
+			recipient_street TEXT NOT NULL DEFAULT '',
+			recipient_postal_code TEXT NOT NULL DEFAULT '',
+			recipient_city TEXT NOT NULL DEFAULT '',
+			recipient_country TEXT NOT NULL DEFAULT '',
+			gross_weight_kg REAL NOT NULL DEFAULT 0,
+			closing_id TEXT NOT NULL DEFAULT '',
+			consignment_id INTEGER NOT NULL DEFAULT 0,
+			imported_at TEXT NOT NULL DEFAULT ''
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_shipments_tracking ON archived_shipments(tracking_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_shipments_consignment ON archived_shipments(consignment_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_shipments_closing ON archived_shipments(closing_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_shipments_date ON archived_shipments(shipment_date DESC)`,
+
+		`CREATE TABLE IF NOT EXISTS archived_packages (
+			id INTEGER PRIMARY KEY,
+			external_id TEXT NOT NULL UNIQUE,
+			shipment_external_id TEXT NOT NULL,
+			tracking_id TEXT NOT NULL DEFAULT '',
+			airway_bill_id TEXT NOT NULL DEFAULT '',
+			weight_kg REAL NOT NULL DEFAULT 0,
+			document_count INTEGER NOT NULL DEFAULT 0
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_packages_shipment ON archived_packages(shipment_external_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_packages_tracking ON archived_packages(tracking_id)`,
+
+		`CREATE TABLE IF NOT EXISTS archived_closings (
+			closing_id TEXT PRIMARY KEY,
+			closing_date TEXT NOT NULL DEFAULT '',
+			carrier TEXT NOT NULL DEFAULT '',
+			mandant TEXT NOT NULL DEFAULT '',
+			shipment_count INTEGER NOT NULL DEFAULT 0,
+			document_count INTEGER NOT NULL DEFAULT 0
+		) STRICT, WITHOUT ROWID`,
+		`CREATE INDEX IF NOT EXISTS idx_archived_closings_date ON archived_closings(closing_date DESC)`,
 	}
 
 	for _, stmt := range stmts {

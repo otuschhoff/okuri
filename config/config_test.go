@@ -299,3 +299,45 @@ extra: true
 		})
 	}
 }
+
+func TestConfigAccessControlAndTLSPinValidation(t *testing.T) {
+	t.Parallel()
+
+	validYAML := `
+server:
+  allowed_hosts: ["okuri.example.test", "*.internal.test"]
+  allowed_cidrs: ["127.0.0.1/32", "10.0.0.0/8", "::1"]
+  trusted_proxies: ["192.0.2.10"]
+storage:
+  mode: mssql
+  mssql:
+    host: db.example.test
+    database: dispatch
+    encrypt: true
+    tls_cert_sha256: "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99"
+    use_sspi: true
+auth:
+  spnego:
+    enabled: true
+    keytab_path: /etc/okuri/http.keytab
+    service_principal: HTTP/okuri.example.test
+`
+	if _, err := config.ParseYAML([]byte(validYAML)); err != nil {
+		t.Fatalf("valid config failed: %v", err)
+	}
+
+	badCIDR := strings.Replace(validYAML, "10.0.0.0/8", "not-a-cidr/99", 1)
+	if _, err := config.ParseYAML([]byte(badCIDR)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("bad CIDR err = %v, want ErrInvalidConfig", err)
+	}
+
+	badHost := strings.Replace(validYAML, "okuri.example.test", "bad/host", 1)
+	if _, err := config.ParseYAML([]byte(badHost)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("bad host err = %v, want ErrInvalidConfig", err)
+	}
+
+	badPin := strings.Replace(validYAML, "AA:BB:CC:DD:EE:FF:00:11:22:33:44:55:66:77:88:99:aa:bb:cc:dd:ee:ff:00:11:22:33:44:55:66:77:88:99", "deadbeef", 1)
+	if _, err := config.ParseYAML([]byte(badPin)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("bad pin err = %v, want ErrInvalidConfig", err)
+	}
+}
