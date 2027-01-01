@@ -46,19 +46,55 @@
 
   const TYPE_ORDER: TypeMeta[] = [
     { key: 'all', label: 'All results', icon: Layers },
-    { key: 'consignment', label: 'Consignments', icon: Package },
-    { key: 'customer', label: 'Customers', icon: Building2 },
-    { key: 'part', label: 'Products', icon: Cpu },
-    { key: 'customer_order', label: 'Customer Orders', icon: ClipboardList },
-    { key: 'carrier_order', label: 'Carrier Orders', icon: Send },
-    { key: 'tracking', label: 'Tracking IDs', icon: ScanBarcode },
-    { key: 'item', label: 'Line Items', icon: List },
-    { key: 'serial', label: 'Serials', icon: Hash },
     { key: 'agent', label: 'Agents', icon: Users },
+    { key: 'carrier_order', label: 'Carrier Orders', icon: Send },
+    { key: 'consignment', label: 'Consignments', icon: Package },
+    { key: 'customer_order', label: 'Customer Orders', icon: ClipboardList },
+    { key: 'customer', label: 'Customers', icon: Building2 },
+    { key: 'item', label: 'Line Items', icon: List },
+    { key: 'part', label: 'Products', icon: Cpu },
+    { key: 'serial', label: 'Serials', icon: Hash },
+    { key: 'tracking', label: 'Tracking IDs', icon: ScanBarcode },
     { key: 'view', label: 'Views', icon: Compass }
   ];
 
   const TYPE_LABELS: Record<string, string> = Object.fromEntries(TYPE_ORDER.map((m) => [m.key, m.label]));
+
+  interface TextSegment {
+    text: string;
+    hit: boolean;
+  }
+
+  function highlightSegments(text: string, rawQuery: string): TextSegment[] {
+    if (!text) return [];
+    const tokens = Array.from(
+      new Set(
+        rawQuery
+          .trim()
+          .replace(/["'*():]/g, ' ')
+          .split(/\s+/)
+          .filter((tok) => tok.length >= 2)
+      )
+    ).sort((a, b) => b.length - a.length);
+    if (tokens.length === 0) return [{ text, hit: false }];
+
+    const escaped = tokens.map((tok) => tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    const re = new RegExp(`(${escaped.join('|')})`, 'gi');
+    const out: TextSegment[] = [];
+    let lastIndex = 0;
+    for (const m of text.matchAll(re)) {
+      const idx = m.index ?? 0;
+      if (idx > lastIndex) {
+        out.push({ text: text.slice(lastIndex, idx), hit: false });
+      }
+      out.push({ text: m[0], hit: true });
+      lastIndex = idx + m[0].length;
+    }
+    if (lastIndex < text.length) {
+      out.push({ text: text.slice(lastIndex), hit: false });
+    }
+    return out.length > 0 ? out : [{ text, hit: false }];
+  }
 
   let { open, onClose, onSelect }: Props = $props();
   let query = $state('');
@@ -143,18 +179,24 @@
   });
 
   const navCategories = $derived(
-    TYPE_ORDER.filter((meta) => meta.key === 'all' || (typeCounts[meta.key] ?? 0) > 0).map((meta) => {
-      const count = typeCounts[meta.key] ?? 0;
-      const isSelected =
-        meta.key === 'all' ? selectedTypes.length === 0 : selectedTypes.includes(meta.key);
-      const barPct =
-        meta.key === 'all'
-          ? count > 0
-            ? 100
-            : 0
-          : Math.max(4, Math.round((count / maxSpecificTypeCount) * 100));
-      return { ...meta, count, isSelected, barPct };
-    })
+    TYPE_ORDER.filter((meta) => meta.key === 'all' || (typeCounts[meta.key] ?? 0) > 0)
+      .sort((a, b) => {
+        if (a.key === 'all') return -1;
+        if (b.key === 'all') return 1;
+        return a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' });
+      })
+      .map((meta) => {
+        const count = typeCounts[meta.key] ?? 0;
+        const isSelected =
+          meta.key === 'all' ? selectedTypes.length === 0 : selectedTypes.includes(meta.key);
+        const barPct =
+          meta.key === 'all'
+            ? count > 0
+              ? 100
+              : 0
+            : Math.max(4, Math.round((count / maxSpecificTypeCount) * 100));
+        return { ...meta, count, isSelected, barPct };
+      })
   );
 
   // Prune any selected types that no longer have hits after the query changes.
@@ -425,9 +467,31 @@
                     style={activeIndex === idx ? 'background: var(--bg-hover);' : ''}
                   >
                     <div class="min-w-0">
-                      <div class="truncate text-xs font-semibold">{item.title}</div>
+                      <div class="truncate text-xs font-semibold">
+                        {#each highlightSegments(item.title, query) as seg}
+                          {#if seg.hit}
+                            <mark
+                              class="rounded-sm px-0.5"
+                              style="background: rgba(56, 189, 248, 0.22); color: inherit;"
+                            >{seg.text}</mark>
+                          {:else}
+                            {seg.text}
+                          {/if}
+                        {/each}
+                      </div>
                       {#if item.subtitle}
-                        <div class="truncate text-[11px]" style="color: var(--text-muted);">{item.subtitle}</div>
+                        <div class="truncate text-[11px]" style="color: var(--text-muted);">
+                          {#each highlightSegments(item.subtitle, query) as seg}
+                            {#if seg.hit}
+                              <mark
+                                class="rounded-sm px-0.5 font-medium"
+                                style="background: rgba(56, 189, 248, 0.18); color: var(--text-main);"
+                              >{seg.text}</mark>
+                            {:else}
+                              {seg.text}
+                            {/if}
+                          {/each}
+                        </div>
                       {/if}
                     </div>
                     <span
