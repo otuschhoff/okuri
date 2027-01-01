@@ -87,6 +87,10 @@
   let selectedAgent = $state<AgentSummary | null>(null);
   let agentActions = $state<AgentAction[]>([]);
   let loadingActions = $state(false);
+
+  const formattedAgentActions = $derived(
+    agentActions.map((act) => ({ act, fmt: formatAuditAction(act.action_type, act.info) }))
+  );
   let syncingDir = $state(false);
   let dirNotice = $state('');
 
@@ -552,8 +556,7 @@
             class="divide-y overflow-hidden rounded-lg border"
             style="border-color: var(--border-color); background: var(--bg-card);"
           >
-            {#each agentActions as act}
-              {@const fmt = formatAuditAction(act.action_type, act.info)}
+            {#each formattedAgentActions as { act, fmt }}
               <li
                 class="flex items-center justify-between gap-2 px-2.5 py-1.5"
                 style="border-color: var(--border-color);"

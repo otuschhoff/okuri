@@ -213,6 +213,10 @@
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
+  const formattedLogs = $derived(
+    activeLogs.map((log) => ({ log, act: formatAuditAction(log.action_type, log.info) }))
+  );
+
   const stateOptions = $derived([
     { value: 'O', label: formatState('O') },
     { value: 'F', label: formatState('F') },
@@ -1231,8 +1235,7 @@
             class="divide-y overflow-hidden rounded-lg border"
             style="border-color: var(--border-color); background: var(--bg-card);"
           >
-            {#each activeLogs as log}
-              {@const act = formatAuditAction(log.action_type, log.info)}
+            {#each formattedLogs as { log, act }}
               <li
                 class="flex items-center justify-between gap-2 px-2.5 py-1.5"
                 style="border-color: var(--border-color);"
