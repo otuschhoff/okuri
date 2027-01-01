@@ -98,6 +98,8 @@
   let mergeCandidates = $state<CustomerSummary[]>([]);
   let searchingMerge = $state(false);
   let mergeBusy = $state(false);
+  let mergeSearchTimer: ReturnType<typeof setTimeout> | null = null;
+  let mergeSearchSeq = 0;
 
   // Duplicate suggestions drawer
   let duplicatesOpen = $state(false);
@@ -240,21 +242,37 @@
 
   async function searchMergeCandidates(): Promise<void> {
     const q = mergeQuery.trim();
+    const seq = ++mergeSearchSeq;
     if (!q) {
       mergeCandidates = [];
+      searchingMerge = false;
       return;
     }
     searchingMerge = true;
     try {
       const qs = appendVisibilityParam(new URLSearchParams({ q, limit: '15' }));
       const list = (await apiRequest<CustomerSummary[]>(`/api/customers?${qs.toString()}`)) ?? [];
+      if (seq !== mergeSearchSeq) return;
       const selfID = selectedCluster?.canonical.id ?? selectedCustomer?.id;
       mergeCandidates = list.filter((x) => x.id && x.id !== selfID);
     } catch {
-      mergeCandidates = [];
+      if (seq === mergeSearchSeq) mergeCandidates = [];
     } finally {
-      searchingMerge = false;
+      if (seq === mergeSearchSeq) searchingMerge = false;
     }
+  }
+
+  function scheduleMergeSearch(): void {
+    if (mergeSearchTimer) clearTimeout(mergeSearchTimer);
+    if (!mergeQuery.trim()) {
+      mergeSearchSeq++;
+      mergeCandidates = [];
+      searchingMerge = false;
+      return;
+    }
+    mergeSearchTimer = setTimeout(() => {
+      void searchMergeCandidates();
+    }, 180);
   }
 
   async function mergeIntoSelected(aliasID: number): Promise<void> {
@@ -507,6 +525,7 @@
     void loadDuplicateSuggestions();
     return () => {
       if (debounceTimer) clearTimeout(debounceTimer);
+      if (mergeSearchTimer) clearTimeout(mergeSearchTimer);
     };
   });
 </script>
@@ -764,7 +783,8 @@
                 <input
                   type="text"
                   bind:value={mergeQuery}
-                  placeholder="Find legacy customer to merge as alias…"
+                  oninput={scheduleMergeSearch}
+                  placeholder="Type to search legacy customer to merge as alias…"
                   class="min-w-0 flex-1 rounded border px-2 py-1 text-xs"
                   style="border-color: var(--border-color); background: var(--bg-main);"
                 />
@@ -777,17 +797,12 @@
                   <option value="rename">rename</option>
                   <option value="former_address">former_address</option>
                 </select>
-                <button
-                  type="submit"
-                  disabled={searchingMerge}
-                  class="rounded px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
-                  style="background: var(--accent-strong);"
-                >
-                  {searchingMerge ? '…' : 'Search'}
-                </button>
+                {#if searchingMerge}
+                  <span class="self-center px-1 text-[11px]" style="color: var(--text-muted);">…</span>
+                {/if}
               </form>
               {#if mergeCandidates.length > 0}
-                <ul class="max-h-40 divide-y overflow-y-auto rounded border" style="border-color: var(--border-color); background: var(--bg-main);">
+                <ul class="max-h-48 divide-y overflow-y-auto rounded border" style="border-color: var(--border-color); background: var(--bg-main);">
                   {#each mergeCandidates as cand}
                     <li class="flex items-center justify-between gap-2 px-2 py-1.5" style="border-color: var(--border-color);">
                       <div class="min-w-0">
@@ -808,6 +823,8 @@
                     </li>
                   {/each}
                 </ul>
+              {:else if mergeQuery.trim() && !searchingMerge}
+                <p class="text-[11px]" style="color: var(--text-muted);">No matching customers found.</p>
               {/if}
             </div>
           {/if}
