@@ -109,7 +109,7 @@
     title: 'GoBD Hash-Chained Audit Ledger (Append-Only)',
     columns: [
       { key: 'id', header: 'ID', align: 'right', kind: 'number' },
-      { key: 'ts', header: 'Timestamp', align: 'left', kind: 'date' },
+      { key: 'ts', header: 'Timestamp', align: 'right', kind: 'date' },
       { key: 'actor', header: 'Actor', align: 'left', kind: 'text' },
       { key: 'action', header: 'Action', align: 'left', kind: 'text' },
       { key: 'resource', header: 'Resource', align: 'left', kind: 'text' },

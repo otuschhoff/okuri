@@ -65,7 +65,8 @@
   let hits = $state<SearchHit[]>([]);
   let indexedDocs = $state(0);
   let searching = $state(false);
-  let activeType = $state<string>('all');
+  // Empty array = All results; non-empty = multi-select filter of entity_type keys.
+  let selectedTypes = $state<string[]>([]);
   let activeIndex = $state(0);
   let inputEl = $state<HTMLInputElement | null>(null);
   let debounceTimer: ReturnType<typeof setTimeout> | null = null;
@@ -133,26 +134,62 @@
     return counts;
   });
 
+  const maxSpecificTypeCount = $derived.by(() => {
+    let m = 1;
+    for (const [k, v] of Object.entries(typeCounts)) {
+      if (k !== 'all' && v > m) m = v;
+    }
+    return m;
+  });
+
   const navCategories = $derived(
-    TYPE_ORDER.filter((meta) => meta.key === 'all' || (typeCounts[meta.key] ?? 0) > 0).map((meta) => ({
-      ...meta,
-      count: typeCounts[meta.key] ?? 0,
-      isSelected: activeType === meta.key
-    }))
+    TYPE_ORDER.filter((meta) => meta.key === 'all' || (typeCounts[meta.key] ?? 0) > 0).map((meta) => {
+      const count = typeCounts[meta.key] ?? 0;
+      const isSelected =
+        meta.key === 'all' ? selectedTypes.length === 0 : selectedTypes.includes(meta.key);
+      const barPct =
+        meta.key === 'all'
+          ? count > 0
+            ? 100
+            : 0
+          : Math.max(4, Math.round((count / maxSpecificTypeCount) * 100));
+      return { ...meta, count, isSelected, barPct };
+    })
   );
 
-  // If the active category disappears on a new query, snap back to "all".
+  // Prune any selected types that no longer have hits after the query changes.
   $effect(() => {
-    if (activeType !== 'all' && !(typeCounts[activeType] > 0)) {
-      activeType = 'all';
+    if (selectedTypes.length === 0) return;
+    const valid = selectedTypes.filter((k) => (typeCounts[k] ?? 0) > 0);
+    if (valid.length !== selectedTypes.length) {
+      selectedTypes = valid;
     }
   });
 
   const visibleItems = $derived(
-    activeType === 'all'
+    selectedTypes.length === 0
       ? combinedItems
-      : combinedItems.filter((item) => item.entity_type === activeType)
+      : combinedItems.filter((item) => selectedTypes.includes(item.entity_type))
   );
+
+  const activeFilterHeading = $derived(
+    selectedTypes.length === 0
+      ? 'All results'
+      : selectedTypes.map((k) => TYPE_LABELS[k] ?? k).join(' + ')
+  );
+
+  function toggleType(key: string): void {
+    activeIndex = 0;
+    if (key === 'all') {
+      selectedTypes = [];
+      return;
+    }
+    if (selectedTypes.includes(key)) {
+      selectedTypes = selectedTypes.filter((k) => k !== key);
+    } else {
+      selectedTypes = [...selectedTypes, key];
+    }
+  }
 
   $effect(() => {
     if (activeIndex >= visibleItems.length) {
@@ -197,7 +234,7 @@
     onSelect(tab, objectId, q);
     query = '';
     hits = [];
-    activeType = 'all';
+    selectedTypes = [];
     activeIndex = 0;
     onClose();
   }
@@ -259,11 +296,13 @@
     }
     if (e.key === 'Tab' && navCategories.length > 1) {
       e.preventDefault();
-      const idx = navCategories.findIndex((c) => c.key === activeType);
+      const curKey = selectedTypes.length === 1 ? selectedTypes[0] : 'all';
+      const idx = navCategories.findIndex((c) => c.key === curKey);
       const nextIdx = e.shiftKey
         ? (idx - 1 + navCategories.length) % navCategories.length
         : (idx + 1) % navCategories.length;
-      activeType = navCategories[nextIdx].key;
+      const nextKey = navCategories[nextIdx].key;
+      selectedTypes = nextKey === 'all' ? [] : [nextKey];
       activeIndex = 0;
       return;
     }
@@ -307,37 +346,55 @@
         <!-- Left object-type filter nav bar (opsctl style) -->
         <nav
           aria-label="Filter search results by object type"
-          class="w-48 shrink-0 overflow-y-auto border-r p-2"
+          class="w-52 shrink-0 overflow-y-auto border-r p-2"
           style="border-color: var(--border-color); background: var(--bg-card);"
         >
-          <div class="mb-1.5 px-2 text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">
-            Object Types
+          <div class="mb-1.5 flex items-center justify-between px-2 text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">
+            <span>Object Types</span>
+            {#if selectedTypes.length > 0}
+              <button
+                type="button"
+                onclick={() => toggleType('all')}
+                class="text-[10px] font-semibold normal-case underline"
+                style="color: var(--accent);"
+              >
+                Clear
+              </button>
+            {/if}
           </div>
-          <ul class="space-y-0.5">
+          <ul class="space-y-1">
             {#each navCategories as cat}
               <li>
                 <button
                   type="button"
-                  onclick={() => {
-                    activeType = cat.key;
-                    activeIndex = 0;
-                  }}
-                  class="flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors"
+                  aria-pressed={cat.isSelected}
+                  onclick={() => toggleType(cat.key)}
+                  class="flex w-full flex-col gap-1 rounded-md px-2 py-1.5 text-left text-xs font-medium transition-colors"
                   style={cat.isSelected
                     ? 'background: var(--accent-strong); color: #ffffff;'
                     : 'color: var(--text-main);'}
+                  title={cat.key === 'all' ? 'Show all object types' : `Toggle ${cat.label} (${cat.count}) — click multiple to combine`}
                 >
-                  <span class="flex min-w-0 items-center gap-2">
-                    <cat.icon class="h-3.5 w-3.5 shrink-0 opacity-85" />
-                    <span class="truncate">{cat.label}</span>
+                  <span class="flex w-full items-center justify-between gap-2">
+                    <span class="flex min-w-0 items-center gap-1.5">
+                      <cat.icon class="h-3.5 w-3.5 shrink-0 opacity-85" />
+                      <span class="truncate">{cat.label}</span>
+                    </span>
+                    <span
+                      class="shrink-0 font-mono text-[10px] font-semibold tabular-nums"
+                      style={cat.isSelected ? 'color: rgba(255,255,255,0.92);' : 'color: var(--text-muted);'}
+                    >
+                      {cat.count}
+                    </span>
                   </span>
                   <span
-                    class="shrink-0 rounded-full px-1.5 py-0.5 font-mono text-[10px] font-semibold"
-                    style={cat.isSelected
-                      ? 'background: rgba(255,255,255,0.22); color: #ffffff;'
-                      : 'background: var(--bg-hover); color: var(--text-muted);'}
+                    class="block h-1 w-full overflow-hidden rounded-full"
+                    style={cat.isSelected ? 'background: rgba(255,255,255,0.22);' : 'background: var(--bg-hover);'}
                   >
-                    {cat.count}
+                    <span
+                      class="block h-full rounded-full transition-all"
+                      style={`width: ${cat.barPct}%; background: ${cat.isSelected ? '#ffffff' : 'var(--accent)'};`}
+                    ></span>
                   </span>
                 </button>
               </li>
@@ -348,8 +405,8 @@
         <!-- Right search results pane -->
         <div class="flex min-w-0 flex-1 flex-col overflow-y-auto p-2.5">
           <div class="mb-1.5 flex items-center justify-between px-1 text-[10px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">
-            <span>
-              {TYPE_LABELS[activeType] ?? activeType} ({searching ? '…' : visibleItems.length})
+            <span class="truncate">
+              {activeFilterHeading} ({searching ? '…' : visibleItems.length})
             </span>
             {#if hasSearchQuery && indexedDocs > 0}
               <span>{indexedDocs.toLocaleString()} indexed records (FTS5)</span>

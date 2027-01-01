@@ -128,7 +128,7 @@
   const ALL_COLS: { key: ColKey; label: string }[] = [
     { key: 'number', label: 'Number' },
     { key: 'date', label: 'Date' },
-    { key: 'company', label: 'Company' },
+    { key: 'company', label: 'Sender' },
     { key: 'dest', label: 'Destination' },
     { key: 'state', label: 'State' },
     { key: 'docs', label: 'Docs' }
@@ -765,7 +765,7 @@
               ondragover={(e) => e.preventDefault()}
               ondrop={() => dropCol(col.key)}
               onclick={() => toggleSort(col.key)}
-              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase"
+              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase {col.key === 'date' || col.key === 'number' ? 'text-right' : ''}"
               style="color: var(--text-muted);"
               title="Click to sort; drag to reorder"
             >
@@ -795,7 +795,7 @@
         {#each virtualWindow.slice as c}
           <tr class="border-b" style="border-color: var(--border-color); height: {ROW_HEIGHT}px;">
             {#each visibleCols as col}
-              <td class="px-3 py-1.5 whitespace-nowrap {col.key === 'number' || col.key === 'date' ? 'font-mono' : ''}">
+              <td class="px-3 py-1.5 whitespace-nowrap {col.key === 'number' || col.key === 'date' ? 'text-right font-mono tabular-nums' : ''}">
                 {#if col.key === 'state'}
                   <StatusBadge label={formatState(c.state)} tone={stateTone(c.state)} />
                 {:else if col.key === 'number'}
@@ -867,7 +867,7 @@
   {#if activeConsignment}
     <div class="space-y-5 text-xs">
       <div class="grid grid-cols-2 gap-2 rounded-lg p-3" style="background: var(--bg-card);">
-        <div><span style="color: var(--text-muted);">Company:</span> <strong>{formatCompany(activeConsignment.company, companyNames)}</strong></div>
+        <div><span style="color: var(--text-muted);">Sender:</span> <strong>{formatCompany(activeConsignment.company, companyNames)}</strong></div>
         <div><span style="color: var(--text-muted);">Destination:</span> <strong>{formatCountry(activeConsignment.destination_country)}</strong></div>
         <div><span style="color: var(--text-muted);">State:</span> <StatusBadge label={formatState(activeConsignment.state)} tone={stateTone(activeConsignment.state)} /></div>
         <div><span style="color: var(--text-muted);">Handling Units:</span> <strong>{activePackingCount}</strong></div>

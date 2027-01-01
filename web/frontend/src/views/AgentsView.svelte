@@ -316,7 +316,7 @@
       { key: 'match', header: 'Match', align: 'left', kind: 'text' },
       { key: 'actions', header: t('agents.col.actions'), align: 'right', kind: 'number' },
       { key: 'consignments', header: t('agents.col.consignments'), align: 'right', kind: 'number' },
-      { key: 'last_action', header: t('agents.col.lastActive'), align: 'left', kind: 'date' }
+      { key: 'last_action', header: t('agents.col.lastActive'), align: 'right', kind: 'date' }
     ],
     rows: agents.map((a) => [
       a.username,

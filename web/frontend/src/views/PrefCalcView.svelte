@@ -36,7 +36,7 @@
       <input id="pc-id" type="number" min="1" bind:value={partId} class="w-28" />
     </div>
     <div>
-      <label class="mb-1 block text-xs font-medium" for="pc-co">Company</label>
+      <label class="mb-1 block text-xs font-medium" for="pc-co">Sender</label>
       <input id="pc-co" type="text" bind:value={company} class="w-24" />
     </div>
     <button

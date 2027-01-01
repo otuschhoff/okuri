@@ -130,7 +130,7 @@
       { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
       { key: 'tracking', header: t('trackingIds.col.tracking'), align: 'left', kind: 'text' },
       { key: 'agent', header: t('agents.col.agent'), align: 'left', kind: 'text' },
-      { key: 'booked_at', header: 'Booked', align: 'left', kind: 'date' }
+      { key: 'booked_at', header: 'Booked', align: 'right', kind: 'date' }
     ],
     rows: items.map((x) => [
       x.order_code,

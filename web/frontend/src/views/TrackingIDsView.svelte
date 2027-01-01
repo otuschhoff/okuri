@@ -245,7 +245,7 @@
       { key: 'consignment', header: 'Consignment', align: 'right', kind: 'number' },
       { key: 'customer', header: t('customers.col.company'), align: 'left', kind: 'text' },
       { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
-      { key: 'logged_at', header: 'Date', align: 'left', kind: 'date' }
+      { key: 'logged_at', header: 'Date', align: 'right', kind: 'date' }
     ],
     rows: items.map((x) => [
       x.tracking_id,

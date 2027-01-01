@@ -164,7 +164,7 @@
       { key: 'company', header: t('products.col.company'), align: 'left', kind: 'text' },
       { key: 'source', header: 'Source', align: 'left', kind: 'text' },
       { key: 'consignments', header: t('products.col.consignments'), align: 'right', kind: 'number' },
-      { key: 'date', header: 'Date', align: 'left', kind: 'date' }
+      { key: 'date', header: 'Date', align: 'right', kind: 'date' }
     ],
     rows: orders.map((o) => [
       o.order_number,
@@ -173,6 +173,16 @@
       SOURCE_LABELS[o.source] ?? (o.source || '—'),
       String(o.consignment_count),
       formatDateTime(o.last_order_date)
+    ]),
+    cellLinks: orders.map((o) => [
+      '',
+      o.customer_name
+        ? `/customers/${encodeURIComponent(o.customer_id ? String(o.customer_id) : o.customer_name)}`
+        : '',
+      '',
+      '',
+      '',
+      ''
     ]),
     stats: { totalRows: orders.length }
   });
@@ -214,6 +224,12 @@
       const o = orders[rowIdx];
       if (o) void selectOrder(o);
     }}
+    onCellLinkClick={(_href, rowIdx, colKey) => {
+      const o = orders[rowIdx];
+      if (o && colKey === 'customer' && o.customer_name) {
+        onNavigate?.('customers', o.customer_id ? String(o.customer_id) : o.customer_name);
+      }
+    }}
   />
 </div>
 
@@ -252,7 +268,7 @@
             </div>
           {/if}
           {#if selectedOrder.company_code}
-            <div>Company: <strong style="color: var(--text-main);">{formatCompany(selectedOrder.company_code, companyNames)}</strong></div>
+            <div>Sender: <strong style="color: var(--text-main);">{formatCompany(selectedOrder.company_code, companyNames)}</strong></div>
           {/if}
           {#if selectedOrder.source}
             <div>Source: <strong style="color: var(--text-main);">{SOURCE_LABELS[selectedOrder.source] ?? selectedOrder.source}</strong></div>

@@ -20,6 +20,7 @@
     loadingMore?: boolean;
     onLoadMore?: () => void;
     onRowClick?: (rowIndex: number, row: string[]) => void;
+    onCellLinkClick?: (href: string, rowIndex: number, colKey: string) => void;
   }
 
   let {
@@ -34,7 +35,8 @@
     hasMore = false,
     loadingMore = false,
     onLoadMore,
-    onRowClick
+    onRowClick,
+    onCellLinkClick
   }: Props = $props();
 
   const ROW_HEIGHT = 32;
@@ -255,8 +257,8 @@
     persistPrefs();
   }
 
-  function alignClass(align: GUIAlign): string {
-    if (align === 'right') return 'text-right';
+  function alignClass(align: GUIAlign, kind?: string): string {
+    if (align === 'right' || (kind === 'date' && align !== 'center')) return 'text-right';
     if (align === 'center') return 'text-center';
     return 'text-left';
   }
@@ -425,7 +427,7 @@
               ondragstart={() => (dragKey = item.col.key)}
               ondragover={(e) => e.preventDefault()}
               ondrop={() => dropColumn(item.col.key)}
-              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase tracking-wider {alignClass(item.col.align)}"
+              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase tracking-wider {alignClass(item.col.align, item.col.kind)}"
               style="color: var(--text-muted);"
               onclick={() => toggleSort(item.col.key)}
               title="Click to sort; drag to reorder"
@@ -460,13 +462,26 @@
           >
             {#each visibleColumns as item}
               <td
-                class="px-3 py-1.5 whitespace-nowrap {alignClass(item.col.align)} {item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono' : ''}"
+                class="px-3 py-1.5 whitespace-nowrap {alignClass(item.col.align, item.col.kind)} {item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono tabular-nums' : ''}"
                 style={cellTone(rowIdx, item.origIdx) === 'muted' ? 'color: var(--text-muted);' : ''}
               >
                 {#if item.col.kind === 'status' && cellTone(rowIdx, item.origIdx)}
                   <StatusBadge label={payload.rows?.[rowIdx]?.[item.origIdx] ?? ''} tone={badgeTone(cellTone(rowIdx, item.origIdx))} />
                 {:else if cellLink(rowIdx, item.origIdx)}
-                  <a href={cellLink(rowIdx, item.origIdx)} class="underline" style="color: var(--accent);">{payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}</a>
+                  <a
+                    href={cellLink(rowIdx, item.origIdx)}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      if (onCellLinkClick && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        e.preventDefault();
+                        onCellLinkClick(cellLink(rowIdx, item.origIdx), rowIdx, item.col.key);
+                      }
+                    }}
+                    class="select-text font-semibold underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                  >
+                    {payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
+                  </a>
                 {:else}
                   {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
                 {/if}
