@@ -542,13 +542,22 @@ func (s *Store) ListProductConsignments(ctx context.Context, partCode, companyCo
 }
 
 // AgentSummary represents a shipping/customs operator (handling agent) who
-// performed logged actions on consignments.
+// performed logged actions on consignments, enriched with optional AD/Entra identity match.
 type AgentSummary struct {
-	Username         string `json:"username"`
-	ActionCount      int64  `json:"action_count"`
-	ConsignmentCount int64  `json:"consignment_count"`
-	FirstActionAt    string `json:"first_action_at"`
-	LastActionAt     string `json:"last_action_at"`
+	Username          string `json:"username"`
+	ActionCount       int64  `json:"action_count"`
+	ConsignmentCount  int64  `json:"consignment_count"`
+	FirstActionAt     string `json:"first_action_at"`
+	LastActionAt      string `json:"last_action_at"`
+	ADDisplayName     string `json:"ad_display_name,omitempty"`
+	ADUPN             string `json:"ad_upn,omitempty"`
+	ADEmail           string `json:"ad_email,omitempty"`
+	ADSAMAccountName  string `json:"ad_sam_account_name,omitempty"`
+	ADDepartment      string `json:"ad_department,omitempty"`
+	ADEnabled         *bool  `json:"ad_enabled,omitempty"`
+	MatchMethod       string `json:"match_method,omitempty"`
+	MatchConfidence   string `json:"match_confidence,omitempty"`
+	DirectorySyncedAt string `json:"directory_synced_at,omitempty"`
 }
 
 // AgentAction represents a single logged action taken by an agent on a consignment.
@@ -579,9 +588,19 @@ func (s *Store) ListAgents(ctx context.Context, search string, limit, offset int
 			COUNT(*) AS action_cnt,
 			COUNT(DISTINCT l.consignment_id) AS cons_cnt,
 			MIN(l.logged_at) AS first_at,
-			MAX(l.logged_at) AS last_at
+			MAX(l.logged_at) AS last_at,
+			COALESCE(MAX(adl.display_name), ''),
+			COALESCE(MAX(adl.user_principal_name), ''),
+			COALESCE(MAX(adl.email), ''),
+			COALESCE(MAX(adl.sam_account_name), ''),
+			COALESCE(MAX(adl.department), ''),
+			COALESCE(MAX(adl.account_enabled), -1),
+			COALESCE(MAX(adl.match_method), ''),
+			COALESCE(MAX(adl.match_confidence), ''),
+			COALESCE(MAX(adl.synced_at), '')
 		FROM consignment_logs l
 		LEFT JOIN consignments c ON c.id = l.consignment_id
+		LEFT JOIN agent_directory_links adl ON adl.agent_key = LOWER(TRIM(l.username))
 		%s
 		GROUP BY LOWER(TRIM(l.username))
 		ORDER BY action_cnt DESC, display_user COLLATE NOCASE ASC
@@ -597,8 +616,17 @@ func (s *Store) ListAgents(ctx context.Context, search string, limit, offset int
 	out := make([]AgentSummary, 0, limit)
 	for rows.Next() {
 		var a AgentSummary
-		if scanErr := rows.Scan(&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt); scanErr != nil {
+		var enabledInt int
+		if scanErr := rows.Scan(
+			&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt,
+			&a.ADDisplayName, &a.ADUPN, &a.ADEmail, &a.ADSAMAccountName, &a.ADDepartment,
+			&enabledInt, &a.MatchMethod, &a.MatchConfidence, &a.DirectorySyncedAt,
+		); scanErr != nil {
 			return nil, fmt.Errorf("scan agent: %w", scanErr)
+		}
+		if enabledInt >= 0 && a.ADSAMAccountName != "" {
+			en := enabledInt == 1
+			a.ADEnabled = &en
 		}
 		out = append(out, a)
 	}
@@ -616,7 +644,7 @@ func (s *Store) CountAgents(ctx context.Context, search string, excludeCompanies
 	return s.countTotalAndFiltered(
 		ctx,
 		"agents",
-		"SELECT COUNT(DISTINCT LOWER(TRIM(l.username))) FROM consignment_logs l LEFT JOIN consignments c ON c.id = l.consignment_id",
+		"SELECT COUNT(DISTINCT LOWER(TRIM(l.username))) FROM consignment_logs l LEFT JOIN consignments c ON c.id = l.consignment_id LEFT JOIN agent_directory_links adl ON adl.agent_key = LOWER(TRIM(l.username))",
 		baseWhere, baseArgs, search, where, args,
 	)
 }
@@ -632,14 +660,33 @@ func (s *Store) GetAgentByUsername(ctx context.Context, username string, exclude
 	where += fmt.Sprintf(" AND LOWER(TRIM(l.username)) = ?%d", len(args))
 
 	var a AgentSummary
+	var enabledInt int
 	err := s.h.Reader().QueryRowContext(ctx, `
-		SELECT MIN(TRIM(l.username)), COUNT(*), COUNT(DISTINCT l.consignment_id), MIN(l.logged_at), MAX(l.logged_at)
+		SELECT MIN(TRIM(l.username)), COUNT(*), COUNT(DISTINCT l.consignment_id), MIN(l.logged_at), MAX(l.logged_at),
+			COALESCE(MAX(adl.display_name), ''),
+			COALESCE(MAX(adl.user_principal_name), ''),
+			COALESCE(MAX(adl.email), ''),
+			COALESCE(MAX(adl.sam_account_name), ''),
+			COALESCE(MAX(adl.department), ''),
+			COALESCE(MAX(adl.account_enabled), -1),
+			COALESCE(MAX(adl.match_method), ''),
+			COALESCE(MAX(adl.match_confidence), ''),
+			COALESCE(MAX(adl.synced_at), '')
 		FROM consignment_logs l
-		LEFT JOIN consignments c ON c.id = l.consignment_id`+where,
+		LEFT JOIN consignments c ON c.id = l.consignment_id
+		LEFT JOIN agent_directory_links adl ON adl.agent_key = LOWER(TRIM(l.username))`+where,
 		args...,
-	).Scan(&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt)
+	).Scan(
+		&a.Username, &a.ActionCount, &a.ConsignmentCount, &a.FirstActionAt, &a.LastActionAt,
+		&a.ADDisplayName, &a.ADUPN, &a.ADEmail, &a.ADSAMAccountName, &a.ADDepartment,
+		&enabledInt, &a.MatchMethod, &a.MatchConfidence, &a.DirectorySyncedAt,
+	)
 	if err != nil || a.Username == "" {
 		return AgentSummary{}, fmt.Errorf("%w: agent %q", domain.ErrNotFound, username)
+	}
+	if enabledInt >= 0 && a.ADSAMAccountName != "" {
+		en := enabledInt == 1
+		a.ADEnabled = &en
 	}
 	return a, nil
 }
@@ -699,7 +746,11 @@ func buildAgentFilter(search string, excludeCompanies []string) (string, []any) 
 	if q := strings.TrimSpace(search); q != "" {
 		like := "%" + q + "%"
 		args = append(args, like)
-		conds = append(conds, fmt.Sprintf("l.username LIKE ?%d", len(args)))
+		p := len(args)
+		conds = append(conds, fmt.Sprintf(
+			"(l.username LIKE ?%d OR COALESCE(adl.display_name,'') LIKE ?%d OR COALESCE(adl.user_principal_name,'') LIKE ?%d OR COALESCE(adl.email,'') LIKE ?%d OR COALESCE(adl.sam_account_name,'') LIKE ?%d OR COALESCE(adl.department,'') LIKE ?%d)",
+			p, p, p, p, p, p,
+		))
 	}
 	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
 		phs := make([]string, len(cleaned))

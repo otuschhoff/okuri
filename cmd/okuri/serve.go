@@ -35,6 +35,8 @@ const (
 	sqliteCheckpointInterval = time.Hour
 	sqliteBackupInterval     = 24 * time.Hour
 	ftsRefreshInterval       = 5 * time.Minute
+	dirSyncInterval          = 6 * time.Hour
+	dirSyncTimeout           = 2 * time.Minute
 	defaultSSEClients        = 128
 	defaultSSEBuffer         = 32
 )
@@ -68,7 +70,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		SecureCookie: !cfg.Server.DevMode,
 	})
 
-	oidcHandler, spnegoHandler, closeAuth, err := initAuthHandlers(ctx, cfg, sessions)
+	oidcHandler, spnegoHandler, dirResolver, closeAuth, err := initAuthHandlers(ctx, cfg, sessions)
 	if err != nil {
 		return err
 	}
@@ -124,6 +126,14 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	if err != nil {
 		return fmt.Errorf("register tracking sync job: %w", err)
 	}
+	var dirInterface auth.DirectoryResolver
+	if dirResolver != nil {
+		dirInterface = dirResolver
+	}
+	initialDirSync, err := registerDirectorySyncJob(sched, v2Store, dirInterface, logger)
+	if err != nil {
+		return fmt.Errorf("register directory sync job: %w", err)
+	}
 
 	sseHub := web.NewSSEHub(defaultSSEClients, defaultSSEBuffer)
 	carrier := buildCarrierBridge(ctx, cfg.CarrierBridge, sseHub, logger)
@@ -145,12 +155,13 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Sessions:        sessions,
 		OIDC:            oidcHandler,
 		SPNEGO:          spnegoHandler,
+		Directory:       dirInterface,
 		SSE:             sseHub,
 		Audit:           auditLogger,
 		Logger:          logger,
 	})
 
-	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, initialTrackingSync, logger)
+	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, initialTrackingSync, initialDirSync, logger)
 	defer stopWorkers()
 
 	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
@@ -195,12 +206,46 @@ func wireAuditLedger(auditLogger *audit.Logger, v2Store *v2.Store, logger *slog.
 	})
 }
 
+func registerDirectorySyncJob(
+	sched *jobs.Scheduler,
+	v2Store *v2.Store,
+	resolver auth.DirectoryResolver,
+	logger *slog.Logger,
+) (func(context.Context), error) {
+	if v2Store == nil || resolver == nil {
+		return nil, nil //nolint:nilnil // Directory sync disabled when AD resolver or v2 store is unconfigured.
+	}
+	runOnce := func(ctx context.Context) error {
+		sum, err := web.SyncAgentDirectory(ctx, v2Store, resolver, logger)
+		if err != nil {
+			return fmt.Errorf("sync agent directory: %w", err)
+		}
+		logger.InfoContext(ctx, "agent AD/Entra directory sync completed",
+			"total", sum.TotalAgents, "matched", sum.Matched, "unmatched", sum.Unmatched, "skipped_manual", sum.Skipped)
+		return nil
+	}
+	if err := sched.Register(jobs.Job{
+		Name:     "agent-directory-sync",
+		Interval: dirSyncInterval,
+		Timeout:  dirSyncTimeout,
+		Fn:       runOnce,
+	}); err != nil {
+		return nil, fmt.Errorf("register agent-directory-sync job: %w", err)
+	}
+	return func(ctx context.Context) {
+		if err := runOnce(ctx); err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "initial agent directory sync failed", "error", err.Error())
+		}
+	}, nil
+}
+
 func startBackgroundWorkers(
 	ctx context.Context,
 	sched *jobs.Scheduler,
 	v2Projector *v2.Projector,
 	searchIdx *search.Index,
 	initialTrackingSync func(context.Context),
+	initialDirSync func(context.Context),
 	logger *slog.Logger,
 ) func() {
 	schedCtx, cancelSched := context.WithCancel(ctx)
@@ -225,6 +270,9 @@ func startBackgroundWorkers(
 		if initialTrackingSync != nil {
 			go initialTrackingSync(schedCtx)
 		}
+		if initialDirSync != nil {
+			go initialDirSync(schedCtx)
+		}
 		sched.Start(schedCtx)
 	}()
 	return func() {
@@ -238,7 +286,7 @@ func initAuthHandlers(
 	ctx context.Context,
 	cfg config.Config,
 	sessions *auth.SessionStore,
-) (*auth.OIDCHandler, *auth.SPNEGOHandler, func(), error) {
+) (*auth.OIDCHandler, *auth.SPNEGOHandler, *auth.ADGroupAuthorizer, func(), error) {
 	var oidcHandler *auth.OIDCHandler
 	if cfg.Auth.OIDC.Enabled {
 		issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
@@ -259,12 +307,12 @@ func initAuthHandlers(
 	}
 
 	if !cfg.Auth.SPNEGO.Enabled {
-		return oidcHandler, nil, func() {}, nil
+		return oidcHandler, nil, nil, func() {}, nil
 	}
 
 	verifier, err := auth.NewKeytabNegotiateVerifier(cfg.Auth.SPNEGO.KeytabPath, cfg.Auth.SPNEGO.ServicePrincipal)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("init spnego verifier: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("init spnego verifier: %w", err)
 	}
 	adDomain := strings.TrimSpace(cfg.Auth.SPNEGO.Domain)
 	if adDomain == "" {
@@ -279,7 +327,7 @@ func initAuthHandlers(
 	})
 	if err != nil {
 		_ = verifier.Close()
-		return nil, nil, nil, fmt.Errorf("init spnego authorizer: %w", err)
+		return nil, nil, nil, nil, fmt.Errorf("init spnego authorizer: %w", err)
 	}
 	cleanup := func() {
 		shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
@@ -287,7 +335,7 @@ func initAuthHandlers(
 		_ = authorizer.Close(shutCtx)
 		_ = verifier.Close()
 	}
-	return oidcHandler, auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), cleanup, nil
+	return oidcHandler, auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), authorizer, cleanup, nil
 }
 
 func initV2Database(

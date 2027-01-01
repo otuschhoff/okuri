@@ -72,6 +72,7 @@ type Dependencies struct {
 	Sessions        *auth.SessionStore
 	OIDC            *auth.OIDCHandler
 	SPNEGO          *auth.SPNEGOHandler
+	Directory       auth.DirectoryResolver
 	SSE             *SSEHub
 	Audit           *audit.Logger
 	Logger          *slog.Logger
@@ -232,6 +233,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.registerConsignmentRoutes(mux)
 	mux.Handle("GET /api/files/{id}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleDownloadStoredFile)))
 	s.registerMasterDataRoutes(mux)
+	s.registerDirectoryRoutes(mux)
 	s.registerOrderRoutes(mux)
 	s.registerComplianceRoutes(mux)
 	s.registerArchiveRoutes(mux)
@@ -291,8 +293,14 @@ func securityHeadersMiddleware(tlsEnabled bool, next http.Handler) http.Handler 
 	})
 }
 
-func isTrackingSyncPath(path string) bool {
-	return strings.HasPrefix(path, "/api/tracking-ids/") && strings.HasSuffix(path, "/sync")
+func isMetadataSyncPath(path string) bool {
+	if strings.HasPrefix(path, "/api/tracking-ids/") && strings.HasSuffix(path, "/sync") {
+		return true
+	}
+	if path == "/api/agents/sync-directory" {
+		return true
+	}
+	return strings.HasPrefix(path, "/api/agents/") && strings.HasSuffix(path, "/directory-link")
 }
 
 func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
@@ -300,7 +308,7 @@ func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 		if s.readOnly.Load() &&
 			strings.HasPrefix(r.URL.Path, "/api/") &&
 			!strings.HasPrefix(r.URL.Path, "/api/migrate/") &&
-			!isTrackingSyncPath(r.URL.Path) &&
+			!isMetadataSyncPath(r.URL.Path) &&
 			r.URL.Path != "/api/settings/read-only" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:

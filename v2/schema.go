@@ -370,6 +370,20 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			document_count INTEGER NOT NULL DEFAULT 0
 		) STRICT, WITHOUT ROWID`,
 		`CREATE INDEX IF NOT EXISTS idx_archived_closings_date ON archived_closings(closing_date DESC)`,
+
+		`CREATE TABLE IF NOT EXISTS agent_directory_links (
+			agent_key TEXT PRIMARY KEY,
+			sam_account_name TEXT NOT NULL DEFAULT '',
+			user_principal_name TEXT NOT NULL DEFAULT '',
+			display_name TEXT NOT NULL DEFAULT '',
+			email TEXT NOT NULL DEFAULT '',
+			department TEXT NOT NULL DEFAULT '',
+			distinguished_name TEXT NOT NULL DEFAULT '',
+			account_enabled INTEGER NOT NULL DEFAULT 1,
+			match_method TEXT NOT NULL DEFAULT '',
+			match_confidence TEXT NOT NULL DEFAULT '',
+			synced_at TEXT NOT NULL DEFAULT ''
+		) STRICT, WITHOUT ROWID`,
 	}
 
 	for _, stmt := range stmts {

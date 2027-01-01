@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { RefreshCw, UserCheck, Link2, Unlink } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta } from '../lib/api';
   import {
     formatAuditAction,
@@ -29,6 +30,33 @@
     consignment_count: number;
     first_action_at: string;
     last_action_at: string;
+    ad_display_name?: string;
+    ad_upn?: string;
+    ad_email?: string;
+    ad_sam_account_name?: string;
+    ad_department?: string;
+    ad_enabled?: boolean;
+    match_method?: string;
+    match_confidence?: string;
+    directory_synced_at?: string;
+  }
+
+  interface DirectoryUser {
+    sam_account_name: string;
+    user_principal_name: string;
+    display_name: string;
+    email: string;
+    department: string;
+    distinguished_name: string;
+    enabled: boolean;
+  }
+
+  interface DirectorySyncSummary {
+    total_agents: number;
+    matched: number;
+    unmatched: number;
+    skipped_manual: number;
+    errors: number;
   }
 
   interface AgentAction {
@@ -59,6 +87,110 @@
   let selectedAgent = $state<AgentSummary | null>(null);
   let agentActions = $state<AgentAction[]>([]);
   let loadingActions = $state(false);
+  let syncingDir = $state(false);
+  let dirNotice = $state('');
+
+  let pickerOpen = $state(false);
+  let dirQuery = $state('');
+  let dirResults = $state<DirectoryUser[]>([]);
+  let searchingDir = $state(false);
+  let savingLink = $state(false);
+
+  function matchBadge(a: AgentSummary): { label: string; tone: 'ok' | 'warn' | 'err' | 'neutral' } {
+    if (!a.ad_sam_account_name && !a.ad_upn) {
+      return { label: a.match_method === 'unmatched' ? 'Unmatched' : 'Pending', tone: 'neutral' };
+    }
+    if (a.ad_enabled === false) {
+      return { label: 'Disabled', tone: 'warn' };
+    }
+    if (a.match_confidence === 'manual') return { label: 'Manual', tone: 'ok' };
+    if (a.match_confidence === 'exact' || a.match_confidence === 'high') return { label: 'Matched', tone: 'ok' };
+    if (a.match_confidence === 'medium') return { label: 'Inferred', tone: 'warn' };
+    return { label: a.match_confidence || 'Matched', tone: 'neutral' };
+  }
+
+  async function syncDirectory(): Promise<void> {
+    if (syncingDir) return;
+    syncingDir = true;
+    dirNotice = '';
+    error = '';
+    try {
+      const sum = await apiRequest<DirectorySyncSummary>('/api/agents/sync-directory', { method: 'POST' });
+      dirNotice = `Directory sync complete: ${sum.matched} matched, ${sum.unmatched} unmatched, ${sum.skipped_manual} manual preserved.`;
+      await load(true);
+      if (selectedAgent) {
+        const refreshed = await apiRequest<AgentSummary>(
+          withVisibilityQuery(`/api/agents/${encodeURIComponent(selectedAgent.username)}`)
+        ).catch(() => null);
+        if (refreshed) selectedAgent = refreshed;
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'AD/Entra directory sync failed';
+    } finally {
+      syncingDir = false;
+    }
+  }
+
+  async function searchDirectory(): Promise<void> {
+    const q = dirQuery.trim();
+    if (!q) {
+      dirResults = [];
+      return;
+    }
+    searchingDir = true;
+    try {
+      dirResults =
+        (await apiRequest<DirectoryUser[]>(
+          `/api/directory/users?q=${encodeURIComponent(q)}&limit=15`
+        )) ?? [];
+    } catch {
+      dirResults = [];
+    } finally {
+      searchingDir = false;
+    }
+  }
+
+  async function assignDirectoryUser(agentUsername: string, user: DirectoryUser): Promise<void> {
+    savingLink = true;
+    error = '';
+    try {
+      const updated = await apiRequest<AgentSummary>(
+        `/api/agents/${encodeURIComponent(agentUsername)}/directory-link`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(user)
+        }
+      );
+      selectedAgent = updated;
+      pickerOpen = false;
+      dirQuery = '';
+      dirResults = [];
+      await load(true);
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to save directory link';
+    } finally {
+      savingLink = false;
+    }
+  }
+
+  async function clearDirectoryLink(agentUsername: string): Promise<void> {
+    savingLink = true;
+    error = '';
+    try {
+      await apiRequest(`/api/agents/${encodeURIComponent(agentUsername)}/directory-link`, {
+        method: 'DELETE'
+      });
+      await load(true);
+      const refreshed = await apiRequest<AgentSummary>(
+        withVisibilityQuery(`/api/agents/${encodeURIComponent(agentUsername)}`)
+      ).catch(() => null);
+      if (refreshed) selectedAgent = refreshed;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to clear directory link';
+    } finally {
+      savingLink = false;
+    }
+  }
 
   async function load(reset = true): Promise<void> {
     if (!reset && (loading || loadingMore || !hasMore)) return;
@@ -109,6 +241,9 @@
 
   async function selectAgent(a: AgentSummary, updateURL = true): Promise<void> {
     selectedAgent = a;
+    pickerOpen = false;
+    dirQuery = '';
+    dirResults = [];
     if (updateURL) onSelectId?.(a.username);
     agentActions = [];
     loadingActions = true;
@@ -171,16 +306,22 @@
     title: t('agents.title'),
     columns: [
       { key: 'username', header: t('agents.col.agent'), align: 'left', kind: 'text' },
+      { key: 'ad_user', header: 'AD / Entra User', align: 'left', kind: 'text' },
+      { key: 'ad_upn', header: 'UPN / Email', align: 'left', kind: 'text' },
+      { key: 'ad_dept', header: 'Department', align: 'left', kind: 'text' },
+      { key: 'match', header: 'Match', align: 'left', kind: 'text' },
       { key: 'actions', header: t('agents.col.actions'), align: 'right', kind: 'number' },
       { key: 'consignments', header: t('agents.col.consignments'), align: 'right', kind: 'number' },
-      { key: 'first_action', header: t('agents.col.firstActive'), align: 'left', kind: 'date' },
       { key: 'last_action', header: t('agents.col.lastActive'), align: 'left', kind: 'date' }
     ],
     rows: agents.map((a) => [
       a.username,
+      a.ad_display_name || (a.ad_sam_account_name ? a.ad_sam_account_name : '—'),
+      a.ad_upn || a.ad_email || '—',
+      a.ad_department || '—',
+      matchBadge(a).label,
       String(a.action_count),
       String(a.consignment_count),
-      formatDateTime(a.first_action_at),
       formatDateTime(a.last_action_at)
     ]),
     stats: { totalRows: agents.length }
@@ -199,7 +340,23 @@
         {t('agents.subtitle')}
       </p>
     </div>
+    <button
+      type="button"
+      disabled={syncingDir}
+      onclick={() => void syncDirectory()}
+      class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold disabled:opacity-50"
+      style="border-color: var(--border-color); background: var(--bg-card);"
+    >
+      <RefreshCw class="h-3.5 w-3.5 {syncingDir ? 'animate-spin' : ''}" />
+      {syncingDir ? 'Syncing Directory…' : 'Sync AD / Entra Directory'}
+    </button>
   </div>
+
+  {#if dirNotice}
+    <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-ok-bg); color: var(--status-ok-fg);">
+      {dirNotice}
+    </div>
+  {/if}
 
   {#if error}
     <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
@@ -238,6 +395,143 @@
 >
   {#if selectedAgent}
     <div class="space-y-4 text-xs">
+      <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 font-bold uppercase" style="color: var(--text-muted);">
+            <UserCheck class="h-3.5 w-3.5" style="color: var(--accent);" />
+            <span>AD / Entra Identity</span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <StatusBadge label={matchBadge(selectedAgent).label} tone={matchBadge(selectedAgent).tone} />
+            <button
+              type="button"
+              onclick={() => (pickerOpen = !pickerOpen)}
+              class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold"
+              style="border-color: var(--border-color); background: var(--bg-main);"
+            >
+              <Link2 class="h-3 w-3" />
+              {selectedAgent.ad_sam_account_name ? 'Change' : 'Assign'}
+            </button>
+            {#if selectedAgent.match_method === 'manual'}
+              <button
+                type="button"
+                disabled={savingLink}
+                onclick={() => selectedAgent && void clearDirectoryLink(selectedAgent.username)}
+                title="Remove manual override"
+                class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+                style="border-color: var(--border-color); background: var(--bg-main);"
+              >
+                <Unlink class="h-3 w-3" />
+                Reset
+              </button>
+            {/if}
+          </div>
+        </div>
+
+        {#if selectedAgent.ad_sam_account_name || selectedAgent.ad_upn}
+          <dl class="space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <dt style="color: var(--text-muted);">Display Name</dt>
+              <dd class="select-text font-semibold">{selectedAgent.ad_display_name || '—'}</dd>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <dt style="color: var(--text-muted);">UPN (Entra ID)</dt>
+              <dd class="select-text font-mono font-semibold">{selectedAgent.ad_upn || '—'}</dd>
+            </div>
+            <div class="flex items-center justify-between gap-2">
+              <dt style="color: var(--text-muted);">sAMAccountName</dt>
+              <dd class="select-text font-mono">{selectedAgent.ad_sam_account_name || '—'}</dd>
+            </div>
+            {#if selectedAgent.ad_email}
+              <div class="flex items-center justify-between gap-2">
+                <dt style="color: var(--text-muted);">Email</dt>
+                <dd>
+                  <a
+                    href={`mailto:${selectedAgent.ad_email}`}
+                    class="select-text underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                  >
+                    {selectedAgent.ad_email}
+                  </a>
+                </dd>
+              </div>
+            {/if}
+            {#if selectedAgent.ad_department}
+              <div class="flex items-center justify-between gap-2">
+                <dt style="color: var(--text-muted);">Department</dt>
+                <dd class="select-text">{selectedAgent.ad_department}</dd>
+              </div>
+            {/if}
+            <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-muted);">
+              <dt>Match Rule</dt>
+              <dd class="font-mono">{selectedAgent.match_method || '—'}</dd>
+            </div>
+          </dl>
+        {:else}
+          <p style="color: var(--text-muted);">
+            No active AD/Entra user matched automatically (likely a legacy, service, or departed account). Click <strong>Assign</strong> to map manually.
+          </p>
+        {/if}
+
+        {#if pickerOpen}
+          <div class="mt-3 space-y-2 border-t pt-3" style="border-color: var(--border-color);">
+            <form
+              class="flex gap-1.5"
+              onsubmit={(e) => {
+                e.preventDefault();
+                void searchDirectory();
+              }}
+            >
+              <input
+                type="text"
+                bind:value={dirQuery}
+                placeholder="Search AD/Entra user (name, UPN, sAM)…"
+                class="min-w-0 flex-1 rounded border px-2 py-1 text-xs"
+                style="border-color: var(--border-color); background: var(--bg-main);"
+              />
+              <button
+                type="submit"
+                disabled={searchingDir}
+                class="rounded px-2.5 py-1 text-xs font-semibold text-white disabled:opacity-50"
+                style="background: var(--accent-strong);"
+              >
+                {searchingDir ? '…' : 'Search'}
+              </button>
+            </form>
+            {#if dirResults.length > 0}
+              <ul class="max-h-48 space-y-1 overflow-y-auto">
+                {#each dirResults as u}
+                  <li class="flex items-center justify-between gap-2 rounded border px-2 py-1.5" style="border-color: var(--border-color); background: var(--bg-main);">
+                    <div class="min-w-0">
+                      <div class="truncate font-semibold">
+                        {u.display_name || u.sam_account_name}
+                        {#if !u.enabled}
+                          <span class="ml-1 text-[10px]" style="color: var(--status-warn-fg);">(disabled)</span>
+                        {/if}
+                      </div>
+                      <div class="truncate font-mono text-[10px]" style="color: var(--text-muted);">
+                        {u.user_principal_name || u.email || u.sam_account_name}{u.department ? ` · ${u.department}` : ''}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={savingLink}
+                      onclick={() => selectedAgent && void assignDirectoryUser(selectedAgent.username, u)}
+                      class="shrink-0 rounded border px-2 py-0.5 text-[11px] font-semibold disabled:opacity-50"
+                      style="border-color: var(--border-color); background: var(--bg-card);"
+                    >
+                      Select
+                    </button>
+                  </li>
+                {/each}
+              </ul>
+            {:else if !searchingDir && dirQuery.trim()}
+              <p class="text-[11px]" style="color: var(--text-muted);">No matching AD users found.</p>
+            {/if}
+          </div>
+        {/if}
+      </div>
+
       <div class="grid grid-cols-2 gap-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
         <div><span style="color: var(--text-muted);">{t('agents.col.actions')}:</span> <strong class="font-mono">{selectedAgent.action_count.toLocaleString()}</strong></div>
         <div><span style="color: var(--text-muted);">{t('agents.col.consignments')}:</span> <strong class="font-mono">{selectedAgent.consignment_count.toLocaleString()}</strong></div>
