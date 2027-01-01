@@ -138,6 +138,8 @@ type Consignment struct {
 	SupplierNumberGR    string           `json:"supplier_number_gr,omitempty"`
 	SupplierNumberDR    string           `json:"supplier_number_dr,omitempty"`
 	DocumentCount       int16            `json:"document_count"`
+	RecipientID         int64            `json:"recipient_id,omitempty"`
+	RecipientName       string           `json:"recipient_name,omitempty"`
 	Audit               AuditMeta        `json:"audit"`
 }
 

@@ -123,18 +123,19 @@
     quantity_unit?: string;
   }
 
-  type ColKey = 'number' | 'date' | 'company' | 'dest' | 'state' | 'docs';
+  type ColKey = 'number' | 'date' | 'recipient' | 'company' | 'dest' | 'state' | 'docs';
 
   const ALL_COLS: { key: ColKey; label: string }[] = [
     { key: 'number', label: 'Number' },
     { key: 'date', label: 'Date' },
+    { key: 'recipient', label: 'Recipient' },
     { key: 'company', label: 'Sender' },
     { key: 'dest', label: 'Destination' },
     { key: 'state', label: 'State' },
     { key: 'docs', label: 'Docs' }
   ];
 
-  const PREFS_KEY = 'okuri_consignments_cols_v1';
+  const PREFS_KEY = 'okuri_consignments_cols_v2';
   const PAGE_SIZE = 100;
   const ROW_HEIGHT = 36;
   const OVERSCAN = 12;
@@ -164,7 +165,7 @@
   let sortKey = $state<ColKey>('date');
   let sortDir = $state<'asc' | 'desc'>('desc');
   let colOrder = $state<ColKey[]>(ALL_COLS.map((c) => c.key));
-  let hiddenCols = $state<ColKey[]>([]);
+  let hiddenCols = $state<ColKey[]>(['company']);
   let showColMenu = $state(false);
   let dragKey = $state<ColKey | ''>('');
   let loading = $state(false);
@@ -234,6 +235,8 @@
         return String(c.consignment_number);
       case 'date':
         return (c.consignment_date ?? '').slice(0, 10);
+      case 'recipient':
+        return c.recipient_name || '—';
       case 'company':
         return formatCompany(c.company, companyNames);
       case 'dest':
@@ -800,6 +803,21 @@
                   <StatusBadge label={formatState(c.state)} tone={stateTone(c.state)} />
                 {:else if col.key === 'number'}
                   <span class="font-semibold">{c.consignment_number}</span>
+                {:else if col.key === 'recipient' && c.recipient_name}
+                  <a
+                    href={`/customers/${encodeURIComponent(c.recipient_id ? String(c.recipient_id) : c.recipient_name)}`}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        e.preventDefault();
+                        onNavigate?.('customers', c.recipient_id ? String(c.recipient_id) : c.recipient_name);
+                      }
+                    }}
+                    class="select-text font-medium underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                  >
+                    {c.recipient_name}
+                  </a>
                 {:else}
                   {cellText(c, col.key)}
                 {/if}

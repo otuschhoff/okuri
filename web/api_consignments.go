@@ -89,6 +89,9 @@ func (s *Server) handleListConsignments(w http.ResponseWriter, r *http.Request) 
 		writeDomainError(w, err)
 		return
 	}
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		s.deps.V2Store.EnrichConsignmentRecipients(r.Context(), items)
+	}
 	if total, matched, cErr := s.deps.Consignments.CountConsignments(r.Context(), f); cErr == nil {
 		w.Header().Set("X-Total-Count", strconv.FormatInt(total, 10))
 		w.Header().Set("X-Filtered-Count", strconv.FormatInt(matched, 10))

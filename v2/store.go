@@ -211,6 +211,57 @@ func (s *Store) GetCustomerByID(ctx context.Context, id int64) (store.CustomerSu
 	return cs, nil
 }
 
+// EnrichConsignmentRecipients populates RecipientID and canonical RecipientName on
+// each consignment in items via a single batched okuri.db lookup.
+func (s *Store) EnrichConsignmentRecipients(ctx context.Context, items []domain.Consignment) {
+	if s == nil || s.h == nil || len(items) == 0 {
+		return
+	}
+	phs := make([]string, len(items))
+	args := make([]any, len(items))
+	for i, c := range items {
+		phs[i] = fmt.Sprintf("?%d", i+1)
+		args[i] = c.ID
+	}
+	q := fmt.Sprintf(`
+		SELECT c.id,
+		       COALESCE(cm_parent.id, cu.id, 0),
+		       COALESCE(NULLIF(cm_parent.name, ''), NULLIF(cu.name, ''), c.recipient_name, '')
+		FROM consignments c
+		LEFT JOIN customers cu ON cu.id = c.customer_id
+		LEFT JOIN customer_merges cm ON cm.alias_key = cu.canonical_key
+		LEFT JOIN customers cm_parent ON cm_parent.canonical_key = cm.canonical_key
+		WHERE c.id IN (%s)`, strings.Join(phs, ","))
+
+	rows, err := s.h.Reader().QueryContext(ctx, q, args...)
+	if err != nil {
+		return
+	}
+	defer func() { _ = rows.Close() }()
+
+	type recInfo struct {
+		id   int64
+		name string
+	}
+	byID := make(map[int]recInfo, len(items))
+	for rows.Next() {
+		var cid int
+		var rid int64
+		var rname string
+		if rows.Scan(&cid, &rid, &rname) == nil {
+			byID[cid] = recInfo{id: rid, name: strings.TrimSpace(rname)}
+		}
+	}
+	_ = rows.Err()
+
+	for i := range items {
+		if hit, ok := byID[items[i].ID]; ok {
+			items[i].RecipientID = hit.id
+			items[i].RecipientName = hit.name
+		}
+	}
+}
+
 // GetCustomerForConsignment returns the customer linked to consignmentID,
 // annotated with CanonicalID/CanonicalName when the consignment used a merged legacy alias.
 func (s *Store) GetCustomerForConsignment(ctx context.Context, consignmentID int) (store.CustomerSummary, bool) {

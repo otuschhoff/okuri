@@ -18,6 +18,8 @@ export interface Consignment {
   destination_country: string;
   customer_vat_number?: string;
   document_count: number;
+  recipient_id?: number;
+  recipient_name?: string;
   audit?: {
     insert_user?: string;
     change_user?: string;
