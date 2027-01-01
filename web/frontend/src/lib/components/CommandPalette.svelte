@@ -41,24 +41,27 @@
   interface TypeMeta {
     key: string;
     label: string;
+    singular: string;
     icon: typeof Layers;
   }
 
   const TYPE_ORDER: TypeMeta[] = [
-    { key: 'all', label: 'All results', icon: Layers },
-    { key: 'agent', label: 'Agents', icon: Users },
-    { key: 'carrier_order', label: 'Carrier Orders', icon: Send },
-    { key: 'consignment', label: 'Consignments', icon: Package },
-    { key: 'customer_order', label: 'Customer Orders', icon: ClipboardList },
-    { key: 'customer', label: 'Customers', icon: Building2 },
-    { key: 'item', label: 'Line Items', icon: List },
-    { key: 'part', label: 'Products', icon: Cpu },
-    { key: 'serial', label: 'Serials', icon: Hash },
-    { key: 'tracking', label: 'Tracking IDs', icon: ScanBarcode },
-    { key: 'view', label: 'Views', icon: Compass }
+    { key: 'all', label: 'All results', singular: 'All', icon: Layers },
+    { key: 'agent', label: 'Agents', singular: 'Agent', icon: Users },
+    { key: 'carrier_order', label: 'Carrier Orders', singular: 'Carrier Order', icon: Send },
+    { key: 'consignment', label: 'Consignments', singular: 'Consignment', icon: Package },
+    { key: 'customer_order', label: 'Customer Orders', singular: 'Customer Order', icon: ClipboardList },
+    { key: 'customer', label: 'Customers', singular: 'Customer', icon: Building2 },
+    { key: 'item', label: 'Line Items', singular: 'Line Item', icon: List },
+    { key: 'part', label: 'Products', singular: 'Product', icon: Cpu },
+    { key: 'serial', label: 'Serials', singular: 'Serial', icon: Hash },
+    { key: 'tracking', label: 'Tracking IDs', singular: 'Tracking ID', icon: ScanBarcode },
+    { key: 'view', label: 'Views', singular: 'View', icon: Compass }
   ];
 
   const TYPE_LABELS: Record<string, string> = Object.fromEntries(TYPE_ORDER.map((m) => [m.key, m.label]));
+  const TYPE_SINGULAR: Record<string, string> = Object.fromEntries(TYPE_ORDER.map((m) => [m.key, m.singular]));
+  const TYPE_ICONS: Record<string, typeof Layers> = Object.fromEntries(TYPE_ORDER.map((m) => [m.key, m.icon]));
 
   interface TextSegment {
     text: string;
@@ -292,9 +295,14 @@
   });
 
   const visibleItems = $derived(
-    selectedTypes.length === 0
+    (selectedTypes.length === 0
       ? combinedItems
       : combinedItems.filter((item) => selectedTypes.includes(item.entity_type))
+    ).map((item) => ({
+      ...item,
+      icon: TYPE_ICONS[item.entity_type] ?? Layers,
+      singularLabel: TYPE_SINGULAR[item.entity_type] ?? item.entity_type
+    }))
   );
 
   const activeFilterHeading = $derived(
@@ -555,39 +563,42 @@
                     class="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left transition-colors"
                     style={activeIndex === idx ? 'background: var(--bg-hover);' : ''}
                   >
-                    <div class="min-w-0">
-                      <div class="truncate text-xs font-semibold">
-                        {#each highlightSegments(item.title, query) as seg}
-                          {#if seg.hit}
-                            <mark
-                              class="rounded-sm px-0.5"
-                              style="background: rgba(56, 189, 248, 0.22); color: inherit;"
-                            >{seg.text}</mark>
-                          {:else}
-                            {seg.text}
-                          {/if}
-                        {/each}
-                      </div>
-                      {#if item.subtitle}
-                        <div class="truncate text-[11px]" style="color: var(--text-muted);">
-                          {#each highlightSegments(item.subtitle, query) as seg}
+                    <div class="flex min-w-0 items-center gap-2.5">
+                      <item.icon class="h-3.5 w-3.5 shrink-0 opacity-85" style="color: var(--accent);" />
+                      <div class="min-w-0">
+                        <div class="truncate text-xs font-semibold">
+                          {#each highlightSegments(item.title, query) as seg}
                             {#if seg.hit}
                               <mark
-                                class="rounded-sm px-0.5 font-medium"
-                                style="background: rgba(56, 189, 248, 0.18); color: var(--text-main);"
+                                class="rounded-sm px-0.5"
+                                style="background: rgba(56, 189, 248, 0.22); color: inherit;"
                               >{seg.text}</mark>
                             {:else}
                               {seg.text}
                             {/if}
                           {/each}
                         </div>
-                      {/if}
+                        {#if item.subtitle}
+                          <div class="truncate text-[11px]" style="color: var(--text-muted);">
+                            {#each highlightSegments(item.subtitle, query) as seg}
+                              {#if seg.hit}
+                                <mark
+                                  class="rounded-sm px-0.5 font-medium"
+                                  style="background: rgba(56, 189, 248, 0.18); color: var(--text-main);"
+                                >{seg.text}</mark>
+                              {:else}
+                                {seg.text}
+                              {/if}
+                            {/each}
+                          </div>
+                        {/if}
+                      </div>
                     </div>
                     <span
                       class="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase"
                       style="background: var(--bg-main); color: var(--accent);"
                     >
-                      {TYPE_LABELS[item.entity_type] ?? item.entity_type}
+                      {item.singularLabel}
                     </span>
                   </button>
                 </li>
