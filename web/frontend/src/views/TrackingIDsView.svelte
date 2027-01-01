@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { ExternalLink, RefreshCw } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta } from '../lib/api';
-  import { formatCompany, formatCountry, formatDateTime } from '../lib/labels';
+  import { formatCompany, formatCountry, formatDateTime, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
@@ -438,36 +438,62 @@
       {#if archivedBlobs.length > 0}
         <div>
           <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
-            Archived Carrier Labels (WORM · {archivedBlobs.length})
+            Carrier Documents ({archivedBlobs.length})
           </h3>
-          <ul
-            class="divide-y overflow-hidden rounded-lg border"
+          <div
+            class="overflow-x-auto rounded-lg border"
             style="border-color: var(--border-color); background: var(--bg-card);"
           >
-            {#each archivedBlobs as b}
-              <li style="border-color: var(--border-color);">
-                <a
-                  href={`/api/archive/blobs/${b.id}/download`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  title={`${b.doc_label || b.doc_type} · sha256:${b.sha256} · Original: ${b.file_name}`}
-                  class="flex items-center justify-between gap-2 px-2.5 py-1.5 transition-colors hover:opacity-85"
-                  style="color: inherit; text-decoration: none;"
-                >
-                  <span class="flex min-w-0 items-center gap-2">
-                    <FileTypeIcon filename={b.display_name || b.file_name} size={18} />
-                    <span class="truncate text-[11px] font-medium">
-                      {b.display_name || b.file_name}
-                    </span>
-                  </span>
-                  <span class="flex shrink-0 items-center gap-1.5 font-mono text-[10px]" style="color: var(--text-muted);">
-                    <span>{(b.size_bytes / 1024).toFixed(1)} KB</span>
-                    <ExternalLink class="h-3 w-3 opacity-65" />
-                  </span>
-                </a>
-              </li>
-            {/each}
-          </ul>
+            <table class="w-full border-collapse text-[11px]">
+              <tbody class="divide-y" style="border-color: var(--border-color);">
+                {#each archivedBlobs as b}
+                  <tr
+                    class="transition-colors hover:opacity-85"
+                    style="border-color: var(--border-color);"
+                    title={`${b.display_name || b.file_name} · sha256:${b.sha256} · Original: ${b.file_name}`}
+                  >
+                    <td class="w-full max-w-0 py-1.5 pl-2.5 pr-2">
+                      <a
+                        href={`/api/archive/blobs/${b.id}/download`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="flex min-w-0 items-center gap-2 font-medium"
+                        style="color: inherit; text-decoration: none;"
+                      >
+                        <FileTypeIcon filename={b.display_name || b.file_name} size={18} />
+                        <span class="truncate">
+                          {stripDateTimePrefix(b.display_name || b.file_name)}
+                        </span>
+                      </a>
+                    </td>
+                    <td
+                      class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
+                      style="color: var(--text-muted);"
+                    >
+                      {(b.size_bytes / 1024).toFixed(1)} KB
+                    </td>
+                    <td
+                      class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
+                      style="color: var(--text-muted);"
+                    >
+                      {b.event_time ? formatDateTime(b.event_time) : '—'}
+                    </td>
+                    <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
+                      <a
+                        href={`/api/archive/blobs/${b.id}/download`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`Open ${b.display_name || b.file_name}`}
+                        style="color: var(--text-muted);"
+                      >
+                        <ExternalLink class="inline h-3 w-3 opacity-65" />
+                      </a>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         </div>
       {/if}
 

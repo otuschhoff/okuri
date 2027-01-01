@@ -332,6 +332,10 @@ export function formatAuditAction(actionType: number | undefined, rawInfo: strin
   }
 }
 
+export function stripDateTimePrefix(name: string): string {
+  return (name || '').replace(/^\d{4}-\d{2}-\d{2}\s*-\s*(?:\d{2}-\d{2}-\d{2}\s*-\s*)?/, '').trim();
+}
+
 const UNIT_COL_RE = /^(?:unit|quantity_?unit|squantityunit|duty_?unit|sdutyunit)$/i;
 
 export function formatTableCell(raw: string, kind: string | undefined, key: string, header: string): string {
