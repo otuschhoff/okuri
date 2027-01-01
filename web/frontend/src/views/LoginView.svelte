@@ -72,13 +72,18 @@
     style="background: var(--bg-main); border-color: var(--border-color);"
   >
     <div class="mb-6 flex items-center justify-between gap-2">
-      <div class="flex items-center gap-3.5">
+      <a
+        href="/"
+        class="flex items-center gap-3.5 rounded-md transition-opacity hover:opacity-85 focus:outline-none focus-visible:ring-2"
+        style="color: inherit; text-decoration: none;"
+        title="okuri — Home"
+      >
         <OkuriLogo size={56} />
         <div>
           <h1 class="text-2xl font-bold tracking-tight">okuri</h1>
           <p class="text-xs" style="color: var(--text-muted);">{t('app.taglineFull')}</p>
         </div>
-      </div>
+      </a>
       <div class="flex flex-col items-end gap-1.5">
         <div
           class="inline-flex rounded border p-0.5 text-[10px] font-bold"

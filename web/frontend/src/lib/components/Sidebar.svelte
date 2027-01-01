@@ -153,13 +153,24 @@
     class="flex items-center justify-between border-b px-4 py-3.5"
     style="border-color: var(--border-color);"
   >
-    <div class="flex items-center gap-3">
+    <a
+      href="/"
+      onclick={(e) => {
+        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+          e.preventDefault();
+          onSelect('dashboard');
+        }
+      }}
+      class="flex min-w-0 flex-1 items-center gap-3 rounded-md transition-opacity hover:opacity-85 focus:outline-none focus-visible:ring-2"
+      style="color: inherit; text-decoration: none;"
+      title="okuri — Home"
+    >
       <OkuriLogo size={44} />
-      <div>
+      <div class="min-w-0">
         <div class="text-base font-bold tracking-tight">okuri</div>
-        <div class="text-[11px]" style="color: var(--text-muted);">{t('app.tagline')}</div>
+        <div class="truncate text-[11px]" style="color: var(--text-muted);">{t('app.tagline')}</div>
       </div>
-    </div>
+    </a>
   </div>
 
   <div class="px-3 pt-3">
