@@ -197,7 +197,7 @@
           <div class="grid grid-cols-2 gap-1.5" style="color: var(--text-muted);">
             <div>Cutoff Date: <strong class="font-mono" style="color: var(--text-main);">{retentionReport.cutoff_date}</strong></div>
             <div>Expired Consignments: <strong class="font-mono" style="color: var(--text-main);">{retentionReport.expired_consignments.toLocaleString()}</strong></div>
-            <div>Anonymizable Customers: <strong class="font-mono" style="color: var(--text-main);">{retentionReport.anonymizable_customers.toLocaleString()}</strong></div>
+            <div>Anonymizable Recipients: <strong class="font-mono" style="color: var(--text-main);">{retentionReport.anonymizable_customers.toLocaleString()}</strong></div>
             <div>Already Anonymized: <strong class="font-mono" style="color: var(--text-main);">{retentionReport.already_anonymized_count.toLocaleString()}</strong></div>
           </div>
         </div>

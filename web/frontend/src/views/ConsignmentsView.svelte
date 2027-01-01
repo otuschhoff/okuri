@@ -895,7 +895,7 @@
         <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
           <div class="flex items-start justify-between gap-2">
             <div class="min-w-0">
-              <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Customer &amp; Destination</div>
+              <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</div>
               <a
                 href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
                 onclick={(e) => {

@@ -248,7 +248,7 @@
         <div class="mt-2 grid grid-cols-2 gap-2 text-[11px]" style="color: var(--text-muted);">
           {#if selectedOrder.customer_name}
             <div class="col-span-2">
-              Customer:
+              Recipient:
               <a
                 href={`/customers/${encodeURIComponent(selectedOrder.customer_id ? String(selectedOrder.customer_id) : selectedOrder.customer_name)}`}
                 onclick={(e) => {

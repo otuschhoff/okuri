@@ -615,7 +615,7 @@
       ? t('customers.editAddress')
       : selectedCustomer
         ? selectedCustomer.name
-        : 'Customer'}
+        : 'Recipient'}
   open={selectedCustomer !== null || formMode === 'create'}
   onClose={closePane}
 >
@@ -738,7 +738,7 @@
 
           {#if selectedCluster.aliases.length === 0}
             <p class="text-[11px]" style="color: var(--text-muted);">
-              No legacy aliases merged into this customer yet.
+              No legacy aliases merged into this recipient yet.
             </p>
           {:else}
             <ul class="divide-y overflow-hidden rounded-md border" style="border-color: var(--border-color); background: var(--bg-main);">
@@ -784,7 +784,7 @@
                   type="text"
                   bind:value={mergeQuery}
                   oninput={scheduleMergeSearch}
-                  placeholder="Type to search legacy customer to merge as alias…"
+                  placeholder="Type to search legacy recipient to merge as alias…"
                   class="min-w-0 flex-1 rounded border px-2 py-1 text-xs"
                   style="border-color: var(--border-color); background: var(--bg-main);"
                 />
@@ -824,7 +824,7 @@
                   {/each}
                 </ul>
               {:else if mergeQuery.trim() && !searchingMerge}
-                <p class="text-[11px]" style="color: var(--text-muted);">No matching customers found.</p>
+                <p class="text-[11px]" style="color: var(--text-muted);">No matching recipients found.</p>
               {/if}
             </div>
           {/if}
@@ -932,14 +932,14 @@
 </DetailPane>
 
 <DetailPane
-  title={`Customer Duplicate Suggestions (${duplicateClusters.length})`}
+  title={`Recipient Duplicate Suggestions (${duplicateClusters.length})`}
   open={duplicatesOpen}
   onClose={() => (duplicatesOpen = false)}
 >
   <div class="space-y-4 text-xs">
     <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
       <p class="text-[11px]" style="color: var(--text-muted);">
-        Merges preserve all legacy customer rows, consignment links, and GoBD invoice snapshots. Every merge is reversible.
+        Merges preserve all legacy recipient rows, consignment links, and GoBD invoice snapshots. Every merge is reversible.
       </p>
       {#if obviousCount > 0}
         <button
@@ -956,7 +956,7 @@
     </div>
 
     {#if loadingDuplicates}
-      <p style="color: var(--text-muted);">Scanning customer records…</p>
+      <p style="color: var(--text-muted);">Scanning recipient records…</p>
     {:else if duplicateClusters.length === 0}
       <p style="color: var(--text-muted);">No duplicate or site-rename suggestions detected.</p>
     {:else}

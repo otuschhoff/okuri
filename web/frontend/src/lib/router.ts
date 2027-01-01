@@ -35,7 +35,8 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
   if (segments.length === 0) {
     return query ? { tab: 'dashboard', query } : { tab: 'dashboard' };
   }
-  const first = segments[0].toLowerCase() as NavTab;
+  const rawFirst = segments[0].toLowerCase();
+  const first = (rawFirst === 'recipients' ? 'customers' : rawFirst) as NavTab;
   if (!VALID_TABS.has(first)) {
     return { tab: 'dashboard' };
   }

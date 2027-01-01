@@ -51,9 +51,9 @@
     { key: 'carrier_order', label: 'Carrier Orders', singular: 'Carrier Order', icon: Send },
     { key: 'consignment', label: 'Consignments', singular: 'Consignment', icon: Package },
     { key: 'customer_order', label: 'Customer Orders', singular: 'Customer Order', icon: ClipboardList },
-    { key: 'customer', label: 'Customers', singular: 'Customer', icon: Building2 },
     { key: 'item', label: 'Line Items', singular: 'Line Item', icon: List },
     { key: 'part', label: 'Products', singular: 'Product', icon: Cpu },
+    { key: 'customer', label: 'Recipients', singular: 'Recipient', icon: Building2 },
     { key: 'serial', label: 'Serials', singular: 'Serial', icon: Hash },
     { key: 'tracking', label: 'Tracking IDs', singular: 'Tracking ID', icon: ScanBarcode },
     { key: 'view', label: 'Views', singular: 'View', icon: Compass }
@@ -206,7 +206,7 @@
   const actions: { id: NavTab; title: string; subtitle: string }[] = [
     { id: 'dashboard', title: 'Dashboard', subtitle: 'KPI overview, stacked timeline, and live SSE stream' },
     { id: 'consignments', title: 'Consignments', subtitle: 'Search, create, transition, and export shipping documents' },
-    { id: 'customers', title: 'Customers', subtitle: 'Browse customer companies, addresses, variants, and orders' },
+    { id: 'customers', title: 'Recipients', subtitle: 'Browse recipients, addresses, variants, and linked consignments' },
     { id: 'customer-orders', title: 'Customer Orders', subtitle: 'Purchase order references linked across consignments' },
     { id: 'products', title: 'Products', subtitle: 'Part catalog, commodity codes, and shipment references' },
     { id: 'carrier-orders', title: 'Carrier Orders', subtitle: 'Carrier booking orders and linked dispatches' },

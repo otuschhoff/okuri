@@ -360,7 +360,7 @@
         </div>
         {#if selected.customer_name}
           <div class="flex items-center justify-between gap-2">
-            <dt style="color: var(--text-muted);">Customer</dt>
+            <dt style="color: var(--text-muted);">Recipient</dt>
             <dd>
               <a
                 href={`/customers/${encodeURIComponent(selected.customer_id ? String(selected.customer_id) : selected.customer_name)}`}
