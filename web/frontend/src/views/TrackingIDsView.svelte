@@ -34,6 +34,8 @@
     agent?: string;
     logged_at: string;
     carrier_order?: string;
+    latest_status?: string;
+    event_count?: number;
   }
 
   const PAGE_SIZE = 100;
@@ -203,19 +205,21 @@
     columns: [
       { key: 'tracking_id', header: t('trackingIds.col.tracking'), align: 'left', kind: 'text' },
       { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
+      { key: 'latest_status', header: 'Latest Milestone', align: 'left', kind: 'text' },
+      { key: 'events', header: 'Events', align: 'right', kind: 'number' },
       { key: 'consignment', header: 'Consignment', align: 'right', kind: 'number' },
       { key: 'customer', header: t('customers.col.company'), align: 'left', kind: 'text' },
       { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
-      { key: 'carrier_order', header: t('carrierOrders.col.order'), align: 'left', kind: 'text' },
       { key: 'logged_at', header: 'Date', align: 'left', kind: 'date' }
     ],
     rows: items.map((x) => [
       x.tracking_id,
       x.carrier_guess || '—',
+      x.latest_status || '—',
+      x.event_count ? String(x.event_count) : '—',
       x.consignment_number ? `#${x.consignment_number}` : String(x.consignment_id),
       x.customer_name || '—',
       formatCountry(x.destination_country),
-      x.carrier_order || '—',
       formatDateTime(x.logged_at)
     ]),
     stats: { totalRows: items.length }

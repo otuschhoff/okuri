@@ -125,7 +125,15 @@ func (s *Server) handleSyncTrackingEvents(w http.ResponseWriter, r *http.Request
 	}
 	nowISO := time.Now().UTC().Format(time.RFC3339)
 	rows := make([]v2.TrackingEventRow, 0, len(fetched))
+	delivered := false
+	latestStatus := ""
 	for _, ev := range fetched {
+		if latestStatus == "" && ev.Description != "" {
+			latestStatus = ev.Description
+		}
+		if v2.IsDeliveredStatus(ev.StatusCode, ev.Description) {
+			delivered = true
+		}
 		rows = append(rows, v2.TrackingEventRow{
 			TrackingID:  ev.TrackingID,
 			Carrier:     ev.Carrier,
@@ -142,6 +150,7 @@ func (s *Server) handleSyncTrackingEvents(w http.ResponseWriter, r *http.Request
 		writeDomainError(w, err)
 		return
 	}
+	_ = s.deps.V2Store.RecordTrackingSync(r.Context(), trackingID, carrier, nowISO, latestStatus, delivered, "")
 	events, err := s.deps.V2Store.ListTrackingEvents(r.Context(), trackingID)
 	if err != nil {
 		writeDomainError(w, err)

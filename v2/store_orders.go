@@ -11,6 +11,7 @@ import (
 const (
 	actionTypeTracking     = 17
 	actionTypeCarrierOrder = 20
+	sqlActionTypePred      = "l.action_type = ?1"
 
 	dhlTrackingLen    = 10
 	fedexTrackingLen1 = 12
@@ -48,6 +49,8 @@ type TrackingSummary struct {
 	Agent              string `json:"agent,omitempty"`
 	LoggedAt           string `json:"logged_at"`
 	CarrierOrder       string `json:"carrier_order,omitempty"`
+	LatestStatus       string `json:"latest_status,omitempty"`
+	EventCount         int64  `json:"event_count"`
 }
 
 // CustomerOrderSummary represents a customer PO / order number linked to consignments.
@@ -155,7 +158,7 @@ func (s *Store) CountCarrierOrders(ctx context.Context, search string, excludeCo
 
 func buildCarrierOrderFilter(search string, excludeCompanies []string) (string, []any) {
 	args := []any{actionTypeCarrierOrder}
-	conds := []string{"l.action_type = ?1", "TRIM(l.info) != ''"}
+	conds := []string{sqlActionTypePred, "TRIM(l.info) != ''"}
 	if q := strings.TrimSpace(search); q != "" {
 		like := "%" + q + "%"
 		args = append(args, like)
@@ -199,7 +202,13 @@ func (s *Store) ListTrackingIDs(ctx context.Context, search string, limit, offse
 				SELECT TRIM(co.info) FROM consignment_logs co
 				WHERE co.consignment_id = l.consignment_id AND co.action_type = %d AND TRIM(co.info) != ''
 				ORDER BY co.logged_at DESC, co.id DESC LIMIT 1
-			), '') AS carrier_order
+			), '') AS carrier_order,
+			COALESCE((
+				SELECT te.description FROM tracking_events te
+				WHERE te.tracking_id = TRIM(l.info) COLLATE NOCASE
+				ORDER BY te.event_time DESC, te.id DESC LIMIT 1
+			), '') AS latest_status,
+			(SELECT COUNT(*) FROM tracking_events te WHERE te.tracking_id = TRIM(l.info) COLLATE NOCASE) AS ev_cnt
 		FROM consignment_logs l
 		LEFT JOIN consignments c ON c.id = l.consignment_id
 		LEFT JOIN customers cu ON cu.id = c.customer_id
@@ -220,7 +229,8 @@ func (s *Store) ListTrackingIDs(ctx context.Context, search string, limit, offse
 		var r TrackingSummary
 		if scanErr := rows.Scan(
 			&r.TrackingID, &r.ConsignmentID, &r.ConsignmentNumber, &r.CompanyCode,
-			&r.DestinationCountry, &r.CustomerID, &r.CustomerName, &r.Agent, &r.LoggedAt, &r.CarrierOrder,
+			&r.DestinationCountry, &r.CustomerID, &r.CustomerName, &r.Agent,
+			&r.LoggedAt, &r.CarrierOrder, &r.LatestStatus, &r.EventCount,
 		); scanErr != nil {
 			return nil, fmt.Errorf("scan tracking id: %w", scanErr)
 		}
@@ -250,7 +260,7 @@ func buildTrackingFilter(search string, excludeCompanies []string) (string, []an
 	args := []any{actionTypeTracking}
 	// Require at least 8 chars, no spaces, and at least one digit to filter out city names/punctuation.
 	conds := []string{
-		"l.action_type = ?1",
+		sqlActionTypePred,
 		"LENGTH(TRIM(l.info)) >= 8",
 		"INSTR(TRIM(l.info), ' ') = 0",
 		"TRIM(l.info) GLOB '*[0-9]*'",
@@ -449,6 +459,119 @@ func (s *Store) UpsertTrackingEvents(ctx context.Context, events []TrackingEvent
 		}
 	}
 	return inserted, nil
+}
+
+// TrackingSyncCandidate is a tracking number eligible for proactive background sync.
+type TrackingSyncCandidate struct {
+	TrackingID string
+	Carrier    string
+}
+
+// IsDeliveredStatus reports whether a carrier status code or description marks terminal delivery.
+func IsDeliveredStatus(statusCode, description string) bool {
+	code := strings.ToUpper(strings.TrimSpace(statusCode))
+	switch code {
+	case "OK", "DL", "D", "DELIVERED":
+		return true
+	}
+	return strings.Contains(strings.ToLower(strings.TrimSpace(description)), "delivered")
+}
+
+// RecordTrackingSync persists the outcome of a carrier tracking poll so terminal
+// (delivered) shipments are not re-polled and pending ones honor a cooldown window.
+func (s *Store) RecordTrackingSync(
+	ctx context.Context,
+	trackingID, carrier, attemptAt, lastStatus string,
+	delivered bool,
+	lastErr string,
+) error {
+	delivInt := 0
+	if delivered {
+		delivInt = 1
+	}
+	_, err := s.h.Writer().ExecContext(ctx, `
+		INSERT INTO tracking_sync_state (tracking_id, carrier, last_attempt_at, last_status, delivered, last_error)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+		ON CONFLICT(tracking_id) DO UPDATE SET
+			carrier = excluded.carrier,
+			last_attempt_at = excluded.last_attempt_at,
+			last_status = CASE WHEN excluded.last_status != '' THEN excluded.last_status ELSE tracking_sync_state.last_status END,
+			delivered = CASE WHEN excluded.delivered = 1 THEN 1 ELSE tracking_sync_state.delivered END,
+			last_error = excluded.last_error`,
+		strings.TrimSpace(trackingID),
+		strings.TrimSpace(carrier),
+		strings.TrimSpace(attemptAt),
+		strings.TrimSpace(lastStatus),
+		delivInt,
+		strings.TrimSpace(lastErr),
+	)
+	if err != nil {
+		return fmt.Errorf("record tracking sync %q: %w", trackingID, err)
+	}
+	return nil
+}
+
+// ListPendingTrackingSync returns up to limit recent tracking IDs (logged since cutoffDate)
+// that are not yet marked delivered and have not been polled since cooldownBefore.
+func (s *Store) ListPendingTrackingSync(
+	ctx context.Context,
+	cutoffDate, cooldownBefore string,
+	limit int,
+	excludeCompanies ...string,
+) ([]TrackingSyncCandidate, error) {
+	if limit <= 0 {
+		limit = 25
+	}
+	args := []any{actionTypeTracking, cutoffDate, cooldownBefore}
+	conds := []string{
+		sqlActionTypePred,
+		"LENGTH(TRIM(l.info)) >= 8",
+		"INSTR(TRIM(l.info), ' ') = 0",
+		"TRIM(l.info) GLOB '*[0-9]*'",
+		"l.logged_at >= ?2",
+		"COALESCE(st.delivered, 0) = 0",
+		"(st.last_attempt_at IS NULL OR st.last_attempt_at < ?3)",
+	}
+	if cleaned := cleanNonEmptyStrings(excludeCompanies); len(cleaned) > 0 {
+		phs := make([]string, len(cleaned))
+		for i, co := range cleaned {
+			args = append(args, co)
+			phs[i] = fmt.Sprintf("?%d", len(args))
+		}
+		conds = append(conds, fmt.Sprintf("(c.company_code IS NULL OR c.company_code = '' OR c.company_code NOT IN (%s))", strings.Join(phs, ",")))
+	}
+	args = append(args, limit)
+	query := fmt.Sprintf(`
+		SELECT TRIM(l.info) AS tid
+		FROM consignment_logs l
+		LEFT JOIN consignments c ON c.id = l.consignment_id
+		LEFT JOIN tracking_sync_state st ON st.tracking_id = TRIM(l.info) COLLATE NOCASE
+		WHERE %s
+		GROUP BY LOWER(TRIM(l.info))
+		ORDER BY MAX(l.logged_at) DESC
+		LIMIT ?%d`,
+		strings.Join(conds, " AND "), len(args),
+	)
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list pending tracking sync: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []TrackingSyncCandidate
+	for rows.Next() {
+		var tid string
+		if scanErr := rows.Scan(&tid); scanErr != nil {
+			return nil, fmt.Errorf("scan pending tracking id: %w", scanErr)
+		}
+		if carrier := GuessCarrier(tid); carrier != "" {
+			out = append(out, TrackingSyncCandidate{TrackingID: tid, Carrier: carrier})
+		}
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate pending tracking sync: %w", rErr)
+	}
+	return out, nil
 }
 
 func buildCustomerOrderTableFilter(search string, excludeCompanies []string) (string, []any) {

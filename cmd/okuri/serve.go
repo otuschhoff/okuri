@@ -114,6 +114,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	}
 	defer closeV2()
 
+	initialTrackingSync, err := registerTrackingSyncJob(sched, cfg, v2Store, logger)
+	if err != nil {
+		return fmt.Errorf("register tracking sync job: %w", err)
+	}
+
 	sseHub := web.NewSSEHub(defaultSSEClients, defaultSSEBuffer)
 	carrier := buildCarrierBridge(ctx, cfg.CarrierBridge, sseHub, logger)
 	defer carrier.stop()
@@ -138,7 +143,7 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		Logger:          logger,
 	})
 
-	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, logger)
+	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, initialTrackingSync, logger)
 	defer stopWorkers()
 
 	logger.InfoContext(ctx, "starting okuri server", "listen_addr", cfg.Server.ListenAddr, "storage_mode", string(cfg.Storage.Mode))
@@ -153,6 +158,7 @@ func startBackgroundWorkers(
 	sched *jobs.Scheduler,
 	v2Projector *v2.Projector,
 	searchIdx *search.Index,
+	initialTrackingSync func(context.Context),
 	logger *slog.Logger,
 ) func() {
 	schedCtx, cancelSched := context.WithCancel(ctx)
@@ -173,6 +179,9 @@ func startBackgroundWorkers(
 			if _, rErr := searchIdx.Rebuild(schedCtx); rErr != nil && schedCtx.Err() == nil {
 				logger.WarnContext(schedCtx, "initial fts5 search build failed", "error", rErr.Error())
 			}
+		}
+		if initialTrackingSync != nil {
+			go initialTrackingSync(schedCtx)
 		}
 		sched.Start(schedCtx)
 	}()
