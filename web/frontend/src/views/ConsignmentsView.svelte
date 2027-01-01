@@ -1116,36 +1116,33 @@
 
       {#if activeWormBlobs.length > 0}
         <div>
-          <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+          <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
             Carrier Shipping Proofs (WORM · {activeWormBlobs.length})
           </h3>
-          <ul class="space-y-1.5">
+          <ul
+            class="divide-y overflow-hidden rounded-lg border"
+            style="border-color: var(--border-color); background: var(--bg-card);"
+          >
             {#each activeWormBlobs as b}
-              <li class="flex items-center justify-between gap-2.5 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex min-w-0 items-center gap-2.5">
-                  <FileTypeIcon filename={b.display_name || b.file_name} size={26} />
-                  <div class="min-w-0">
-                    <div class="select-text truncate font-semibold" title={`Original archived file: ${b.file_name}`}>
-                      {b.display_name || b.file_name}
-                    </div>
-                    <div class="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10px]" style="color: var(--text-muted);">
-                      <span>{b.doc_label || b.doc_type}</span>
-                      <span>·</span>
-                      <span>{formatBytes(b.size_bytes)}</span>
-                      <span>·</span>
-                      <span class="select-text font-mono">sha256:{b.sha256.slice(0, 12)}</span>
-                    </div>
-                  </div>
-                </div>
+              <li style="border-color: var(--border-color);">
                 <a
                   href={`/api/archive/blobs/${b.id}/download`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
-                  style="border-color: var(--border-color); background: var(--bg-main);"
+                  title={`${b.doc_label || b.doc_type} · sha256:${b.sha256} · Original: ${b.file_name}`}
+                  class="flex items-center justify-between gap-2 px-2.5 py-1.5 transition-colors hover:opacity-85"
+                  style="color: inherit; text-decoration: none;"
                 >
-                  Open
-                  <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                  <span class="flex min-w-0 items-center gap-2">
+                    <FileTypeIcon filename={b.display_name || b.file_name} size={18} />
+                    <span class="truncate text-[11px] font-medium">
+                      {b.display_name || b.file_name}
+                    </span>
+                  </span>
+                  <span class="flex shrink-0 items-center gap-1.5 font-mono text-[10px]" style="color: var(--text-muted);">
+                    <span>{formatBytes(b.size_bytes)}</span>
+                    <ExternalLink class="h-3 w-3 opacity-65" />
+                  </span>
                 </a>
               </li>
             {/each}
