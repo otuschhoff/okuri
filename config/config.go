@@ -102,17 +102,26 @@ type Config struct {
 
 // ServerConfig controls HTTP/HTTPS listener binding, TLS, timeouts, and request limits.
 type ServerConfig struct {
-	ListenAddr      string        `yaml:"listen_addr"`
-	TLSCertFile     string        `yaml:"tls_cert_file"`
-	TLSKeyFile      string        `yaml:"tls_key_file"`
-	ReadTimeout     time.Duration `yaml:"read_timeout"`
-	WriteTimeout    time.Duration `yaml:"write_timeout"`
-	IdleTimeout     time.Duration `yaml:"idle_timeout"`
-	ShutdownTimeout time.Duration `yaml:"shutdown_timeout"`
-	MaxBodyBytes    int64         `yaml:"max_body_bytes"`
-	DevMode         bool          `yaml:"dev_mode"`
-	ReadOnly        bool          `yaml:"read_only"`
-	HiddenCompanies []string      `yaml:"hidden_companies"`
+	ListenAddr           string        `yaml:"listen_addr"`
+	TLSCertFile          string        `yaml:"tls_cert_file"`
+	TLSKeyFile           string        `yaml:"tls_key_file"`
+	ReadTimeout          time.Duration `yaml:"read_timeout"`
+	WriteTimeout         time.Duration `yaml:"write_timeout"`
+	IdleTimeout          time.Duration `yaml:"idle_timeout"`
+	ShutdownTimeout      time.Duration `yaml:"shutdown_timeout"`
+	MaxBodyBytes         int64         `yaml:"max_body_bytes"`
+	DevMode              bool          `yaml:"dev_mode"`
+	ReadOnly             bool          `yaml:"read_only"`
+	HiddenCompanies      []string      `yaml:"hidden_companies"`
+	AddressLookupEnabled *bool         `yaml:"address_lookup_enabled"`
+}
+
+// IsAddressLookupEnabled reports whether outbound postal/street autocomplete is enabled (default true).
+func (s ServerConfig) IsAddressLookupEnabled() bool {
+	if s.AddressLookupEnabled == nil {
+		return true
+	}
+	return *s.AddressLookupEnabled
 }
 
 // StorageConfig selects the storage mode and configures MSSQL and/or pure-Go SQLite.
@@ -146,6 +155,7 @@ type SQLiteConfig struct {
 	Path         string        `yaml:"path"`
 	V2Path       string        `yaml:"v2_path"`
 	BackupDir    string        `yaml:"backup_dir"`
+	BlobDir      string        `yaml:"blob_dir"`
 	MaxReadConns int           `yaml:"max_read_conns"`
 	BusyTimeout  time.Duration `yaml:"busy_timeout"`
 }

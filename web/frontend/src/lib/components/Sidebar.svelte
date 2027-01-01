@@ -175,7 +175,7 @@
   </div>
 
   <nav class="mt-3 flex-1 space-y-0.5 overflow-y-auto px-2" aria-label="Primary Navigation">
-    {#each items as item}
+    {#each items.filter((item) => item.id !== 'agents' || identity.role === 'admin') as item}
       <button
         type="button"
         onclick={() => onSelect(item.id)}

@@ -80,6 +80,12 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			main_document_id INTEGER NOT NULL DEFAULT 0,
 			customer_id INTEGER REFERENCES customers(id) ON DELETE SET NULL,
 			customer_address_guid TEXT NOT NULL DEFAULT '',
+			recipient_name TEXT NOT NULL DEFAULT '',
+			recipient_street TEXT NOT NULL DEFAULT '',
+			recipient_postal_code TEXT NOT NULL DEFAULT '',
+			recipient_city TEXT NOT NULL DEFAULT '',
+			recipient_country TEXT NOT NULL DEFAULT '',
+			classification TEXT NOT NULL DEFAULT 'standard',
 			destination_country TEXT NOT NULL DEFAULT '',
 			trade_type TEXT NOT NULL DEFAULT '',
 			trade_country TEXT NOT NULL DEFAULT '',
@@ -277,12 +283,66 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 			updated_at TEXT NOT NULL DEFAULT ''
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS idx_zone_costs_lookup ON zone_costs(forwarder_zone_id, service_type, value_from)`,
+
+		`CREATE TABLE IF NOT EXISTS audit_events (
+			id INTEGER PRIMARY KEY,
+			timestamp_utc TEXT NOT NULL,
+			actor TEXT NOT NULL,
+			role TEXT NOT NULL DEFAULT '',
+			action TEXT NOT NULL,
+			resource TEXT NOT NULL DEFAULT '',
+			resource_id TEXT NOT NULL DEFAULT '',
+			outcome TEXT NOT NULL DEFAULT 'success',
+			detail TEXT NOT NULL DEFAULT '',
+			prev_hash TEXT NOT NULL,
+			entry_hash TEXT NOT NULL UNIQUE
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_events_ts ON audit_events(timestamp_utc DESC, id DESC)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_update
+			BEFORE UPDATE ON audit_events
+			BEGIN SELECT RAISE(ABORT, 'audit_events is append-only (GoBD)'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_audit_events_no_delete
+			BEFORE DELETE ON audit_events
+			BEGIN SELECT RAISE(ABORT, 'audit_events is append-only (GoBD)'); END`,
+
+		`CREATE TABLE IF NOT EXISTS voucher_blobs (
+			id INTEGER PRIMARY KEY,
+			sha256 TEXT NOT NULL,
+			entity_type TEXT NOT NULL,
+			entity_id TEXT NOT NULL,
+			doc_type TEXT NOT NULL DEFAULT '',
+			file_name TEXT NOT NULL DEFAULT '',
+			rel_path TEXT NOT NULL,
+			size_bytes INTEGER NOT NULL DEFAULT 0,
+			created_at TEXT NOT NULL,
+			UNIQUE(sha256, entity_type, entity_id, doc_type)
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_voucher_blobs_entity ON voucher_blobs(entity_type, entity_id)`,
+		`CREATE TRIGGER IF NOT EXISTS trg_voucher_blobs_no_update
+			BEFORE UPDATE ON voucher_blobs
+			BEGIN SELECT RAISE(ABORT, 'voucher_blobs is immutable (HGB/GoBD)'); END`,
+		`CREATE TRIGGER IF NOT EXISTS trg_voucher_blobs_no_delete
+			BEFORE DELETE ON voucher_blobs
+			BEGIN SELECT RAISE(ABORT, 'voucher_blobs is immutable (HGB/GoBD)'); END`,
 	}
 
 	for _, stmt := range stmts {
 		if _, err := h.Writer().ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("init native schema: %w", err)
 		}
+	}
+
+	// Idempotently add newly introduced snapshot/classification columns on pre-existing okuri.db files.
+	alterMigrations := []string{
+		`ALTER TABLE consignments ADD COLUMN recipient_name TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE consignments ADD COLUMN recipient_street TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE consignments ADD COLUMN recipient_postal_code TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE consignments ADD COLUMN recipient_city TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE consignments ADD COLUMN recipient_country TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE consignments ADD COLUMN classification TEXT NOT NULL DEFAULT 'standard'`,
+	}
+	for _, stmt := range alterMigrations {
+		_, _ = h.Writer().ExecContext(ctx, stmt)
 	}
 	return nil
 }

@@ -28,6 +28,18 @@ func NewStore(h *db.Handle) *Store {
 	return &Store{h: h}
 }
 
+// QueryRaw executes a read-only SQL query against the native SQLite reader pool.
+func (s *Store) QueryRaw(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if s == nil || s.h == nil {
+		return nil, db.ErrNilDB
+	}
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("native query: %w", err)
+	}
+	return rows, nil
+}
+
 // Status returns projection metadata and whether v2.db has been populated.
 func (s *Store) Status(ctx context.Context) ProjectionStats {
 	if s == nil || s.h == nil {

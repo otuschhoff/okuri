@@ -23,9 +23,10 @@ func (s *Server) registerMasterDataRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/products", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProducts)))
 	mux.Handle("GET /api/products/{code}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetProduct)))
 	mux.Handle("GET /api/products/{code}/consignments", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListProductConsignments)))
-	mux.Handle("GET /api/agents", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAgents)))
-	mux.Handle("GET /api/agents/{username}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetAgent)))
-	mux.Handle("GET /api/agents/{username}/actions", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListAgentActions)))
+	// BDSG § 26 / BetrVG § 87(1)(6): employee action telemetry is restricted to admin role.
+	mux.Handle("GET /api/agents", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleListAgents)))
+	mux.Handle("GET /api/agents/{username}", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleGetAgent)))
+	mux.Handle("GET /api/agents/{username}/actions", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleListAgentActions)))
 	mux.Handle("GET /api/companies", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListCompanies)))
 	mux.Handle("GET /api/tables/overview", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPopulatedTables)))
 	mux.Handle("GET /api/tables/{name}/rows", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleBrowseTable)))

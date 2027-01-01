@@ -33,11 +33,15 @@ type Event struct {
 	Detail     string
 }
 
-// Logger writes sanitized structured audit records to an underlying [*slog.Logger]
-// and optionally ships RFC 5424 copies to a [SyslogSink].
+// LedgerSink receives every sanitized audit event for durable hash-chained persistence.
+type LedgerSink func(ctx context.Context, ev Event, ts time.Time)
+
+// Logger writes sanitized structured audit records to an underlying [*slog.Logger],
+// optionally ships RFC 5424 copies to a [SyslogSink], and optionally appends to a [LedgerSink].
 type Logger struct {
 	log    *slog.Logger
 	syslog *SyslogSink
+	ledger LedgerSink
 	now    func() time.Time
 }
 
@@ -56,6 +60,14 @@ func NewLogger(log *slog.Logger) *Logger {
 func (l *Logger) WithSyslog(sink *SyslogSink) *Logger {
 	if l != nil {
 		l.syslog = sink
+	}
+	return l
+}
+
+// WithLedger attaches an optional durable [LedgerSink] (e.g. GoBD hash-chained SQLite ledger).
+func (l *Logger) WithLedger(sink LedgerSink) *Logger {
+	if l != nil {
+		l.ledger = sink
 	}
 	return l
 }
@@ -99,5 +111,18 @@ func (l *Logger) Record(ctx context.Context, ev Event) {
 		ev.Actor = actor
 		ev.Outcome = outcome
 		l.syslog.Send(ev, ts)
+	}
+	if l.ledger != nil {
+		sanitized := Event{
+			Timestamp:  ts.UTC(),
+			Actor:      actor,
+			Role:       textutil.SingleLineUTF8(ev.Role, maxAuditFieldLen),
+			Action:     textutil.SingleLineUTF8(ev.Action, maxAuditFieldLen),
+			Resource:   textutil.SingleLineUTF8(ev.Resource, maxAuditFieldLen),
+			ResourceID: textutil.SingleLineUTF8(ev.ResourceID, maxAuditFieldLen),
+			Outcome:    outcome,
+			Detail:     textutil.SingleLineUTF8(ev.Detail, maxAuditFieldLen),
+		}
+		l.ledger(ctx, sanitized, ts.UTC())
 	}
 }

@@ -114,6 +114,23 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	}
 	defer closeV2()
 
+	if v2Store != nil {
+		auditLogger.WithLedger(func(aCtx context.Context, ev audit.Event, ts time.Time) {
+			if _, lErr := v2Store.AppendAuditEvent(aCtx, v2.AuditLedgerEntry{
+				TimestampUTC: ts.UTC().Format(time.RFC3339Nano),
+				Actor:        ev.Actor,
+				Role:         ev.Role,
+				Action:       ev.Action,
+				Resource:     ev.Resource,
+				ResourceID:   ev.ResourceID,
+				Outcome:      ev.Outcome,
+				Detail:       ev.Detail,
+			}); lErr != nil {
+				logger.WarnContext(aCtx, "append GoBD audit ledger failed", "error", lErr.Error())
+			}
+		})
+	}
+
 	initialTrackingSync, err := registerTrackingSyncJob(sched, cfg, v2Store, logger)
 	if err != nil {
 		return fmt.Errorf("register tracking sync job: %w", err)
@@ -278,7 +295,50 @@ func initV2Database(
 		_ = v2Handle.Close()
 		return nil, nil, nil, fmt.Errorf("register v2 projection job: %w", rErr)
 	}
-	return v2.NewStore(v2Handle), proj, func() { _ = v2Handle.Close() }, nil
+	v2Store := v2.NewStore(v2Handle)
+	if rErr := registerV2MaintenanceJobs(sched, v2Handle, v2Store, sqliteCfg.BackupDir, logger); rErr != nil {
+		_ = v2Handle.Close()
+		return nil, nil, nil, rErr
+	}
+	return v2Store, proj, func() { _ = v2Handle.Close() }, nil
+}
+
+func registerV2MaintenanceJobs(
+	sched *jobs.Scheduler,
+	v2Handle *db.Handle,
+	v2Store *v2.Store,
+	backupDir string,
+	logger *slog.Logger,
+) error {
+	if backupDir != "" {
+		backupJob := jobs.NewSQLiteBackupJob(v2Handle, backupDir, sqliteBackupInterval)
+		backupJob.Name = "okuri-db-hot-backup"
+		if err := sched.Register(backupJob); err != nil {
+			return fmt.Errorf("register okuri.db hot backup job: %w", err)
+		}
+	}
+	if err := sched.Register(jobs.Job{
+		Name:     "gobd-audit-chain-verify",
+		Interval: sqliteBackupInterval,
+		Timeout:  time.Minute,
+		Fn: func(ctx context.Context) error {
+			rep, err := v2Store.VerifyAuditChain(ctx)
+			if err != nil {
+				return fmt.Errorf("verify GoBD audit chain: %w", err)
+			}
+			if !rep.Valid {
+				logger.ErrorContext(ctx, "GoBD audit hash chain verification FAILED",
+					"broken_at_id", rep.BrokenAtID, "reason", rep.Reason)
+				return fmt.Errorf("GoBD audit chain broken at id %d: %s", rep.BrokenAtID, rep.Reason)
+			}
+			logger.InfoContext(ctx, "GoBD audit hash chain verified",
+				"checked_events", rep.CheckedEvents, "head_hash", rep.HeadHash)
+			return nil
+		},
+	}); err != nil {
+		return fmt.Errorf("register audit chain verify job: %w", err)
+	}
+	return nil
 }
 
 func initSearchIndex(

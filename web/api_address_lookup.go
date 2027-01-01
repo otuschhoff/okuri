@@ -116,6 +116,13 @@ func (s *Server) registerAddressLookupRoutes(mux *http.ServeMux) {
 }
 
 func (s *Server) handleAddressLookup(w http.ResponseWriter, r *http.Request) {
+	if !s.deps.Config.Server.IsAddressLookupEnabled() {
+		writeJSON(w, http.StatusOK, AddressLookupResponse{
+			Provider:    "disabled",
+			Suggestions: []AddressSuggestion{},
+		})
+		return
+	}
 	q := r.URL.Query()
 	country := strings.ToUpper(strings.TrimSpace(q.Get("country")))
 	postal := strings.TrimSpace(q.Get("postal_code"))

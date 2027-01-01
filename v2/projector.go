@@ -221,7 +221,7 @@ func writeV2Snapshot(
 	if err != nil {
 		return err
 	}
-	if err := insertV2ConsignmentsAndLinks(ctx, tx, consignments, docGUIDByID, ownerToKeys, keyToID, stats.LastProjectedAt); err != nil {
+	if err := insertV2ConsignmentsAndLinks(ctx, tx, consignments, docGUIDByID, ownerToKeys, keyToID, custMap, stats.LastProjectedAt); err != nil {
 		return err
 	}
 	if err := insertV2Notes(ctx, tx, notes); err != nil {
@@ -316,16 +316,25 @@ func insertV2ConsignmentsAndLinks(
 	docGUIDByID map[int]string,
 	ownerToKeys map[string][]string,
 	keyToID map[string]int64,
+	custMap map[string]*rawCustomerAgg,
 	nowISO string,
 ) error {
+	custByID := make(map[int64]*rawCustomerAgg, len(keyToID))
+	for k, id := range keyToID {
+		if agg, ok := custMap[k]; ok {
+			custByID[id] = agg
+		}
+	}
+
 	cStmt, err := tx.PrepareContext(
 		ctx,
 		`INSERT INTO consignments (
 			id, legacy_guid, table_id, company_code, consignment_number, consignment_date, state,
-			main_document_id, customer_id, customer_address_guid, destination_country,
-			trade_type, trade_country, customer_vat, supplier_gr, supplier_dr,
+			main_document_id, customer_id, customer_address_guid,
+			recipient_name, recipient_street, recipient_postal_code, recipient_city, recipient_country,
+			destination_country, trade_type, trade_country, customer_vat, supplier_gr, supplier_dr,
 			document_count, created_by, updated_by, created_at, updated_at
-		) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)`,
+		) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)`,
 	)
 	if err != nil {
 		return fmt.Errorf("prepare consignments: %w", err)
@@ -344,14 +353,20 @@ func insertV2ConsignmentsAndLinks(
 	for _, c := range consignments {
 		matchedCustIDs := resolveConsignmentCustomerIDs(c, docGUIDByID, ownerToKeys, keyToID)
 		var primaryCustID any
+		var rName, rStreet, rZip, rCity, rCountry string
 		if len(matchedCustIDs) > 0 {
 			primaryCustID = matchedCustIDs[0]
+			if agg := custByID[matchedCustIDs[0]]; agg != nil {
+				rName, rStreet, rZip, rCity, rCountry = agg.name, agg.street, agg.zip, agg.city, agg.country
+			}
 		}
 		if _, eErr := cStmt.ExecContext(
 			ctx,
 			c.id, c.guid, c.tableID, c.company, c.number, c.date, c.state,
-			c.mainDocID, primaryCustID, c.customerAddrGUID, NormalizeCountryISO2(c.destinationCountry),
-			c.tradeType, NormalizeCountryISO2(c.tradeCountry), c.customerVAT, c.supplierGR, c.supplierDR,
+			c.mainDocID, primaryCustID, c.customerAddrGUID,
+			rName, rStreet, rZip, rCity, rCountry,
+			NormalizeCountryISO2(c.destinationCountry), c.tradeType, NormalizeCountryISO2(c.tradeCountry),
+			c.customerVAT, c.supplierGR, c.supplierDR,
 			c.docCount, c.insertUser, c.changeUser, nowISO, nowISO,
 		); eErr != nil {
 			return fmt.Errorf("insert consignment %d: %w", c.id, eErr)
