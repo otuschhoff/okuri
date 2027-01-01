@@ -20,6 +20,15 @@
 
   const displayError = $derived(localError || errorMessage);
 
+  const oidcLoginHref = $derived.by(() => {
+    if (typeof window === 'undefined') return '/auth/login';
+    const path = `${window.location.pathname || '/'}${window.location.search || ''}`;
+    if (!path || path === '/' || path.startsWith('/auth/')) {
+      return '/auth/login';
+    }
+    return `/auth/login?next=${encodeURIComponent(path)}`;
+  });
+
   const locales: { code: Locale; label: string }[] = [
     { code: 'en', label: 'EN' },
     { code: 'de', label: 'DE' },
@@ -127,7 +136,7 @@
 
     <div class="space-y-3">
       <a
-        href="/auth/login"
+        href={oidcLoginHref}
         class="block w-full rounded-lg px-4 py-2.5 text-center text-sm font-semibold text-white"
         style="background: var(--accent-strong);"
       >

@@ -78,6 +78,12 @@
   }
 
   async function handleAuthenticated(me: Identity): Promise<void> {
+    if (typeof window !== 'undefined') {
+      const parsed = parseRoute(window.location.pathname, window.location.search);
+      activeTab = parsed.tab;
+      routeObjectId = parsed.objectId;
+      routeQuery = parsed.query;
+    }
     identity = me;
     setCSRFToken(me.csrf_token);
     try {

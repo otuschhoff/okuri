@@ -38,6 +38,7 @@ const (
 	minRSAPublicExponent = 3
 	maxRSAExponentBytes  = 4
 	bitsPerByte          = 8
+	maxReturnToBytes     = 512
 )
 
 // OIDCOptions configures [NewOIDCHandler].
@@ -78,6 +79,7 @@ type oidcPendingLogin struct {
 	nonce        string
 	codeVerifier string
 	bindToken    string
+	returnTo     string
 	expiresAt    time.Time
 }
 
@@ -202,6 +204,7 @@ func (h *OIDCHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		nonce:        nonce,
 		codeVerifier: verifier,
 		bindToken:    bindToken,
+		returnTo:     sanitizeReturnTo(r.URL.Query().Get("next")),
 		expiresAt:    h.now().UTC().Add(oidcLoginStateTTL),
 	})
 
@@ -316,7 +319,32 @@ func (h *OIDCHandler) HandleCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.sessions.SetCookie(w, token)
-	http.Redirect(w, r, "/", http.StatusFound)
+	target := sanitizeReturnTo(pending.returnTo)
+	http.Redirect(w, r, target, http.StatusFound)
+}
+
+// sanitizeReturnTo ensures post-login redirects stay strictly on same-origin
+// relative paths (preventing open redirects, scheme/protocol-relative URLs,
+// header injection, and /auth/* redirect loops).
+func sanitizeReturnTo(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" || len(s) > maxReturnToBytes || s[0] != '/' {
+		return "/"
+	}
+	if len(s) > 1 && (s[1] == '/' || s[1] == '\\') {
+		return "/"
+	}
+	if strings.ContainsAny(s, "\r\n\x00\\") {
+		return "/"
+	}
+	parsed, err := url.Parse(s)
+	if err != nil || parsed.Scheme != "" || parsed.Host != "" || !strings.HasPrefix(parsed.Path, "/") {
+		return "/"
+	}
+	if strings.HasPrefix(strings.ToLower(parsed.Path), "/auth/") {
+		return "/"
+	}
+	return parsed.RequestURI()
 }
 
 func (h *OIDCHandler) storePending(state string, entry oidcPendingLogin) {

@@ -167,3 +167,75 @@ func TestOIDCLoginAndCallbackFlow(t *testing.T) {
 		t.Fatalf("state replay code=%d, want 401", replayRec.Code)
 	}
 }
+
+func TestOIDCDeepLinkRedirectAndOpenRedirectGuard(t *testing.T) {
+	t.Parallel()
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate rsa key: %v", err)
+	}
+	now := time.Date(2026, 7, 1, 12, 0, 0, 0, time.UTC)
+	var lastNonce string
+	idp := newMockOIDCServer(t, priv, "kid-2", "client-id-1", now, func() string { return lastNonce })
+	defer idp.Close()
+
+	sessions := auth.NewSessionStore(auth.SessionStoreOptions{
+		IdleTimeout: 30 * time.Minute,
+		MaxLifetime: 8 * time.Hour,
+		MaxSessions: 16,
+		Now:         func() time.Time { return now },
+	})
+	handler := auth.NewOIDCHandler(auth.OIDCOptions{
+		IssuerURL:   idp.URL,
+		ClientID:    "client-id-1",
+		RedirectURL: "https://okuri.example.internal/auth/callback",
+		AdminGroups: []string{"grp-admin"},
+		HTTPClient:  idp.Client(),
+		Now:         func() time.Time { return now },
+	}, sessions)
+
+	cases := []struct {
+		name     string
+		next     string
+		wantDest string
+	}{
+		{name: "deep link consignment", next: "/consignments/3031", wantDest: "/consignments/3031"},
+		{name: "deep link with query", next: "/masterdata/bPart?q=SC1722", wantDest: "/masterdata/bPart?q=SC1722"},
+		{name: "external URL blocked", next: "https://evil.invalid/phish", wantDest: "/"},
+		{name: "protocol-relative URL blocked", next: "//evil.invalid/phish", wantDest: "/"},
+		{name: "backslash open redirect blocked", next: `/\evil.invalid`, wantDest: "/"},
+		{name: "auth loop blocked", next: "/auth/login", wantDest: "/"},
+	}
+
+	ctx := context.Background()
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			loginRec := httptest.NewRecorder()
+			loginURL := "/auth/login?next=" + url.QueryEscape(tc.next)
+			handler.HandleLogin(loginRec, httptest.NewRequestWithContext(ctx, http.MethodGet, loginURL, nil))
+			if loginRec.Code != http.StatusFound {
+				t.Fatalf("HandleLogin code=%d", loginRec.Code)
+			}
+			redir, pErr := url.Parse(loginRec.Header().Get("Location"))
+			if pErr != nil {
+				t.Fatalf("parse login redirect: %v", pErr)
+			}
+			state := redir.Query().Get("state")
+			lastNonce = redir.Query().Get("nonce")
+
+			cbReq := httptest.NewRequestWithContext(ctx, http.MethodGet, "/auth/callback?code=ok&state="+url.QueryEscape(state), nil)
+			for _, c := range loginRec.Result().Cookies() {
+				cbReq.AddCookie(c)
+			}
+			cbRec := httptest.NewRecorder()
+			handler.HandleCallback(cbRec, cbReq)
+			if cbRec.Code != http.StatusFound {
+				t.Fatalf("HandleCallback code=%d body=%q", cbRec.Code, cbRec.Body.String())
+			}
+			if got := cbRec.Header().Get("Location"); got != tc.wantDest {
+				t.Fatalf("callback redirect Location=%q, want %q", got, tc.wantDest)
+			}
+		})
+	}
+}
