@@ -14,7 +14,9 @@ func TestTrackingClientDHLFedExUPS(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.URL.Path == "/TrackingRequest":
+		case r.URL.Path == "/shipments/1366852745/tracking":
+			_, _ = w.Write([]byte(`{"shipments":[{"events":[{"date":"2026-12-07","time":"14:13:08","typeCode":"PU","description":"Shipment picked up","serviceArea":[{"code":"MUC","description":"Munich-DE"}]}]}]}`))
+		case r.URL.Path == "/wsbexpress/TrackingRequest":
 			_, _ = w.Write([]byte(`{"trackShipmentRequestResponse":{"trackingResponse":{"TrackingResponse":{"AWBInfo":{"ArrayOfAWBInfoItem":[{"ShipmentInfo":{"ShipmentEvent":{"ArrayOfShipmentEventItem":[{"Date":"2026-12-22","Time":"14:10:00","ServiceEvent":{"EventCode":"OK","Description":"Delivered"},"ServiceArea":{"ServiceAreaCode":"FRA","Description":"Frankfurt - Germany"}}]}}}]}}}}}`))
 		case strings.HasPrefix(r.URL.Path, "/track/shipments"):
 			_, _ = w.Write([]byte(`{"shipments":[{"events":[{"timestamp":"2026-12-22T14:10:00Z","statusCode":"delivered","description":"Delivered - Signed for by Receiver","location":{"address":{"addressLocality":"Yokohama","countryCode":"JP"}}}]}]}`))
@@ -54,8 +56,17 @@ func TestTrackingClientDHLFedExUPS(t *testing.T) {
 		t.Fatalf("unexpected UPS events: %+v err=%v", upsEvents, err)
 	}
 
-	wsbTC := NewTrackingClient(map[string]config.CarrierProviderConfig{
+	myDHLTC := NewTrackingClient(map[string]config.CarrierProviderConfig{
 		"dhl": {BaseURL: srv.URL, ClientID: "site-id", ClientSecret: "site-pass"},
+	})
+	myDHLTC.httpClient = srv.Client()
+	myDHLEvents, err := myDHLTC.FetchEvents(ctx, "DHL", "1366852745")
+	if err != nil || len(myDHLEvents) != 1 || myDHLEvents[0].StatusCode != "PU" || myDHLEvents[0].Location != "Munich-DE" {
+		t.Fatalf("unexpected MyDHL Express events: %+v err=%v", myDHLEvents, err)
+	}
+
+	wsbTC := NewTrackingClient(map[string]config.CarrierProviderConfig{
+		"dhl": {BaseURL: srv.URL + "/wsbexpress", ClientID: "site-id", ClientSecret: "site-pass"},
 	})
 	wsbTC.httpClient = srv.Client()
 	wsbEvents, err := wsbTC.FetchEvents(ctx, "DHL", "7127086735")

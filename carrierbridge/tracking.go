@@ -24,6 +24,7 @@ const (
 	jsonFieldTrackingNumber = "trackingNumber"
 	hdrAuthorization        = "Authorization"
 	hdrContentType          = "Content-Type"
+	carrierNameDHL          = "DHL"
 )
 
 // ErrTrackingNotConfigured is returned when no REST credentials exist for the requested carrier.
@@ -126,13 +127,16 @@ type dhlTrackResp struct {
 
 func (c *TrackingClient) fetchDHL(ctx context.Context, cfg config.CarrierProviderConfig, trackingID string) ([]TrackingEvent, error) {
 	base := strings.TrimRight(strings.TrimSpace(cfg.BaseURL), "/")
+	lowerBase := strings.ToLower(base)
 	apiKey := resolveSecret(cfg.APIKey, cfg.APIKeyEnv)
 	clientID := resolveSecret(cfg.ClientID, cfg.ClientIDEnv)
 	clientSecret := resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)
 
-	// MyDHL Express SOAP-over-REST endpoint (wsbexpress.dhl.com) uses HTTP Basic Auth.
-	if (strings.Contains(strings.ToLower(base), "wsbexpress") || (apiKey == "" && clientID != "" && clientSecret != "")) && clientID != "" && clientSecret != "" {
-		return c.fetchDHLWSBExpress(ctx, base, clientID, clientSecret, trackingID)
+	if apiKey == "" && clientID != "" && clientSecret != "" {
+		if strings.Contains(lowerBase, "wsbexpress") {
+			return c.fetchDHLWSBExpress(ctx, base, clientID, clientSecret, trackingID)
+		}
+		return c.fetchMyDHLExpress(ctx, base, clientID, clientSecret, trackingID)
 	}
 
 	if base == "" {
@@ -152,12 +156,67 @@ func (c *TrackingClient) fetchDHL(ctx context.Context, cfg config.CarrierProvide
 			loc := joinTrackLoc(ev.Location.Address.AddressLocality, ev.Location.Address.CountryCode)
 			out = append(out, TrackingEvent{
 				TrackingID:  trackingID,
-				Carrier:     "DHL",
+				Carrier:     carrierNameDHL,
 				EventTime:   strings.TrimSpace(ev.Timestamp),
 				StatusCode:  strings.TrimSpace(ev.StatusCode),
 				Description: strings.TrimSpace(ev.Description),
 				Location:    loc,
 				Source:      "dhl_api",
+			})
+		}
+	}
+	return out, nil
+}
+
+type myDHLExpressTrackResp struct {
+	Shipments []struct {
+		Events []struct {
+			Date        string `json:"date"`
+			Time        string `json:"time"`
+			TypeCode    string `json:"typeCode"`
+			Description string `json:"description"`
+			ServiceArea []struct {
+				Code        string `json:"code"`
+				Description string `json:"description"`
+			} `json:"serviceArea"`
+		} `json:"events"`
+	} `json:"shipments"`
+}
+
+func (c *TrackingClient) fetchMyDHLExpress(ctx context.Context, base, username, password, trackingID string) ([]TrackingEvent, error) {
+	if base == "" {
+		base = "https://express.api.dhl.com/mydhlapi"
+	}
+	u := fmt.Sprintf("%s/shipments/%s/tracking", base, url.PathEscape(trackingID))
+	basic := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	var payload myDHLExpressTrackResp
+	if err := c.doReq(ctx, http.MethodGet, u, nil, map[string]string{
+		hdrAuthorization: "Basic " + basic,
+	}, &payload); err != nil {
+		return nil, fmt.Errorf("mydhl express track %q: %w", trackingID, err)
+	}
+	var out []TrackingEvent
+	for _, s := range payload.Shipments {
+		for _, ev := range s.Events {
+			ts := strings.TrimSpace(ev.Date)
+			if t := strings.TrimSpace(ev.Time); t != "" {
+				ts = ts + "T" + t + "Z"
+			}
+			loc := ""
+			if len(ev.ServiceArea) > 0 {
+				loc = strings.TrimSpace(ev.ServiceArea[0].Description)
+				if loc == "" {
+					loc = strings.TrimSpace(ev.ServiceArea[0].Code)
+				}
+			}
+			out = append(out, TrackingEvent{
+				TrackingID:  trackingID,
+				Carrier:     carrierNameDHL,
+				EventTime:   ts,
+				StatusCode:  strings.TrimSpace(ev.TypeCode),
+				Description: strings.TrimSpace(ev.Description),
+				Location:    loc,
+				Source:      "mydhl_express",
 			})
 		}
 	}
@@ -241,7 +300,7 @@ func (c *TrackingClient) fetchDHLWSBExpress(ctx context.Context, base, siteID, p
 			}
 			out = append(out, TrackingEvent{
 				TrackingID:  trackingID,
-				Carrier:     "DHL",
+				Carrier:     carrierNameDHL,
 				EventTime:   ts,
 				StatusCode:  strings.TrimSpace(ev.ServiceEvent.EventCode),
 				Description: strings.TrimSpace(ev.ServiceEvent.Description),
