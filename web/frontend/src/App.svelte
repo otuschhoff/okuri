@@ -21,6 +21,7 @@
   import { setHiddenCompanies } from './lib/visibility.svelte';
   import Sidebar, { type NavTab } from './lib/components/Sidebar.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
+  import HelpModal from './lib/components/HelpModal.svelte';
   import LoginView from './views/LoginView.svelte';
   import DashboardView from './views/DashboardView.svelte';
   import ConsignmentsView from './views/ConsignmentsView.svelte';
@@ -50,6 +51,7 @@
   let routeObjectId = $state<string | undefined>(initialRoute.objectId);
   let routeQuery = $state<string | undefined>(initialRoute.query);
   let paletteOpen = $state(false);
+  let helpOpen = $state(false);
   let readOnly = $state(false);
   let themePref = $state<ThemePreference>(loadThemePreference());
   let authWarning = $state<AuthRecoveryFailure | null>(null);
@@ -230,6 +232,7 @@
       onSelect={(tab) => navigate(tab)}
       onToggleTheme={toggleTheme}
       onOpenPalette={() => (paletteOpen = true)}
+      onOpenHelp={() => (helpOpen = true)}
       onLogout={logout}
     />
     <main class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-3">
@@ -328,7 +331,7 @@
         </div>
       {/if}
       {#if activeTab === 'dashboard'}
-        <DashboardView />
+        <DashboardView onNavigate={navigate} />
       {:else if activeTab === 'consignments'}
         <ConsignmentsView
           isAdmin={identity.role === 'admin'}
@@ -417,4 +420,6 @@
     onClose={() => (paletteOpen = false)}
     onSelect={(tab, objectId, q) => navigate(tab, objectId, q)}
   />
+
+  <HelpModal open={helpOpen} onClose={() => (helpOpen = false)} />
 {/if}

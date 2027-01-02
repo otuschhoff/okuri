@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { FileText, ExternalLink, MapPin, Building2, RefreshCw } from '@lucide/svelte';
+  import { FileText, ExternalLink, MapPin, Building2, RefreshCw, Plus, X } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatAuditAction, formatCompany, formatCountry, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -16,7 +16,7 @@
   import PackingTree from '../lib/components/PackingTree.svelte';
   import ShipmentDispatchPanel from '../lib/components/ShipmentDispatchPanel.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
-  import { countHandlingUnits, totalGrossWeightKg, type PackingNode } from '../lib/packing';
+  import { countHandlingUnits, totalGrossWeightKg, type PackingNode, type PackingSummary, type PackingTypeSummary } from '../lib/packing';
 
   interface Props {
     isAdmin?: boolean;
@@ -252,6 +252,88 @@
   let activePacking = $state<PackingNode[]>([]);
   let activePackingCount = $state(0);
   const activePackingTotalKg = $derived(totalGrossWeightKg(activePacking));
+
+  // Bench-friendly packing editor & New Shipment modal state
+  let newShipmentOpen = $state(false);
+  let creatingShipment = $state(false);
+  let addBoxOpen = $state(false);
+  let addingBox = $state(false);
+  let boxError = $state('');
+  let packingCatalog = $state<PackingTypeSummary[]>([]);
+  let boxType = $state('Karton');
+  let boxLabel = $state('');
+  let boxGrossKg = $state('1.0');
+  let boxTareKg = $state('0.15');
+  let boxLengthMM = $state('380');
+  let boxWidthMM = $state('310');
+  let boxHeightMM = $state('195');
+  let ratesRefreshNonce = $state(0);
+
+  async function ensurePackingCatalog(): Promise<void> {
+    if (packingCatalog.length > 0) return;
+    try {
+      const resp = await apiRequest<PackingSummary>(withVisibilityQuery('/api/packing/summary'));
+      packingCatalog = resp?.types ?? [];
+    } catch {
+      // Catalog defaults remain usable offline.
+    }
+  }
+
+  function openAddBoxEditor(): void {
+    addBoxOpen = !addBoxOpen;
+    boxError = '';
+    if (addBoxOpen) {
+      void ensurePackingCatalog();
+      const nextNum = activePackingCount + 1;
+      boxLabel = `${boxType} ${nextNum}`;
+    }
+  }
+
+  function applyCatalogPreset(pkgType: string): void {
+    boxType = pkgType;
+    const nextNum = activePackingCount + 1;
+    boxLabel = `${pkgType} ${nextNum}`;
+    const preset = packingCatalog.find((p) => p.package_type === pkgType);
+    if (preset) {
+      if (preset.avg_length_mm > 0) boxLengthMM = String(Math.round(preset.avg_length_mm));
+      if (preset.avg_width_mm > 0) boxWidthMM = String(Math.round(preset.avg_width_mm));
+      if (preset.avg_height_mm > 0) boxHeightMM = String(Math.round(preset.avg_height_mm));
+      if (preset.avg_gross_weight_kg > 0) boxGrossKg = String(preset.avg_gross_weight_kg);
+    }
+  }
+
+  async function submitNewBox(): Promise<void> {
+    if (!activeConsignment || readOnly || addingBox) return;
+    addingBox = true;
+    boxError = '';
+    try {
+      await apiRequest('/api/packing', {
+        method: 'POST',
+        body: JSON.stringify({
+          company: activeConsignment.company,
+          owner_guid: activeConsignment.guid,
+          level: 0,
+          packing_code: boxType.trim() || 'Karton',
+          numeration: activePackingCount + 1,
+          is_part: false,
+          count: 1,
+          gross_weight: boxGrossKg.trim() || '0',
+          tare: boxTareKg.trim() || '0',
+          length: boxLengthMM.trim() || '0',
+          width: boxWidthMM.trim() || '0',
+          height: boxHeightMM.trim() || '0',
+          description: boxLabel.trim() || `${boxType.trim() || 'Karton'} ${activePackingCount + 1}`
+        })
+      });
+      addBoxOpen = false;
+      ratesRefreshNonce++;
+      await inspect(activeConsignment, false);
+    } catch (e) {
+      boxError = e instanceof Error ? e.message : 'Failed to add handling unit';
+    } finally {
+      addingBox = false;
+    }
+  }
 
   const SELF_PRODUCED_PDFS: { key: string; label: string }[] = [
     { key: 'commercial_invoice', label: 'Commercial Invoice.pdf' },
@@ -805,6 +887,8 @@
   }
 
   async function createConsignment(): Promise<void> {
+    if (readOnly || creatingShipment) return;
+    creatingShipment = true;
     error = '';
     try {
       await apiRequest('/api/consignments', {
@@ -818,9 +902,12 @@
         })
       });
       consignmentNumber = Number(consignmentNumber) + 1;
+      newShipmentOpen = false;
       await load();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Create failed';
+    } finally {
+      creatingShipment = false;
     }
   }
 
@@ -988,19 +1075,96 @@
       >
         {t('consignments.exportCSV')}
       </a>
-      <input type="text" bind:value={company} placeholder={t('consignments.col.company')} class="w-20" />
-      <input type="number" min="1" bind:value={consignmentNumber} placeholder={t('consignments.col.number')} class="w-24" />
-      <input type="text" bind:value={destCountry} placeholder="ISO2" maxlength={2} class="w-16 uppercase" />
       <button
         type="button"
-        onclick={createConsignment}
-        class="rounded-md px-3 py-1.5 text-xs font-semibold text-white"
+        onclick={() => (newShipmentOpen = true)}
+        class="inline-flex items-center gap-1 rounded-md px-3 py-1.5 text-xs font-semibold text-white"
         style="background: var(--accent-strong);"
       >
-        {t('consignments.new')}
+        <Plus class="h-3.5 w-3.5" />
+        <span>{t('consignments.new')}</span>
       </button>
     </div>
   </div>
+
+  {#if newShipmentOpen}
+    <div
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('consignments.new')}
+      tabindex="-1"
+      onclick={(e) => {
+        if (e.target === e.currentTarget) newShipmentOpen = false;
+      }}
+      onkeydown={(e) => {
+        if (e.key === 'Escape') newShipmentOpen = false;
+      }}
+    >
+      <div
+        class="w-full max-w-md rounded-xl border p-5 shadow-2xl"
+        style="background: var(--bg-main); border-color: var(--border-color);"
+      >
+        <div class="mb-4 flex items-center justify-between">
+          <h2 class="text-sm font-bold">{t('consignments.new')}</h2>
+          <button type="button" onclick={() => (newShipmentOpen = false)} class="rounded p-1 opacity-75 hover:opacity-100" aria-label="Close">
+            <X class="h-4 w-4" />
+          </button>
+        </div>
+        {#if readOnly}
+          <div class="mb-3 rounded-lg px-3 py-2 text-xs" style="background: var(--status-warn-bg); color: var(--status-warn-fg);">
+            Read-only preparation mode is active — creating new shipments is disabled until cutover.
+          </div>
+        {/if}
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="mb-1 block font-medium" for="ns-sender">Sender</label>
+            {#if Object.keys(companyNames).length > 0}
+              <select id="ns-sender" bind:value={company} disabled={readOnly} class="w-full text-xs">
+                {#each Object.entries(companyNames) as [code, name]}
+                  <option value={code}>{name ? `${name} (${code})` : code}</option>
+                {/each}
+              </select>
+            {:else}
+              <input id="ns-sender" type="text" bind:value={company} disabled={readOnly} class="w-full text-xs" />
+            {/if}
+          </div>
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="mb-1 block font-medium" for="ns-num">Shipment #</label>
+              <input id="ns-num" type="number" min="1" bind:value={consignmentNumber} disabled={readOnly} class="w-full font-mono text-xs" />
+            </div>
+            <div>
+              <label class="mb-1 block font-medium" for="ns-iso">Destination (ISO2)</label>
+              <input id="ns-iso" type="text" maxlength={2} bind:value={destCountry} disabled={readOnly} class="w-full font-mono text-xs uppercase" />
+              {#if destCountry.trim().length === 2}
+                <div class="mt-0.5 text-[10px]" style="color: var(--text-muted);">{formatCountry(destCountry)}</div>
+              {/if}
+            </div>
+          </div>
+          <div class="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onclick={() => (newShipmentOpen = false)}
+              class="rounded-md border px-3 py-1.5 text-xs font-semibold"
+              style="border-color: var(--border-color); background: var(--bg-card);"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={readOnly || creatingShipment}
+              onclick={() => void createConsignment()}
+              class="rounded-md px-3.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              style="background: var(--accent-strong);"
+            >
+              {creatingShipment ? 'Creating…' : 'Create Shipment'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  {/if}
 
   {#if error}
     <div class="rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">
@@ -1699,33 +1863,128 @@
         {/if}
       </div>
 
-      {#if activePacking.length > 0}
+      {#if activePacking.length > 0 || !isShipmentFinalized}
         <div>
           <div class="mb-2 flex items-center justify-between gap-2">
             <h3 class="text-xs font-bold uppercase" style="color: var(--text-muted);">
               Handling Units ({activePackingCount})
             </h3>
-            {#if activePackingTotalKg > 0}
-              <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">
-                Total {formatNumber(activePackingTotalKg, 3)} kg
-              </span>
-            {/if}
+            <div class="flex items-center gap-2">
+              {#if activePackingTotalKg > 0}
+                <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">
+                  Total {formatNumber(activePackingTotalKg, 3)} kg
+                </span>
+              {/if}
+              {#if !isShipmentFinalized}
+                <button
+                  type="button"
+                  onclick={openAddBoxEditor}
+                  class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10.5px] font-semibold"
+                  style="border-color: var(--border-color); background: var(--bg-card); color: var(--accent);"
+                >
+                  <Plus class="h-3 w-3" />
+                  <span>Add Box</span>
+                </button>
+              {/if}
+            </div>
           </div>
+
+          {#if addBoxOpen}
+            <div class="mb-2.5 space-y-2 rounded-lg border p-3 text-[11px]" style="border-color: var(--border-color); background: var(--bg-card);">
+              {#if readOnly}
+                <div class="rounded px-2 py-1 text-[10.5px]" style="background: var(--status-warn-bg); color: var(--status-warn-fg);">
+                  Read-only mode active — preview packaging presets below; saving is disabled until cutover.
+                </div>
+              {/if}
+              {#if boxError}
+                <div class="rounded px-2 py-1 text-[10.5px]" style="background: var(--status-err-bg); color: var(--status-err-fg);">
+                  {boxError}
+                </div>
+              {/if}
+              <div class="grid grid-cols-2 gap-2">
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-type">Packaging Type</label>
+                  {#if packingCatalog.length > 0}
+                    <select
+                      id="bx-type"
+                      value={boxType}
+                      onchange={(e) => applyCatalogPreset((e.currentTarget as HTMLSelectElement).value)}
+                      class="w-full text-xs"
+                    >
+                      {#each packingCatalog as preset (preset.package_type)}
+                        <option value={preset.package_type}>{preset.package_type}</option>
+                      {/each}
+                    </select>
+                  {:else}
+                    <input id="bx-type" type="text" bind:value={boxType} class="w-full text-xs" />
+                  {/if}
+                </div>
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-lbl">Label</label>
+                  <input id="bx-lbl" type="text" bind:value={boxLabel} class="w-full text-xs" />
+                </div>
+              </div>
+              <div class="grid grid-cols-5 gap-2">
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-gross">Gross (kg)</label>
+                  <input id="bx-gross" type="text" bind:value={boxGrossKg} class="w-full font-mono text-xs" />
+                </div>
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-tare">Tare (kg)</label>
+                  <input id="bx-tare" type="text" bind:value={boxTareKg} class="w-full font-mono text-xs" />
+                </div>
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-l">L (mm)</label>
+                  <input id="bx-l" type="text" bind:value={boxLengthMM} class="w-full font-mono text-xs" />
+                </div>
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-w">W (mm)</label>
+                  <input id="bx-w" type="text" bind:value={boxWidthMM} class="w-full font-mono text-xs" />
+                </div>
+                <div>
+                  <label class="mb-0.5 block text-[10px]" style="color: var(--text-muted);" for="bx-h">H (mm)</label>
+                  <input id="bx-h" type="text" bind:value={boxHeightMM} class="w-full font-mono text-xs" />
+                </div>
+              </div>
+              <div class="flex items-center justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  onclick={() => (addBoxOpen = false)}
+                  class="rounded border px-2.5 py-1 text-[11px] font-semibold"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={readOnly || addingBox}
+                  onclick={() => void submitNewBox()}
+                  class="rounded px-2.5 py-1 text-[11px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                  style="background: var(--accent-strong);"
+                >
+                  {addingBox ? 'Saving…' : 'Save Box'}
+                </button>
+              </div>
+            </div>
+          {/if}
+
           <PackingTree nodes={activePacking} {onNavigate} />
         </div>
       {/if}
 
-      <ShipmentDispatchPanel
-        consignmentId={activeConsignment.id}
-        isFinalized={isShipmentFinalized}
-        {readOnly}
-        recipientName={activeCustomer?.name}
-        street={activeCustomer?.street}
-        zip={activeCustomer?.zip}
-        city={activeCustomer?.city}
-        country={activeCustomer?.country || activeConsignment.destination_country}
-        {onNavigate}
-      />
+      {#key ratesRefreshNonce}
+        <ShipmentDispatchPanel
+          consignmentId={activeConsignment.id}
+          isFinalized={isShipmentFinalized}
+          {readOnly}
+          recipientName={activeCustomer?.name}
+          street={activeCustomer?.street}
+          zip={activeCustomer?.zip}
+          city={activeCustomer?.city}
+          country={activeCustomer?.country || activeConsignment.destination_country}
+          {onNavigate}
+        />
+      {/key}
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Status Transitions</h3>

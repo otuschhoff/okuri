@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ExternalLink, RefreshCw } from '@lucide/svelte';
+  import { AlertTriangle, ExternalLink, RefreshCw } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta } from '../lib/api';
   import { formatCompany, formatCountry, formatDateTime, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -272,8 +272,36 @@
     stats: { totalRows: items.length }
   });
 
+  interface TrackingException {
+    tracking_id: string;
+    carrier: string;
+    consignment_id: number;
+    consignment_number: number;
+    recipient_name?: string;
+    destination_country?: string;
+    category: string;
+    severity: string;
+    days_since_last_scan: number;
+    detail: string;
+  }
+
+  let exceptions = $state<TrackingException[]>([]);
+  let showExceptionsOnly = $state(false);
+
+  async function loadExceptions(): Promise<void> {
+    try {
+      const resp = await apiRequest<{ items: TrackingException[] }>(
+        withVisibilityQuery('/api/tracking-ids/exceptions?limit=50')
+      );
+      exceptions = resp?.items ?? [];
+    } catch {
+      exceptions = [];
+    }
+  }
+
   onMount(() => {
     void load(true);
+    void loadExceptions();
   });
 </script>
 
@@ -283,7 +311,90 @@
       <h1 class="text-xl font-bold">{t('trackingIds.title')}</h1>
       <p class="text-xs" style="color: var(--text-muted);">{t('trackingIds.subtitle')}</p>
     </div>
+    <button
+      type="button"
+      onclick={() => (showExceptionsOnly = !showExceptionsOnly)}
+      class="inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-semibold transition-colors"
+      style={showExceptionsOnly
+        ? 'border-color: var(--status-warn-fg); background: var(--status-warn-bg); color: var(--status-warn-fg);'
+        : exceptions.length > 0
+          ? 'border-color: var(--status-warn-fg); background: var(--bg-card); color: var(--status-warn-fg);'
+          : 'border-color: var(--border-color); background: var(--bg-card); color: var(--text-muted);'}
+    >
+      <AlertTriangle class="h-3.5 w-3.5" />
+      <span>Exceptions ({exceptions.length})</span>
+    </button>
   </div>
+
+  {#if showExceptionsOnly}
+    <div class="shrink-0 rounded-xl border p-3 text-xs" style="border-color: var(--status-warn-fg); background: var(--bg-card);">
+      {#if exceptions.length === 0}
+        <p style="color: var(--text-muted);">No active carrier exceptions or stalled shipments detected.</p>
+      {:else}
+        <div class="overflow-x-auto">
+          <table class="w-full border-collapse text-[11px]">
+            <tbody class="divide-y" style="border-color: var(--border-color);">
+              {#each exceptions as ex (ex.tracking_id)}
+                <tr style="border-color: var(--border-color);">
+                  <td class="whitespace-nowrap py-1.5 pr-2">
+                    <StatusBadge
+                      label={ex.category === 'customs_hold'
+                        ? 'Customs Hold'
+                        : ex.category === 'returned'
+                          ? 'Returned'
+                          : ex.category === 'stalled'
+                            ? `Stalled (${ex.days_since_last_scan}d)`
+                            : 'Exception'}
+                      tone={ex.severity === 'critical' ? 'err' : 'warn'}
+                    />
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5">
+                    <CarrierBadge carrier={ex.carrier} compact />
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 font-mono font-semibold">
+                    <button
+                      type="button"
+                      onclick={() => {
+                        onSelectId?.(ex.tracking_id);
+                        const match = items.find((i) => i.tracking_id.toLowerCase() === ex.tracking_id.toLowerCase());
+                        if (match) selected = match;
+                      }}
+                      class="underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      {ex.tracking_id}
+                    </button>
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 font-mono">
+                    {#if ex.consignment_id}
+                      <a
+                        href={`/shipments/${ex.consignment_id}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                            e.preventDefault();
+                            onNavigate('consignments', String(ex.consignment_id));
+                          }
+                        }}
+                        class="underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        #{ex.consignment_number}
+                      </a>
+                    {:else}
+                      —
+                    {/if}
+                  </td>
+                  <td class="w-full max-w-0 truncate px-2 py-1.5" style="color: var(--text-muted);" title={ex.detail}>
+                    {ex.detail}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
+    </div>
+  {/if}
 
   {#if error}
     <div class="shrink-0 rounded-lg px-3 py-2 text-xs" style="background: var(--status-err-bg); color: var(--status-err-fg);">

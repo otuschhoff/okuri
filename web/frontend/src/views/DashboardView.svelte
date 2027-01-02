@@ -1,13 +1,48 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { AlertTriangle, CheckCircle2 } from '@lucide/svelte';
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import { formatCountry, formatState } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
+  import CarrierBadge from '../lib/components/CarrierBadge.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import PieChart from '../lib/components/PieChart.svelte';
   import StackedTimelineChart, { type TimelinePoint } from '../lib/components/StackedTimelineChart.svelte';
   import MultiFilterPicker from '../lib/components/MultiFilterPicker.svelte';
+
+  interface Props {
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
+  }
+
+  let { onNavigate }: Props = $props();
+
+  interface TrackingException {
+    tracking_id: string;
+    carrier: string;
+    consignment_id: number;
+    consignment_number: number;
+    recipient_id?: number;
+    recipient_name?: string;
+    destination_country?: string;
+    category: string;
+    severity: string;
+    latest_status: string;
+    days_since_last_scan: number;
+    detail: string;
+  }
+
+  interface TrackingExceptionsResp {
+    items: TrackingException[];
+    counts: {
+      total: number;
+      customs_hold: number;
+      delivery_exception: number;
+      returned: number;
+      stalled: number;
+    };
+  }
 
   type ChartMode = 'bars' | 'pie';
   type CardKey = 'state' | 'company' | 'country';
@@ -31,6 +66,7 @@
   let tlCountries = $state<string[]>([]);
   let tlStates = $state<string[]>([]);
   let carrierEvents = $state<CarrierEvent[]>([]);
+  let exceptionsResp = $state<TrackingExceptionsResp | null>(null);
   let sseMessages = $state<string[]>([]);
   let cardModes = $state<Record<CardKey, ChartMode>>({
     state: 'pie',
@@ -70,12 +106,14 @@
     loading = true;
     error = '';
     try {
-      const [sResp, evResp] = await Promise.all([
+      const [sResp, evResp, excResp] = await Promise.all([
         apiRequest<DashboardStats>(withVisibilityQuery('/api/dashboard/stats')),
-        apiRequest<CarrierEvent[]>('/api/carrier/events?limit=20')
+        apiRequest<CarrierEvent[]>('/api/carrier/events?limit=20'),
+        apiRequest<TrackingExceptionsResp>(withVisibilityQuery('/api/tracking-ids/exceptions?limit=10')).catch(() => null)
       ]);
       stats = sResp;
       carrierEvents = evResp ?? [];
+      exceptionsResp = excResp;
       await loadTimeline();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load dashboard';
@@ -166,6 +204,112 @@
       </div>
     {/each}
   </div>
+
+  {#if exceptionsResp}
+    {#if exceptionsResp.items.length === 0}
+      <div
+        class="flex items-center justify-between gap-2 rounded-xl border px-4 py-2.5 text-xs"
+        style="background: var(--status-ok-bg); color: var(--status-ok-fg); border-color: var(--status-ok-fg);"
+      >
+        <span class="inline-flex items-center gap-2 font-medium">
+          <CheckCircle2 class="h-4 w-4 shrink-0" />
+          <span>All active parcels progressing normally — 0 carrier exceptions or stalled shipments.</span>
+        </span>
+      </div>
+    {:else}
+      <section
+        class="rounded-xl border p-4 text-xs"
+        style="background: var(--bg-main); border-color: var(--status-warn-fg);"
+      >
+        <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <AlertTriangle class="h-4 w-4" style="color: var(--status-warn-fg);" />
+            <h2 class="text-sm font-bold">
+              Attention Needed — Carrier Exceptions ({exceptionsResp.counts.total})
+            </h2>
+          </div>
+          <a
+            href="/tracking-ids"
+            onclick={(e) => {
+              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                e.preventDefault();
+                onNavigate('tracking-ids');
+              }
+            }}
+            class="text-xs font-semibold underline-offset-2 hover:underline"
+            style="color: var(--accent);"
+          >
+            Inspect in Tracking IDs →
+          </a>
+        </div>
+        <div class="overflow-x-auto rounded-lg border" style="border-color: var(--border-color); background: var(--bg-card);">
+          <table class="w-full border-collapse text-[11px]">
+            <tbody class="divide-y" style="border-color: var(--border-color);">
+              {#each exceptionsResp.items as ex (ex.tracking_id)}
+                <tr style="border-color: var(--border-color);">
+                  <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2">
+                    <StatusBadge
+                      label={ex.category === 'customs_hold'
+                        ? 'Customs Hold'
+                        : ex.category === 'returned'
+                          ? 'Returned'
+                          : ex.category === 'stalled'
+                            ? `Stalled (${ex.days_since_last_scan}d)`
+                            : 'Exception'}
+                      tone={ex.severity === 'critical' ? 'err' : 'warn'}
+                    />
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5">
+                    <CarrierBadge carrier={ex.carrier} compact />
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 font-mono font-semibold">
+                    <a
+                      href={`/tracking-ids/${encodeURIComponent(ex.tracking_id)}`}
+                      onclick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                          e.preventDefault();
+                          onNavigate('tracking-ids', ex.tracking_id);
+                        }
+                      }}
+                      class="underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      {ex.tracking_id}
+                    </a>
+                  </td>
+                  <td class="whitespace-nowrap px-2 py-1.5 font-mono">
+                    {#if ex.consignment_id}
+                      <a
+                        href={`/shipments/${ex.consignment_id}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                            e.preventDefault();
+                            onNavigate('consignments', String(ex.consignment_id));
+                          }
+                        }}
+                        class="underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        #{ex.consignment_number}
+                      </a>
+                    {:else}
+                      —
+                    {/if}
+                  </td>
+                  <td class="w-full max-w-0 truncate px-2 py-1.5" style="color: var(--text-muted);" title={ex.detail}>
+                    {ex.detail}
+                  </td>
+                  <td class="whitespace-nowrap py-1.5 pl-2 pr-2.5 text-right font-mono text-[10px]" style="color: var(--text-muted);">
+                    {ex.recipient_name || ex.destination_country || '—'}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    {/if}
+  {/if}
 
   {#if stats}
     <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">

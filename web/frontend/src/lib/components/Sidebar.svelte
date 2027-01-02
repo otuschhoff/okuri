@@ -24,7 +24,8 @@
     Monitor,
     LogOut,
     Search,
-    Settings
+    Settings,
+    CircleHelp
   } from '@lucide/svelte';
 
   export type NavTab =
@@ -52,6 +53,7 @@
     onSelect: (tab: NavTab) => void;
     onToggleTheme: () => void;
     onOpenPalette: () => void;
+    onOpenHelp: () => void;
     onLogout: () => void;
   }
 
@@ -62,6 +64,7 @@
     onSelect,
     onToggleTheme,
     onOpenPalette,
+    onOpenHelp,
     onLogout
   }: Props = $props();
 
@@ -223,6 +226,16 @@
         {:else}
           <Monitor size={13} /> {t('theme.system')}
         {/if}
+      </button>
+      <button
+        type="button"
+        onclick={onOpenHelp}
+        class="flex items-center justify-center rounded-md border px-2 py-1.5 text-xs"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        title="Help & Operator Guides"
+        aria-label="Help & Operator Guides"
+      >
+        <CircleHelp size={13} />
       </button>
       <button
         type="button"
