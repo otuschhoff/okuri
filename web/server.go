@@ -535,6 +535,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 			"legacy_ready": legacyReady,
 		},
 		"keytab_rotation": s.keytabRotationSummary(),
+		"einvoice":        s.einvoiceSummary(),
 	})
 }
 

@@ -335,8 +335,8 @@
     }
   }
 
-  const SELF_PRODUCED_PDFS: { key: string; label: string }[] = [
-    { key: 'commercial_invoice', label: 'Commercial Invoice.pdf' },
+  const SELF_PRODUCED_PDFS: { key: string; label: string; subtitle?: string }[] = [
+    { key: 'commercial_invoice', label: 'Commercial Invoice.pdf', subtitle: 'ZUGFeRD PDF/A-3' },
     { key: 'delivery_note', label: 'Delivery Note.pdf' },
     { key: 'packing_list', label: 'Packing List.pdf' },
     { key: 'consignment_manifest', label: 'Shipment Manifest.pdf' }
@@ -384,11 +384,11 @@
           key: `gen-${def.key}`,
           name: def.label,
           href: `/api/consignments/${cid}/pdf/${def.key}`,
-          sourceLabel: 'okuri · Stored',
+          sourceLabel: def.subtitle ? `okuri · ${def.subtitle} · Stored` : 'okuri · Stored',
           sourceTone: 'ok',
           sizeText: formatBytes(stored.size_bytes),
           timeText: formatDateTime(stored.created_at),
-          tooltip: `Stored PDF · ${stored.file_name} · sha256:${stored.sha256}`,
+          tooltip: `Stored PDF${def.subtitle ? ` (${def.subtitle})` : ''} · ${stored.file_name} · sha256:${stored.sha256}`,
           regenerableDocType: def.key
         });
       } else {
@@ -396,17 +396,43 @@
           key: `gen-${def.key}`,
           name: def.label,
           href: `/api/consignments/${cid}/pdf/${def.key}`,
-          sourceLabel: isShipmentFinalized ? 'okuri · Generate' : 'okuri · Dynamic',
+          sourceLabel: def.subtitle
+            ? `okuri · ${def.subtitle}`
+            : isShipmentFinalized
+              ? 'okuri · Generate'
+              : 'okuri · Dynamic',
           sourceTone: isShipmentFinalized ? 'neutral' : 'warn',
           sizeText: '—',
           timeText: isShipmentFinalized ? 'on first open' : 'live preview',
           tooltip: isShipmentFinalized
-            ? 'Not generated yet — opening will render once and store permanently'
-            : 'Draft shipment — rendered dynamically on the fly until dispatched',
+            ? `Not generated yet — opening will render${def.subtitle ? ` ${def.subtitle}` : ''} once and store permanently`
+            : `Draft shipment — rendered dynamically${def.subtitle ? ` (${def.subtitle})` : ''} until dispatched`,
           regenerableDocType: def.key
         });
       }
     }
+
+    // 1b. Standalone structured ZUGFeRD / Factur-X & XRechnung CII XML e-invoices
+    rows.push({
+      key: 'einvoice-xml',
+      name: 'E-Invoice (factur-x.xml)',
+      href: `/api/consignments/${cid}/einvoice.xml`,
+      sourceLabel: 'ZUGFeRD · EN 16931',
+      sourceTone: 'ok',
+      sizeText: 'XML',
+      timeText: 'on demand',
+      tooltip: 'Download structured Factur-X / ZUGFeRD EN 16931 CrossIndustryInvoice XML'
+    });
+    rows.push({
+      key: 'einvoice-xrechnung',
+      name: 'E-Invoice (xrechnung.xml)',
+      href: `/api/consignments/${cid}/einvoice.xml?profile=XRECHNUNG`,
+      sourceLabel: 'XRechnung · 3.0',
+      sourceTone: 'neutral',
+      sizeText: 'XML',
+      timeText: 'on demand',
+      tooltip: 'Download structured XRechnung 3.0 CrossIndustryInvoice XML'
+    });
 
     // 2. Legacy archive files (dFile from tEx)
     for (const f of activeFiles) {

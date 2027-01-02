@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/zugferd-go"
+
 	"github.com/otuschhoff/okuri/audit"
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/domain"
@@ -31,6 +33,8 @@ func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
 	mux.Handle("POST /api/consignments/{id}/items", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateDocumentItem)))
 	mux.Handle("GET /api/consignments/{id}/pdf/{docType}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleConsignmentPDF)))
 	mux.Handle("POST /api/consignments/{id}/pdf/{docType}/regenerate", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleRegenerateConsignmentPDF)))
+	mux.Handle("GET /api/consignments/{id}/einvoice.xml", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleConsignmentEInvoiceXML)))
+	mux.Handle("GET /api/consignments/{id}/einvoice/validate", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleValidateConsignmentEInvoice)))
 	mux.Handle("GET /api/items/{guid}/serials", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListSerials)))
 	mux.Handle("POST /api/items/{guid}/serials/bulk", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleBulkAddSerials)))
 	mux.Handle("GET /api/packing/{ownerGUID}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPacking)))
@@ -606,21 +610,22 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 
 	downloadName := consignmentPDFDownloadName(c, docType)
 	blobDocType := "generated_" + string(docType)
-	shouldFreeze := isFinalizedShipmentState(s.resolveConsignmentEffectiveState(r.Context(), c)) || regenerate
+	profileOverride := strings.TrimSpace(r.URL.Query().Get("profile"))
+	shouldFreeze := profileOverride == "" && (isFinalizedShipmentState(s.resolveConsignmentEffectiveState(r.Context(), c)) || regenerate)
 
 	if !regenerate && shouldFreeze && s.tryServeStoredConsignmentPDF(w, r, c, blobDocType, downloadName) {
 		return
 	}
 
-	payload, err := s.buildConsignmentPDFPayload(r.Context(), c, docType)
+	pdfBytes, einvoiceProfile, err := s.renderConsignmentDocumentPDF(r.Context(), c, docType, profileOverride)
 	if err != nil {
 		writeDomainError(w, err)
 		return
 	}
-	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(r.Context(), docType, payload)
-	if err != nil {
-		writeDomainError(w, err)
-		return
+	if einvoiceProfile != "" {
+		w.Header().Set("X-EInvoice-Format", "ZUGFeRD")
+		w.Header().Set("X-EInvoice-Profile", string(einvoiceProfile))
+		w.Header().Set("X-EInvoice-XML", zugferd.DefaultAttachmentFileName(einvoiceProfile))
 	}
 
 	sourceLabel := "dynamic"
@@ -653,12 +658,7 @@ func (s *Server) handleRegenerateConsignmentPDF(w http.ResponseWriter, r *http.R
 		writeDomainError(w, err)
 		return
 	}
-	payload, err := s.buildConsignmentPDFPayload(r.Context(), c, docType)
-	if err != nil {
-		writeDomainError(w, err)
-		return
-	}
-	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(r.Context(), docType, payload)
+	pdfBytes, _, err := s.renderConsignmentDocumentPDF(r.Context(), c, docType, "")
 	if err != nil {
 		writeDomainError(w, err)
 		return

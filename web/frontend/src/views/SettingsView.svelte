@@ -43,6 +43,16 @@
     additional_spns?: string[];
   }
 
+  interface EInvoiceStatus {
+    enabled: boolean;
+    profile: string;
+    guideline_id?: string;
+    attachment_filename?: string;
+    default_currency?: string;
+    default_vat_rate?: number;
+    default_payment_days?: number;
+  }
+
   interface SettingsResponse {
     read_only: boolean;
     storage_mode: string;
@@ -54,6 +64,7 @@
       legacy_ready?: boolean;
     };
     keytab_rotation?: KeytabRotationStatus;
+    einvoice?: EInvoiceStatus;
     allowed_hosts?: string[];
     allowed_cidrs?: string[];
     dev_mode?: boolean;
@@ -78,6 +89,7 @@
   let nativeReady = $state(false);
   let legacyReady = $state(false);
   let keytabRotation = $state<KeytabRotationStatus | null>(null);
+  let einvoice = $state<EInvoiceStatus | null>(null);
   let allowedHosts = $state<string[]>([]);
   let allowedCIDRs = $state<string[]>([]);
   let devMode = $state(false);
@@ -109,6 +121,7 @@
     nativeReady = Boolean(resp.carrier_providers?.native_ready);
     legacyReady = Boolean(resp.carrier_providers?.legacy_ready);
     keytabRotation = resp.keytab_rotation ?? null;
+    einvoice = resp.einvoice ?? null;
     allowedHosts = resp.allowed_hosts ?? [];
     allowedCIDRs = resp.allowed_cidrs ?? [];
     devMode = Boolean(resp.dev_mode);
@@ -331,6 +344,31 @@
       </div>
     </div>
   </section>
+
+  {#if einvoice}
+    <section class="okuri-surface rounded-xl p-5">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold">E-Invoicing (ZUGFeRD / Factur-X)</h2>
+            <StatusBadge
+              label={einvoice.enabled ? `PDF/A-3 · ${einvoice.profile}` : 'Disabled'}
+              tone={einvoice.enabled ? 'ok' : 'neutral'}
+            />
+          </div>
+          <p class="text-xs" style="color: var(--text-muted);">
+            Commercial Invoice PDFs embed structured CrossIndustryInvoice XML (<code>{einvoice.attachment_filename || 'factur-x.xml'}</code>) inside ISO 19005-3 PDF/A-3 documents.
+          </p>
+          <div class="flex flex-wrap gap-x-4 gap-y-1 pt-1 font-mono text-[11px]" style="color: var(--text-muted);">
+            <span>Profile: <strong style="color: var(--text-main);">{einvoice.profile}</strong></span>
+            <span>Currency: <strong style="color: var(--text-main);">{einvoice.default_currency || 'EUR'}</strong></span>
+            <span>Domestic VAT: <strong style="color: var(--text-main);">{einvoice.default_vat_rate ?? 19}%</strong></span>
+            <span>Terms: <strong style="color: var(--text-main);">{einvoice.default_payment_days ?? 30}d</strong></span>
+          </div>
+        </div>
+      </div>
+    </section>
+  {/if}
 
   <section class="okuri-surface rounded-xl p-5">
     <div class="flex flex-wrap items-center justify-between gap-4">

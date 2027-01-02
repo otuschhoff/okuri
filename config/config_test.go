@@ -414,3 +414,67 @@ auth:
 		t.Fatalf("expected ErrInvalidConfig when domain missing, got %v", err)
 	}
 }
+
+func TestInvoicingConfigValidationAndCompanyOverlay(t *testing.T) {
+	t.Parallel()
+
+	yamlCfg := `
+storage:
+  mode: sqlite
+  sqlite:
+    path: /tmp/okuri.db
+auth:
+  spnego:
+    enabled: true
+    keytab_path: /etc/http.keytab
+    service_principal: HTTP/okuri@EXAMPLE
+invoicing:
+  profile: "EN 16931"
+  default_currency: "EUR"
+  default_vat_rate_percent: 19
+  default_payment_days: 30
+  seller:
+    name: "Default Logistics GmbH"
+    city: "Langen"
+    postcode: "63225"
+    country_code: "DE"
+    vat_id: "DE123456789"
+  sellers_by_company:
+    "002":
+      name: "Branch Munich GmbH"
+      city: "Munich"
+`
+	cfg, err := config.ParseYAML([]byte(yamlCfg))
+	if err != nil {
+		t.Fatalf("ParseYAML valid invoicing config: %v", err)
+	}
+	if !cfg.Invoicing.IsZUGFeRDEnabled() {
+		t.Fatal("expected ZUGFeRD enabled by default")
+	}
+	if cfg.Invoicing.EffectiveProfile() != "EN 16931" || cfg.Invoicing.EffectiveCurrency() != "EUR" || cfg.Invoicing.EffectiveVATRatePercent() != 19.0 {
+		t.Fatalf("unexpected effective invoicing defaults: %+v", cfg.Invoicing)
+	}
+	s2 := cfg.Invoicing.SellerForCompany("002")
+	if s2.Name != "Branch Munich GmbH" || s2.City != "Munich" || s2.VATID != "DE123456789" {
+		t.Fatalf("unexpected SellerForCompany(002) overlay: %+v", s2)
+	}
+
+	for _, bad := range []struct {
+		name  string
+		extra string
+	}{
+		{"invalid profile", "invoicing:\n  profile: \"BOGUS\"\n"},
+		{"invalid currency", "invoicing:\n  default_currency: \"EURO\"\n"},
+		{"negative vat", "invoicing:\n  default_vat_rate_percent: -1\n"},
+		{"vat > 100", "invoicing:\n  default_vat_rate_percent: 150\n"},
+		{"negative payment days", "invoicing:\n  default_payment_days: -5\n"},
+	} {
+		t.Run(bad.name, func(t *testing.T) {
+			t.Parallel()
+			base := "storage:\n  mode: sqlite\n  sqlite:\n    path: /tmp/okuri.db\nauth:\n  spnego:\n    enabled: true\n    keytab_path: /etc/http.keytab\n    service_principal: HTTP/okuri@EXAMPLE\n" + bad.extra
+			if _, pErr := config.ParseYAML([]byte(base)); !errors.Is(pErr, config.ErrInvalidConfig) {
+				t.Fatalf("ParseYAML(%s) = %v, want ErrInvalidConfig", bad.name, pErr)
+			}
+		})
+	}
+}

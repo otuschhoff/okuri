@@ -55,6 +55,24 @@ func (s *MasterDataStore) ListCompanyNames(ctx context.Context) (map[string]stri
 	return out, nil
 }
 
+// ResolveCompanyAddress returns the bAddress record linked to companyCode via bCompany.xidAddress.
+// Returns an empty Address with nil error when bCompany is absent or has no address for companyCode.
+func (s *MasterDataStore) ResolveCompanyAddress(ctx context.Context, companyCode string) (domain.Address, error) {
+	code := strings.TrimSpace(companyCode)
+	if code == "" {
+		return domain.Address{}, nil
+	}
+	d := s.h.Dialect()
+	query := `SELECT a.idAddress, a.xidAddress, a.xidOwner, a.sType, a.nOrder, a.sCompany, a.sOwnerId,
+		a.sFirstName, a.sName1, a.sName2, a.sName3, a.sStreet1, a.sStreet2, a.sHouseNumber, a.sZip, a.sCity,
+		a.xsInsertUser, a.xdInsertTime, a.xbChanged, a.xsChangeUser, a.xdChangeTime, a.xRowVersion
+		FROM bCompany c
+		JOIN bAddress a ON c.xidAddress = a.xidAddress
+		WHERE c.sCompany = ` + d.Placeholder(1)
+	addr, _ := s.queryFirstAddress(ctx, query, code)
+	return addr, nil
+}
+
 // TableRowCount describes a populated database table and its approximate/exact row count.
 type TableRowCount struct {
 	TableName string `json:"table_name"`

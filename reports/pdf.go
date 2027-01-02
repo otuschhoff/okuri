@@ -4,17 +4,23 @@
 package reports
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path"
 	"strings"
 	"time"
 
 	"github.com/otuschhoff/csspdf"
+	"golang.org/x/image/font/gofont/gobold"
+	"golang.org/x/image/font/gofont/gobolditalic"
+	"golang.org/x/image/font/gofont/goitalic"
+	"golang.org/x/image/font/gofont/goregular"
 
 	"github.com/otuschhoff/okuri/domain"
 )
@@ -47,6 +53,15 @@ const (
 	keyDescription        = "Description"
 	keyPart               = "Part"
 	keyQuantity           = "Quantity"
+	keyQuantityUnit       = "QuantityUnit"
+
+	fontFamilyGoSans     = "GoSans"
+	fontFamilyHelvetica  = "Helvetica"
+	fontFileGoRegular    = "GoSans-Regular.ttf"
+	fontFileGoBold       = "GoSans-Bold.ttf"
+	fontFileGoItalic     = "GoSans-Italic.ttf"
+	fontFileGoBoldItalic = "GoSans-BoldItalic.ttf"
+	unitCodeSet          = "SET"
 )
 
 //go:embed templates/*.html templates/*.css templates/*.json
@@ -95,9 +110,10 @@ type PDFRendererOptions struct {
 // PDFRenderer renders A4 shipping PDFs in pure Go using [csspdf], loading embedded
 // templates by default with optional [os.Root]-confined overrides from OverrideDir.
 type PDFRenderer struct {
-	overrideDir string
-	locale      string
-	now         func() time.Time
+	overrideDir      string
+	locale           string
+	now              func() time.Time
+	zugferdPackagers zugferdPackagerCache
 }
 
 // NewPDFRenderer constructs a [PDFRenderer].
@@ -147,6 +163,48 @@ func (r *PDFRenderer) RenderBytes(ctx context.Context, docType DocumentType, sou
 	return pdfBytes, nil
 }
 
+type embeddedFontResolver struct{}
+
+func (embeddedFontResolver) ReadFile(_ context.Context, name string, maxBytes int64) ([]byte, error) {
+	var data []byte
+	switch name {
+	case fontFileGoRegular:
+		data = goregular.TTF
+	case fontFileGoBold:
+		data = gobold.TTF
+	case fontFileGoItalic:
+		data = goitalic.TTF
+	case fontFileGoBoldItalic:
+		data = gobolditalic.TTF
+	default:
+		return nil, fs.ErrNotExist
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("embedded font %q exceeds limit %d", name, maxBytes)
+	}
+	// Clone the package-global TTF slice: gofpdf mutates font buffer checksum bytes in-place during subsetting.
+	return bytes.Clone(data), nil
+}
+
+func (embeddedFontResolver) ReadDir(_ context.Context, _ string) ([]fs.DirEntry, error) {
+	return nil, fs.ErrNotExist
+}
+
+func defaultEmbeddedFontRegistrations() []csspdf.FontRegistration {
+	return []csspdf.FontRegistration{
+		{Family: fontFamilyGoSans, Style: "", Sources: []string{fontFileGoRegular}},
+		{Family: fontFamilyGoSans, Style: "B", Sources: []string{fontFileGoBold}},
+		{Family: fontFamilyGoSans, Style: "I", Sources: []string{fontFileGoItalic}},
+		{Family: fontFamilyGoSans, Style: "BI", Sources: []string{fontFileGoBoldItalic}},
+		// Override csspdf's default Helvetica face with embedded TrueType so all tables/text
+		// emit ISO 19005-3 PDF/A-3 compliant embedded Type0 fonts (zero unembedded Type1 fonts).
+		{Family: fontFamilyHelvetica, Style: "", Sources: []string{fontFileGoRegular}},
+		{Family: fontFamilyHelvetica, Style: "B", Sources: []string{fontFileGoBold}},
+		{Family: fontFamilyHelvetica, Style: "I", Sources: []string{fontFileGoItalic}},
+		{Family: fontFamilyHelvetica, Style: "BI", Sources: []string{fontFileGoBoldItalic}},
+	}
+}
+
 func (r *PDFRenderer) buildInput(docType DocumentType, sourceData map[string]any) (csspdf.RenderInput, error) {
 	htmlFile, err := docType.templateFile()
 	if err != nil {
@@ -175,9 +233,11 @@ func (r *PDFRenderer) buildInput(docType DocumentType, sourceData map[string]any
 			Flow:       flow,
 			SourceData: sourceData,
 		},
-		PageFormat:    "A4",
-		DefaultLocale: r.locale,
-		Now:           r.now,
+		PageFormat:        "A4",
+		DefaultLocale:     r.locale,
+		Now:               r.now,
+		ResourceResolver:  embeddedFontResolver{},
+		FontRegistrations: defaultEmbeddedFontRegistrations(),
 	}, nil
 }
 
@@ -213,12 +273,12 @@ func BuildDeliveryNotePayload(
 			snCodes = append(snCodes, sn.SerialNumber)
 		}
 		rows = append(rows, map[string]any{
-			"ItemNumber":   formatCleanDecimal(it.ItemNumber),
-			"Part":         it.Part,
-			keyDescription: it.Description1,
-			"Quantity":     formatCleanDecimal(it.Quantity),
-			"QuantityUnit": formatUnitEN(it.QuantityUnit),
-			"Serials":      strings.Join(snCodes, ", "),
+			"ItemNumber":    formatCleanDecimal(it.ItemNumber),
+			"Part":          it.Part,
+			keyDescription:  it.Description1,
+			"Quantity":      formatCleanDecimal(it.Quantity),
+			keyQuantityUnit: formatUnitEN(it.QuantityUnit),
+			"Serials":       strings.Join(snCodes, ", "),
 		})
 	}
 	return map[string]any{
@@ -272,17 +332,17 @@ func BuildPackingListPayload(
 			code = n.Part
 		}
 		rows = append(rows, map[string]any{
-			"Level":        n.Level,
-			"Numeration":   n.Numeration,
-			"PackingCode":  code,
-			"IsPart":       n.IsPart,
-			keyPart:        n.Part,
-			keyQuantity:    formatCleanDecimal(n.Quantity),
-			"QuantityUnit": n.QuantityUnit,
-			keyDescription: n.Description,
-			"Count":        n.Count,
-			"GrossWeight":  formatCleanDecimal(n.GrossWeight),
-			"Tracking":     strings.Join(trackParts, ", "),
+			"Level":         n.Level,
+			"Numeration":    n.Numeration,
+			"PackingCode":   code,
+			"IsPart":        n.IsPart,
+			keyPart:         n.Part,
+			keyQuantity:     formatCleanDecimal(n.Quantity),
+			keyQuantityUnit: n.QuantityUnit,
+			keyDescription:  n.Description,
+			"Count":         n.Count,
+			"GrossWeight":   formatCleanDecimal(n.GrossWeight),
+			"Tracking":      strings.Join(trackParts, ", "),
 		})
 	}
 	return map[string]any{
@@ -298,12 +358,15 @@ func BuildPackingListPayload(
 
 // InvoiceLine represents a priced line item for [DocCommercialInvoice].
 type InvoiceLine struct {
-	ItemNumber    domain.Decimal
-	Part          string
-	Description   string
-	CommodityCode string
-	Quantity      domain.Decimal
-	UnitPrice     domain.Decimal
+	ItemNumber        domain.Decimal
+	Part              string
+	Description       string
+	CommodityCode     string
+	Quantity          domain.Decimal
+	QuantityUnit      string
+	UnitCode          string
+	UnitPrice         domain.Decimal
+	ExplicitLineTotal *domain.Decimal
 }
 
 // BuildCommercialInvoicePayload converts consignment & priced lines into template source data for [DocCommercialInvoice].
@@ -316,9 +379,17 @@ func BuildCommercialInvoicePayload(
 	rows := make([]map[string]any, 0, len(lines))
 	var grandTotal domain.Decimal
 	for _, l := range lines {
-		lt, err := l.Quantity.Mul(l.UnitPrice)
-		if err != nil {
-			return nil, fmt.Errorf("invoice line %q total: %w", l.Part, err)
+		var (
+			lt  domain.Decimal
+			err error
+		)
+		if l.ExplicitLineTotal != nil {
+			lt = *l.ExplicitLineTotal
+		} else {
+			lt, err = l.Quantity.Mul(l.UnitPrice)
+			if err != nil {
+				return nil, fmt.Errorf("invoice line %q total: %w", l.Part, err)
+			}
 		}
 		grandTotal, err = grandTotal.Add(lt)
 		if err != nil {
@@ -330,6 +401,7 @@ func BuildCommercialInvoicePayload(
 			keyDescription:  l.Description,
 			"CommodityCode": l.CommodityCode,
 			keyQuantity:     formatCleanDecimal(l.Quantity),
+			keyQuantityUnit: formatUnitEN(l.QuantityUnit),
 			"UnitPrice":     formatAccountingMoney(l.UnitPrice),
 			"LineTotal":     formatAccountingMoney(lt),
 		})
@@ -338,12 +410,32 @@ func BuildCommercialInvoicePayload(
 		keyConsignmentNumber: c.ConsignmentNumber,
 		keyCompany:           c.Company,
 		keyConsignmentDate:   c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+		"InvoiceNumber":      "",
+		"InvoiceDate":        "",
+		"BuyerReference":     "",
 		"RecipientName":      recipient.Name1,
 		"RecipientAddress":   formatAddressLine(recipient),
+		"BuyerCountry":       c.DestinationCountry,
 		keyCustomerVAT:       c.CustomerVATNumber,
+		"SellerName":         "",
+		"SellerAddress":      "",
+		"SellerVAT":          "",
+		"SellerTaxNumber":    "",
+		"SellerIBAN":         "",
+		"SellerBIC":          "",
+		"Incoterm":           "",
+		"PaymentTerms":       "",
+		"DueDate":            "",
 		"TradeCountry":       c.TradeCountry,
 		"Currency":           currency,
 		"Lines":              rows,
+		"NetAmount":          "",
+		"TaxAmount":          "",
+		"VATCategory":        "",
+		"VATRatePercent":     "",
+		"VATExemptionReason": "",
+		"ZUGFeRDProfile":     "",
+		"ZUGFeRDAttachment":  "",
 		"TotalAmount":        formatAccountingMoney(grandTotal),
 	}, nil
 }
@@ -448,7 +540,7 @@ func formatUnitEN(raw string) string {
 		return "bag"
 	case "009", "FL", "BO", "FLASCHE", "BOTTLE":
 		return "btl"
-	case "013", "SAT", "SATZ", "SET":
+	case "013", "SAT", "SATZ", unitCodeSet:
 		return "set"
 	case "030", "PA", "PAAR", "PAIR", "PR":
 		return "pair"

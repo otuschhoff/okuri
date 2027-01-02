@@ -3,15 +3,15 @@
   <tbody>
     <tr>
       <td class="doc-meta-title">COMMERCIAL INVOICE:</td>
-      <td>{{.Source.ConsignmentNumber}}</td>
+      <td>{{if .Source.InvoiceNumber}}{{.Source.InvoiceNumber}}{{else}}{{.Source.ConsignmentNumber}}{{end}}</td>
     </tr>
     <tr>
       <td class="doc-meta-label">Date:</td>
-      <td>{{.Source.ConsignmentDate}}</td>
+      <td>{{if .Source.InvoiceDate}}{{.Source.InvoiceDate}}{{else}}{{.Source.ConsignmentDate}}{{end}}</td>
     </tr>
     <tr>
-      <td class="doc-meta-label">Company:</td>
-      <td>{{.Source.Company}}</td>
+      <td class="doc-meta-label">Consignment:</td>
+      <td>#{{.Source.ConsignmentNumber}}{{if .Source.BuyerReference}} · Ref: {{.Source.BuyerReference}}{{end}}</td>
     </tr>
   </tbody>
 </table>
@@ -20,7 +20,7 @@
   <thead>
     <tr>
       <th>Billing / Customer</th>
-      <th>Shipment Details</th>
+      <th>Seller &amp; Shipment Details</th>
     </tr>
   </thead>
   <tbody>
@@ -28,11 +28,15 @@
       <td>
         <div>{{.Source.RecipientName}}</div>
         <div>{{.Source.RecipientAddress}}</div>
+        {{if .Source.BuyerCountry}}<div>Country: {{.Source.BuyerCountry}}</div>{{end}}
+        {{if .Source.CustomerVAT}}<div>Buyer VAT ID: {{.Source.CustomerVAT}}</div>{{end}}
       </td>
       <td>
-        <div>VAT ID: {{.Source.CustomerVAT}}</div>
-        <div>Trade Country: {{.Source.TradeCountry}}</div>
-        <div>Currency: {{.Source.Currency}}</div>
+        {{if .Source.SellerName}}<div>{{.Source.SellerName}}</div>{{end}}
+        {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
+        {{if .Source.SellerVAT}}<div>Seller VAT ID: {{.Source.SellerVAT}}</div>{{end}}
+        {{if .Source.Incoterm}}<div>Incoterm: {{.Source.Incoterm}}</div>{{end}}
+        <div>Trade Country: {{.Source.TradeCountry}} · Currency: {{.Source.Currency}}</div>
       </td>
     </tr>
   </tbody>
@@ -57,7 +61,7 @@
         <div>{{.Part}}{{if .Description}} - {{.Description}}{{end}}</div>
         {{if .CommodityCode}}<div class="item-sub">HS-CODE: {{.CommodityCode}}</div>{{end}}
       </td>
-      <td class="num w-sm">{{.Quantity}}</td>
+      <td class="num w-sm">{{.Quantity}}{{if .QuantityUnit}} {{.QuantityUnit}}{{end}}</td>
       <td class="num w-md">{{.UnitPrice}}</td>
       <td class="num w-md">{{.LineTotal}}</td>
       <td class="nowrap w-xs">{{$.Source.Currency}}</td>
@@ -66,22 +70,41 @@
   </tbody>
 </table>
 
+{{if .Source.NetAmount}}
+<div class="total-line">NET {{.Source.Currency}} {{.Source.NetAmount}} · VAT ({{.Source.VATCategory}} {{.Source.VATRatePercent}}%) {{.Source.Currency}} {{.Source.TaxAmount}}</div>
+{{end}}
 <div class="total-line">TOTAL {{.Source.Currency}} {{.Source.TotalAmount}}</div>
 
 <table class="details-band">
   <tbody>
     <tr>
       <td class="details-label">Consignment:</td>
-      <td>#{{.Source.ConsignmentNumber}}</td>
+      <td>#{{.Source.ConsignmentNumber}} (Company {{.Source.Company}})</td>
     </tr>
+    {{if .Source.PaymentTerms}}
     <tr>
-      <td class="details-label">Trade Country:</td>
-      <td>{{.Source.TradeCountry}}</td>
+      <td class="details-label">Payment Terms:</td>
+      <td>{{.Source.PaymentTerms}}</td>
     </tr>
+    {{end}}
+    {{if .Source.SellerIBAN}}
     <tr>
-      <td class="details-label">Currency:</td>
-      <td>{{.Source.Currency}}</td>
+      <td class="details-label">Bank Details:</td>
+      <td>IBAN {{.Source.SellerIBAN}}{{if .Source.SellerBIC}} · BIC {{.Source.SellerBIC}}{{end}}</td>
     </tr>
+    {{end}}
+    {{if .Source.VATExemptionReason}}
+    <tr>
+      <td class="details-label">VAT Note:</td>
+      <td>{{.Source.VATExemptionReason}}</td>
+    </tr>
+    {{end}}
+    {{if .Source.ZUGFeRDProfile}}
+    <tr>
+      <td class="details-label">E-Invoice:</td>
+      <td>ZUGFeRD / Factur-X ({{.Source.ZUGFeRDProfile}} · {{.Source.ZUGFeRDAttachment}})</td>
+    </tr>
+    {{end}}
   </tbody>
 </table>
 {{end}}

@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/zugferd-go"
 	"gopkg.in/yaml.v3"
 )
 
@@ -98,8 +99,143 @@ type Config struct {
 	Storage       StorageConfig       `yaml:"storage"`
 	Auth          AuthConfig          `yaml:"auth"`
 	CarrierBridge CarrierBridgeConfig `yaml:"carrier_bridge"`
+	Invoicing     InvoicingConfig     `yaml:"invoicing"`
 	InfluxDB      InfluxDBConfig      `yaml:"influxdb"`
 	Logging       LoggingConfig       `yaml:"logging"`
+}
+
+// InvoicingConfig configures ZUGFeRD / Factur-X / XRechnung hybrid PDF/A-3 and XML e-invoicing.
+type InvoicingConfig struct {
+	ZUGFeRDEnabled        *bool                          `yaml:"zugferd_enabled"`
+	Profile               string                         `yaml:"profile"`
+	DefaultCurrency       string                         `yaml:"default_currency"`
+	DefaultVATRatePercent *float64                       `yaml:"default_vat_rate_percent"`
+	DefaultPaymentDays    int                            `yaml:"default_payment_days"`
+	PaymentTermsText      string                         `yaml:"payment_terms_text"`
+	Seller                InvoiceSellerConfig            `yaml:"seller"`
+	SellersByCompany      map[string]InvoiceSellerConfig `yaml:"sellers_by_company"`
+}
+
+// InvoiceSellerConfig supplies SellerTradeParty (BG-4) and bank details for ZUGFeRD e-invoices.
+type InvoiceSellerConfig struct {
+	ID                      string `yaml:"id"`
+	Name                    string `yaml:"name"`
+	Description             string `yaml:"description"`
+	LegalRegistrationID     string `yaml:"legal_registration_id"`
+	LegalRegistrationScheme string `yaml:"legal_registration_scheme"`
+	Street                  string `yaml:"street"`
+	Postcode                string `yaml:"postcode"`
+	City                    string `yaml:"city"`
+	CountryCode             string `yaml:"country_code"`
+	SubDivision             string `yaml:"subdivision"`
+	VATID                   string `yaml:"vat_id"`
+	TaxNumber               string `yaml:"tax_number"`
+	ElectronicAddress       string `yaml:"electronic_address"`
+	ElectronicAddressScheme string `yaml:"electronic_address_scheme"`
+	ContactName             string `yaml:"contact_name"`
+	ContactPhone            string `yaml:"contact_phone"`
+	ContactEmail            string `yaml:"contact_email"`
+	IBAN                    string `yaml:"iban"`
+	AccountName             string `yaml:"account_name"`
+	BIC                     string `yaml:"bic"`
+}
+
+const (
+	defaultInvoiceCurrency = "EUR"
+	defaultInvoiceVATRate  = 19.0
+	defaultPaymentDays     = 30
+	maxVATRatePercent      = 100.0
+)
+
+// IsZUGFeRDEnabled reports whether ZUGFeRD PDF/A-3 hybrid e-invoice packaging is active (default true).
+func (i InvoicingConfig) IsZUGFeRDEnabled() bool {
+	if i.ZUGFeRDEnabled == nil {
+		return true
+	}
+	return *i.ZUGFeRDEnabled
+}
+
+// EffectiveProfile returns the normalized ZUGFeRD / Factur-X conformance level (default "EN 16931").
+func (i InvoicingConfig) EffectiveProfile() string {
+	trimmed := strings.TrimSpace(i.Profile)
+	if trimmed == "" {
+		return string(zugferd.ConformanceLevelEN16931)
+	}
+	return strings.ToUpper(trimmed)
+}
+
+// EffectiveCurrency returns the 3-letter ISO 4217 fallback invoice currency (default "EUR").
+func (i InvoicingConfig) EffectiveCurrency() string {
+	c := strings.ToUpper(strings.TrimSpace(i.DefaultCurrency))
+	if c == "" {
+		return defaultInvoiceCurrency
+	}
+	return c
+}
+
+// EffectiveVATRatePercent returns the default domestic VAT percentage (default 19.0).
+func (i InvoicingConfig) EffectiveVATRatePercent() float64 {
+	if i.DefaultVATRatePercent == nil {
+		return defaultInvoiceVATRate
+	}
+	return *i.DefaultVATRatePercent
+}
+
+// EffectivePaymentDays returns the default payment due-date offset in days (default 30).
+func (i InvoicingConfig) EffectivePaymentDays() int {
+	if i.DefaultPaymentDays <= 0 {
+		return defaultPaymentDays
+	}
+	return i.DefaultPaymentDays
+}
+
+// SellerForCompany returns the merged seller configuration for companyCode, overlaying any
+// company-specific entry from SellersByCompany onto the default Seller config.
+func (i InvoicingConfig) SellerForCompany(companyCode string) InvoiceSellerConfig {
+	out := i.Seller
+	key := strings.TrimSpace(companyCode)
+	if key == "" || len(i.SellersByCompany) == 0 {
+		return out
+	}
+	ov, ok := i.SellersByCompany[key]
+	if !ok {
+		for k, v := range i.SellersByCompany {
+			if strings.EqualFold(strings.TrimSpace(k), key) {
+				ov = v
+				ok = true
+				break
+			}
+		}
+	}
+	if !ok {
+		return out
+	}
+	overlay := func(dst *string, src string) {
+		if trimmed := strings.TrimSpace(src); trimmed != "" {
+			*dst = trimmed
+		}
+	}
+	overlay(&out.ID, ov.ID)
+	overlay(&out.Name, ov.Name)
+	overlay(&out.Description, ov.Description)
+	overlay(&out.LegalRegistrationID, ov.LegalRegistrationID)
+	overlay(&out.LegalRegistrationScheme, ov.LegalRegistrationScheme)
+	overlay(&out.Street, ov.Street)
+	overlay(&out.Postcode, ov.Postcode)
+	overlay(&out.City, ov.City)
+	overlay(&out.CountryCode, ov.CountryCode)
+	overlay(&out.SubDivision, ov.SubDivision)
+	overlay(&out.VATID, ov.VATID)
+	overlay(&out.TaxNumber, ov.TaxNumber)
+	overlay(&out.ElectronicAddress, ov.ElectronicAddress)
+	overlay(&out.ElectronicAddressScheme, ov.ElectronicAddressScheme)
+	overlay(&out.ContactName, ov.ContactName)
+	overlay(&out.ContactPhone, ov.ContactPhone)
+	overlay(&out.ContactEmail, ov.ContactEmail)
+	overlay(&out.IBAN, ov.IBAN)
+	overlay(&out.AccountName, ov.AccountName)
+	overlay(&out.BIC, ov.BIC)
+	return out
 }
 
 // ServerConfig controls HTTP/HTTPS listener binding, TLS, timeouts, host/subnet
@@ -430,10 +566,42 @@ func (c Config) Validate() error {
 	if err := c.validateCarrierBridge(); err != nil {
 		return err
 	}
+	if err := c.validateInvoicing(); err != nil {
+		return err
+	}
 	if err := c.validateInfluxDB(); err != nil {
 		return err
 	}
 	return c.validateLogging()
+}
+
+func (c Config) validateInvoicing() error {
+	inv := c.Invoicing
+	if raw := strings.TrimSpace(inv.Profile); raw != "" {
+		upper := strings.ToUpper(raw)
+		if upper == "EN16931" {
+			upper = string(zugferd.ConformanceLevelEN16931)
+		}
+		if !zugferd.IsValidConformanceLevel(zugferd.ConformanceLevel(upper)) {
+			return fmt.Errorf("%w: unsupported invoicing.profile %q", ErrInvalidConfig, inv.Profile)
+		}
+	}
+	if cur := strings.TrimSpace(inv.DefaultCurrency); cur != "" {
+		up := strings.ToUpper(cur)
+		if len(up) != 3 || up[0] < 'A' || up[0] > 'Z' || up[1] < 'A' || up[1] > 'Z' || up[2] < 'A' || up[2] > 'Z' {
+			return fmt.Errorf("%w: invoicing.default_currency %q must be a 3-letter ISO 4217 code", ErrInvalidConfig, inv.DefaultCurrency)
+		}
+	}
+	if inv.DefaultVATRatePercent != nil {
+		r := *inv.DefaultVATRatePercent
+		if r < 0 || r > maxVATRatePercent {
+			return fmt.Errorf("%w: invoicing.default_vat_rate_percent must be between 0 and 100", ErrInvalidConfig)
+		}
+	}
+	if inv.DefaultPaymentDays < 0 {
+		return fmt.Errorf("%w: invoicing.default_payment_days must not be negative", ErrInvalidConfig)
+	}
+	return nil
 }
 
 func (c Config) validateInfluxDB() error {
