@@ -140,6 +140,7 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 const (
 	mmPerCM          = 10.0
 	maxLogoFileBytes = 2 << 20
+	svgSniffBytes    = 512
 )
 
 func loadLogoParts(rawPath string) (string, string) {
@@ -160,6 +161,9 @@ func loadLogoParts(rawPath string) (string, string) {
 	case "image/png", "image/jpeg", "image/gif":
 		return mimeType, base64.StdEncoding.EncodeToString(data)
 	default:
+		if strings.HasSuffix(strings.ToLower(p), ".svg") && strings.Contains(strings.ToLower(string(data[:min(len(data), svgSniffBytes)])), "<svg") {
+			return "image/svg+xml", base64.StdEncoding.EncodeToString(data)
+		}
 		return "", ""
 	}
 }

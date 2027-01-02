@@ -394,7 +394,7 @@ func splitLogoDataURI(uri string) (string, string) {
 	}
 	mimeType := strings.TrimSuffix(header, ";base64")
 	switch mimeType {
-	case "image/png", "image/jpeg", "image/gif":
+	case "image/png", "image/jpeg", "image/gif", "image/svg+xml":
 		return mimeType, strings.TrimSpace(trimmed[comma+1:])
 	default:
 		return "", ""
