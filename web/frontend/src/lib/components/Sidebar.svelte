@@ -16,7 +16,6 @@
     Truck,
     Database,
     Route,
-    Calculator,
     ArrowLeftRight,
     FileClock,
     Sun,
@@ -41,7 +40,6 @@
     | 'carrier'
     | 'masterdata'
     | 'routing'
-    | 'prefcalc'
     | 'migration'
     | 'audit'
     | 'settings';
@@ -81,7 +79,6 @@
     { id: 'carrier', labelKey: 'nav.carrier', icon: Truck },
     { id: 'masterdata', labelKey: 'nav.masterdata', icon: Database },
     { id: 'routing', labelKey: 'nav.routing', icon: Route },
-    { id: 'prefcalc', labelKey: 'nav.prefcalc', icon: Calculator },
     { id: 'migration', labelKey: 'nav.migration', icon: ArrowLeftRight },
     { id: 'audit', labelKey: 'nav.audit', icon: FileClock }
   ];

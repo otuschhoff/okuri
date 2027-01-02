@@ -24,7 +24,6 @@ export const CANONICAL_TAB_PATH: Record<NavTab, string> = {
   carrier: 'carrier-dispatch',
   masterdata: 'data-explorer',
   routing: 'routing',
-  prefcalc: 'origin-preference',
   migration: 'migration',
   audit: 'compliance',
   settings: 'settings'
@@ -44,7 +43,6 @@ const PATH_TO_TAB: Record<string, NavTab> = {
   'carrier-dispatch': 'carrier',
   'data-explorer': 'masterdata',
   routing: 'routing',
-  'origin-preference': 'prefcalc',
   migration: 'migration',
   compliance: 'audit',
   settings: 'settings',
@@ -55,7 +53,6 @@ const PATH_TO_TAB: Record<string, NavTab> = {
   'customer-orders': 'customer-orders',
   carrier: 'carrier',
   masterdata: 'masterdata',
-  prefcalc: 'prefcalc',
   audit: 'audit'
 };
 

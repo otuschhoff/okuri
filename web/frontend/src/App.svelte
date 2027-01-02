@@ -37,7 +37,6 @@
   import CarrierBridgeView from './views/CarrierBridgeView.svelte';
   import MasterDataView from './views/MasterDataView.svelte';
   import RoutingView from './views/RoutingView.svelte';
-  import PrefCalcView from './views/PrefCalcView.svelte';
   import MigrationView from './views/MigrationView.svelte';
   import AuditView from './views/AuditView.svelte';
   import SettingsView from './views/SettingsView.svelte';
@@ -418,8 +417,6 @@
           onSelectId={(id) => navigate('routing', id)}
           onNavigate={navigate}
         />
-      {:else if activeTab === 'prefcalc'}
-        <PrefCalcView />
       {:else if activeTab === 'migration'}
         <MigrationView />
       {:else if activeTab === 'audit'}

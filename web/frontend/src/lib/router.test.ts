@@ -9,7 +9,6 @@ describe('SPA router', () => {
     expect(parseRoute('/purchase-orders')).toEqual({ tab: 'customer-orders' });
     expect(parseRoute('/carrier-dispatch')).toEqual({ tab: 'carrier' });
     expect(parseRoute('/data-explorer')).toEqual({ tab: 'masterdata' });
-    expect(parseRoute('/origin-preference')).toEqual({ tab: 'prefcalc' });
     expect(parseRoute('/compliance')).toEqual({ tab: 'audit' });
     expect(parseRoute('/unknown/path')).toEqual({ tab: 'dashboard' });
   });
@@ -39,7 +38,6 @@ describe('SPA router', () => {
     expect(formatRoute('carrier')).toBe('/carrier-dispatch');
     expect(formatRoute('carrier', '3031')).toBe('/carrier-dispatch/3031');
     expect(formatRoute('masterdata', 'bPart', 'ABC-123')).toBe('/data-explorer/bPart?q=ABC-123');
-    expect(formatRoute('prefcalc')).toBe('/origin-preference');
     expect(formatRoute('audit')).toBe('/compliance');
     expect(formatRoute('routing', '994')).toBe('/routing/994');
     expect(formatRoute('packing', '11111111-1111-1111-1111-111111111101')).toBe('/packing/11111111-1111-1111-1111-111111111101');
@@ -59,7 +57,6 @@ describe('SPA router', () => {
       objectId: 'bPart',
       query: 'SC1721'
     });
-    expect(parseRoute('/prefcalc')).toEqual({ tab: 'prefcalc' });
     expect(parseRoute('/audit')).toEqual({ tab: 'audit' });
   });
 

@@ -216,7 +216,6 @@
     { id: 'carrier', title: 'Carrier Dispatch', subtitle: 'Dispatch DHL/FedEx/UPS labels, archive, and queue' },
     { id: 'masterdata', title: 'Data Explorer', subtitle: 'Database table explorer, addresses, and commodity codes' },
     { id: 'routing', title: 'Routing & Costs', subtitle: 'Country/ZIP routing matrix and zone costs' },
-    { id: 'prefcalc', title: 'Origin & Preference', subtitle: 'BOM origin rollup and customs preference rules' },
     { id: 'migration', title: 'DB Migration', subtitle: 'MSSQL -> SQLite sync, SHA-256 verify, cutover, CSV archive' },
     { id: 'audit', title: 'Compliance & Audit', subtitle: 'GoBD hash chain, WORM archive, GDPR retention, jobs' },
     { id: 'settings', title: 'Settings', subtitle: 'Read-only safety mode, language, demo data, security posture' }
