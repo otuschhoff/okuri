@@ -12,6 +12,7 @@
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import CarrierBadge from '../lib/components/CarrierBadge.svelte';
   import FileTypeIcon from '../lib/components/FileTypeIcon.svelte';
+  import IncotermBadge from '../lib/components/IncotermBadge.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
 
   interface Props {
@@ -493,6 +494,17 @@
 
   function displayState(c: Consignment): string {
     return c.effective_state || c.state;
+  }
+
+  // Only flag a legacy state when it genuinely contradicts the derived status
+  // (e.g. Cancelled vs active, or Closed vs Open) — never for normal Open -> Shipped/Delivered drift.
+  function isStatusContradiction(raw: string | undefined, eff: string | undefined): boolean {
+    const r = (raw ?? '').trim().toUpperCase();
+    const e = (eff ?? '').trim().toUpperCase();
+    if (!r || !e || r === e) return false;
+    if (r === 'X' && e !== 'X') return true;
+    if (r === 'C' && (e === 'O' || e === 'F' || e === 'R')) return true;
+    return false;
   }
 
   function allowedNextStates(current: string | undefined): string[] {
@@ -1199,11 +1211,11 @@
         <div class="flex flex-wrap items-center gap-1.5">
           <span style="color: var(--text-muted);">Status:</span>
           <StatusBadge label={formatState(displayState(activeConsignment))} tone={stateTone(displayState(activeConsignment))} />
-          {#if activeConsignment.effective_state && activeConsignment.effective_state !== activeConsignment.state}
+          {#if isStatusContradiction(activeConsignment.state, activeConsignment.effective_state)}
             <span
               class="text-[10px]"
-              style="color: var(--text-muted);"
-              title={`Raw legacy sState in dConsignment is "${activeConsignment.state}" (${formatState(activeConsignment.state)}); derived status reflects carrier dispatch/delivery evidence`}
+              style="color: var(--status-warn-fg);"
+              title={`Legacy sState "${activeConsignment.state}" conflicts with derived status "${activeConsignment.effective_state}"`}
             >
               (legacy: {formatState(activeConsignment.state)})
             </span>
@@ -1327,74 +1339,130 @@
           </h3>
           <ul class="space-y-1.5">
             {#each activeDocs as doc}
-              <li class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex items-center gap-1.5 font-semibold">
-                  <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
-                  <span>{docTypeLabel(doc.document_type)}</span>
-                  <span class="font-mono">#{doc.doc_number || doc.id}</span>
-                </div>
-                <div class="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]" style="color: var(--text-muted);">
+              <li class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+                <div class="mb-2 flex items-center justify-between gap-2 border-b pb-1.5" style="border-color: var(--border-color);">
+                  <div class="flex items-center gap-1.5 font-semibold">
+                    <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                    <span>{docTypeLabel(doc.document_type)}</span>
+                    <span class="select-text font-mono">#{doc.doc_number || doc.id}</span>
+                  </div>
                   {#if doc.doc_date}
-                    <div>Date: <strong style="color: var(--text-main);">{doc.doc_date}</strong></div>
+                    <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">{doc.doc_date}</span>
+                  {/if}
+                </div>
+                <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11px]">
+                  {#if doc.invoice_number}
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Invoice</dt>
+                      <dd class="select-text font-mono font-semibold" style="color: var(--text-main);">{doc.invoice_number}</dd>
+                    </div>
+                  {/if}
+                  {#if hasNonZeroNumber(doc.total_sum)}
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Value</dt>
+                      <dd class="select-text font-mono font-semibold tabular-nums" style="color: var(--text-main);">{formatMoney(doc.total_sum, doc.currency)}</dd>
+                    </div>
                   {/if}
                   {#if doc.incoterm}
-                    <div>Incoterm: <strong style="color: var(--text-main);">{doc.incoterm}</strong></div>
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Incoterm</dt>
+                      <dd><IncotermBadge code={doc.incoterm} /></dd>
+                    </div>
+                  {/if}
+                  {#if hasNonZeroNumber(doc.gross_weight)}
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Gross Weight</dt>
+                      <dd class="select-text font-mono font-semibold tabular-nums" style="color: var(--text-main);">{formatNumber(doc.gross_weight, 3)} kg</dd>
+                    </div>
+                  {/if}
+                  {#if doc.forwarder}
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Forwarder</dt>
+                      <dd>
+                        <a
+                          href="/routing"
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('routing');
+                            }
+                          }}
+                          class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                          title="Open Forwarder Routing & Costs"
+                        >
+                          {doc.forwarder}
+                        </a>
+                      </dd>
+                    </div>
+                  {/if}
+                  {#if doc.sales_executive}
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Contact</dt>
+                      <dd>
+                        <a
+                          href={`/agents/${encodeURIComponent(doc.sales_executive)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('agents', doc.sales_executive);
+                            }
+                          }}
+                          class="select-text font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {doc.sales_executive}
+                        </a>
+                      </dd>
+                    </div>
                   {/if}
                   {#if doc.order_number}
-                    <div>
-                      Order:
-                      <a
-                        href={`/customer-orders/${encodeURIComponent(doc.order_number)}`}
-                        onclick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            onNavigate?.('customer-orders', doc.order_number);
-                          }
-                        }}
-                        class="select-text font-mono font-semibold underline-offset-2 hover:underline"
-                        style="color: var(--accent);"
-                      >
-                        {doc.order_number}
-                      </a>
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Order</dt>
+                      <dd>
+                        <a
+                          href={`/customer-orders/${encodeURIComponent(doc.order_number)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('customer-orders', doc.order_number);
+                            }
+                          }}
+                          class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {doc.order_number}
+                        </a>
+                      </dd>
                     </div>
                   {/if}
                   {#if doc.customer_order_nr}
-                    <div>
-                      Purchase Order:
-                      <a
-                        href={`/customer-orders/${encodeURIComponent(doc.customer_order_nr)}`}
-                        onclick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            onNavigate?.('customer-orders', doc.customer_order_nr);
-                          }
-                        }}
-                        class="select-text font-mono font-semibold underline-offset-2 hover:underline"
-                        style="color: var(--accent);"
-                      >
-                        {doc.customer_order_nr}
-                      </a>
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Purchase Order</dt>
+                      <dd>
+                        <a
+                          href={`/customer-orders/${encodeURIComponent(doc.customer_order_nr)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('customer-orders', doc.customer_order_nr);
+                            }
+                          }}
+                          class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {doc.customer_order_nr}
+                        </a>
+                      </dd>
                     </div>
                   {/if}
                   {#if doc.reference_number}
-                    <div>Reference: <strong class="font-mono" style="color: var(--text-main);">{doc.reference_number}</strong></div>
+                    <div class="flex items-baseline justify-between gap-2">
+                      <dt style="color: var(--text-muted);">Reference</dt>
+                      <dd class="select-text font-mono font-semibold" style="color: var(--text-main);">{doc.reference_number}</dd>
+                    </div>
                   {/if}
-                  {#if doc.invoice_number}
-                    <div>Invoice: <strong class="font-mono" style="color: var(--text-main);">{doc.invoice_number}</strong></div>
-                  {/if}
-                  {#if hasNonZeroNumber(doc.total_sum)}
-                    <div>Value: <strong class="font-mono" style="color: var(--text-main);">{formatMoney(doc.total_sum, doc.currency)}</strong></div>
-                  {/if}
-                  {#if hasNonZeroNumber(doc.gross_weight)}
-                    <div>Gross Weight: <strong class="font-mono" style="color: var(--text-main);">{formatNumber(doc.gross_weight, 3)} kg</strong></div>
-                  {/if}
-                  {#if doc.forwarder}
-                    <div>Forwarder: <strong style="color: var(--text-main);">{doc.forwarder}</strong></div>
-                  {/if}
-                  {#if doc.sales_executive}
-                    <div>Contact: <strong style="color: var(--text-main);">{doc.sales_executive}</strong></div>
-                  {/if}
-                </div>
+                </dl>
               </li>
             {/each}
           </ul>

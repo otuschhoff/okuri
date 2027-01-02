@@ -332,6 +332,33 @@ export function formatAuditAction(actionType: number | undefined, rawInfo: strin
   }
 }
 
+export interface IncotermMeta {
+  code: string;
+  name: string;
+  summary: string;
+}
+
+const INCOTERMS: Record<string, IncotermMeta> = {
+  EXW: { code: 'EXW', name: 'Ex Works', summary: 'Buyer bears all costs and risks from the seller’s premises, including export clearance.' },
+  FCA: { code: 'FCA', name: 'Free Carrier', summary: 'Seller clears export and hands goods over to the buyer’s carrier at the named place; risk transfers on handover.' },
+  CPT: { code: 'CPT', name: 'Carriage Paid To', summary: 'Seller pays freight to the named destination; risk transfers to the buyer upon handover to the first carrier.' },
+  CIP: { code: 'CIP', name: 'Carriage and Insurance Paid To', summary: 'Seller pays freight and all-risk cargo insurance to the named destination; risk transfers at first carrier handover.' },
+  DAP: { code: 'DAP', name: 'Delivered at Place', summary: 'Seller bears all costs and risks until goods arrive ready for unloading at the named destination; buyer clears import.' },
+  DPU: { code: 'DPU', name: 'Delivered at Place Unloaded', summary: 'Seller delivers and unloads goods at the named destination; buyer handles import customs and duties.' },
+  DDP: { code: 'DDP', name: 'Delivered Duty Paid', summary: 'Seller bears maximum responsibility, including transport, import customs clearance, duties, and taxes to destination.' },
+  FAS: { code: 'FAS', name: 'Free Alongside Ship', summary: 'Sea/inland waterway: seller places export-cleared goods alongside the vessel at the named port of shipment.' },
+  FOB: { code: 'FOB', name: 'Free on Board', summary: 'Sea/inland waterway: seller loads export-cleared goods on board the vessel at the named port; risk transfers on board.' },
+  CFR: { code: 'CFR', name: 'Cost and Freight', summary: 'Sea/inland waterway: seller pays ocean freight to destination port; risk transfers once goods are loaded on board.' },
+  CIF: { code: 'CIF', name: 'Cost, Insurance and Freight', summary: 'Sea/inland waterway: seller pays freight and minimum marine insurance to destination port; risk transfers on board.' },
+  DAT: { code: 'DAT', name: 'Delivered at Terminal (Incoterms 2010)', summary: 'Replaced by DPU in Incoterms 2020: seller delivers and unloads goods at the named terminal.' },
+  DDU: { code: 'DDU', name: 'Delivered Duty Unpaid (legacy)', summary: 'Legacy term (similar to DAP): seller delivers to destination without import customs clearance or duties.' }
+};
+
+export function incotermInfo(raw: string | undefined): IncotermMeta | null {
+  const code = (raw ?? '').trim().toUpperCase().split(/\s+/)[0];
+  return code ? (INCOTERMS[code] ?? null) : null;
+}
+
 export function stripDateTimePrefix(name: string): string {
   return (name || '').replace(/^\d{4}-\d{2}-\d{2}\s*-\s*(?:\d{2}-\d{2}-\d{2}\s*-\s*)?/, '').trim();
 }

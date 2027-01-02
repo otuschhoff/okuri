@@ -10,6 +10,7 @@
     osmMapUrl
   } from '../labels';
   import { t } from '../i18n.svelte';
+  import IncotermBadge from './IncotermBadge.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
   interface Props {
@@ -176,7 +177,10 @@
         <div>Value: <strong class="font-mono" style="color: var(--text-main);">{totalVal}</strong></div>
       {/if}
       {#if primaryDoc?.incoterm}
-        <div>Incoterm: <strong style="color: var(--text-main);">{primaryDoc.incoterm}</strong></div>
+        <div class="flex items-baseline justify-between gap-2">
+          <span>Incoterm</span>
+          <IncotermBadge code={primaryDoc.incoterm} />
+        </div>
       {/if}
       {#if primaryDoc?.customer_order_nr}
         <div class="col-span-2">
