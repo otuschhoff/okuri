@@ -27,12 +27,16 @@ var (
 	reMultiSep        = regexp.MustCompile(`[\s_]+`)
 )
 
-// ConsignmentCarrierInfo summarizes the carrier, tracking numbers, and carrier order
-// associated with a consignment across archived shipments, packing labels, and logs.
+// ConsignmentCarrierInfo summarizes the carrier, tracking numbers, carrier order,
+// weight, service level, and shipping cost associated with a consignment.
 type ConsignmentCarrierInfo struct {
-	Carrier      string   `json:"carrier,omitempty"`
-	TrackingIDs  []string `json:"tracking_ids,omitempty"`
-	CarrierOrder string   `json:"carrier_order,omitempty"`
+	Carrier         string   `json:"carrier,omitempty"`
+	Service         string   `json:"service,omitempty"`
+	TrackingIDs     []string `json:"tracking_ids,omitempty"`
+	CarrierOrder    string   `json:"carrier_order,omitempty"`
+	GrossWeightKG   float64  `json:"gross_weight_kg,omitempty"`
+	FreightCost     string   `json:"freight_cost,omitempty"`
+	FreightCurrency string   `json:"freight_currency,omitempty"`
 }
 
 // GetConsignmentCarrierInfo resolves the carrier hint, tracking IDs, and carrier order
@@ -72,7 +76,7 @@ func (s *Store) populateCarrierFromArchive(
 	addTrack func(string),
 ) {
 	rows, err := s.h.Reader().QueryContext(ctx, `
-		SELECT carrier, tracking_id
+		SELECT carrier, tracking_id, gross_weight_kg
 		FROM archived_shipments
 		WHERE consignment_id = ?1
 		ORDER BY shipment_date DESC, id DESC`, consignmentID)
@@ -82,9 +86,13 @@ func (s *Store) populateCarrierFromArchive(
 	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var car, tid string
-		if rows.Scan(&car, &tid) == nil {
+		var wt float64
+		if rows.Scan(&car, &tid, &wt) == nil {
 			if info.Carrier == "" && strings.TrimSpace(car) != "" {
 				info.Carrier = normalizeCarrierDisplay(car)
+			}
+			if info.GrossWeightKG == 0 && wt > 0 {
+				info.GrossWeightKG = wt
 			}
 			addTrack(tid)
 		}

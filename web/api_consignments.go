@@ -199,6 +199,7 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 			generatedPDFs = gen
 		}
 	}
+	carrierInfo = s.enrichCarrierShippingMetrics(r.Context(), c.ID, carrierInfo)
 	if customer == nil {
 		if rec, rErr := s.deps.MasterData.ResolveConsignmentRecipient(r.Context(), c); rErr == nil && strings.TrimSpace(rec.Name1) != "" {
 			customer = &store.CustomerSummary{
@@ -220,6 +221,34 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		"items":           items,
 		"packing":         packing,
 	})
+}
+
+func (s *Server) enrichCarrierShippingMetrics(
+	ctx context.Context,
+	consignmentID int,
+	carrierInfo *v2.ConsignmentCarrierInfo,
+) *v2.ConsignmentCarrierInfo {
+	metrics, err := s.deps.MasterData.GetConsignmentShippingMetrics(ctx, consignmentID)
+	if err != nil {
+		return carrierInfo
+	}
+	if metrics.GrossWeightKG <= 0 && metrics.Service == "" && metrics.FreightCost == "" {
+		return carrierInfo
+	}
+	if carrierInfo == nil {
+		carrierInfo = &v2.ConsignmentCarrierInfo{}
+	}
+	if carrierInfo.GrossWeightKG == 0 && metrics.GrossWeightKG > 0 {
+		carrierInfo.GrossWeightKG = metrics.GrossWeightKG
+	}
+	if carrierInfo.Service == "" {
+		carrierInfo.Service = metrics.Service
+	}
+	if carrierInfo.FreightCost == "" && metrics.FreightCost != "" {
+		carrierInfo.FreightCost = metrics.FreightCost
+		carrierInfo.FreightCurrency = metrics.FreightCurrency
+	}
+	return carrierInfo
 }
 
 func (s *Server) handleDownloadStoredFile(w http.ResponseWriter, r *http.Request) {

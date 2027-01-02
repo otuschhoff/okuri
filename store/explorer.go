@@ -656,3 +656,57 @@ func (s *MasterDataStore) ListCustomerOrders(
 		return scanConsignment(rows)
 	})
 }
+
+// ConsignmentShippingMetrics holds weight, service tariff, and freight cost from dConsignment.
+type ConsignmentShippingMetrics struct {
+	GrossWeightKG   float64
+	Service         string
+	FreightCost     string
+	FreightCurrency string
+}
+
+// GetConsignmentShippingMetrics reads gross weight, cargo tariff, and freight cost
+// from dConsignment for consignmentID.
+func (s *MasterDataStore) GetConsignmentShippingMetrics(ctx context.Context, consignmentID int) (ConsignmentShippingMetrics, error) {
+	if consignmentID <= 0 {
+		return ConsignmentShippingMetrics{}, nil
+	}
+	pb := paramBuilder{dialect: s.h.Dialect()}
+	idParam := pb.add(consignmentID)
+	castType := "VARCHAR(32)"
+	if s.h.Dialect() == db.DialectSQLite {
+		castType = "TEXT"
+	}
+	query := fmt.Sprintf(`
+		SELECT
+			COALESCE(CAST(fGrossWeight AS %s), ''),
+			COALESCE(sCargoTariff, ''),
+			COALESCE(CAST(fFreightCostManual AS %s), ''),
+			COALESCE(CAST(fFreightCost AS %s), ''),
+			COALESCE(CAST(fFreightCostCustomer AS %s), ''),
+			COALESCE(sCurrencyISOFC, '')
+		FROM dConsignment
+		WHERE idConsignment = %s`, castType, castType, castType, castType, idParam)
+
+	var grossStr, tariff, costManual, costBase, costCust, curr string
+	if err := s.h.Reader().QueryRowContext(ctx, query, pb.args...).Scan(
+		&grossStr, &tariff, &costManual, &costBase, &costCust, &curr,
+	); err != nil {
+		return ConsignmentShippingMetrics{}, fmt.Errorf("query consignment shipping metrics %d: %w", consignmentID, err)
+	}
+
+	var out ConsignmentShippingMetrics
+	if w, err := strconv.ParseFloat(strings.TrimSpace(grossStr), 64); err == nil && w > 0 {
+		out.GrossWeightKG = w
+	}
+	out.Service = strings.TrimSpace(tariff)
+	out.FreightCurrency = strings.TrimSpace(curr)
+	for _, cand := range []string{costManual, costBase, costCust} {
+		trimmed := strings.TrimSpace(cand)
+		if v, err := strconv.ParseFloat(trimmed, 64); err == nil && v > 0 {
+			out.FreightCost = trimmed
+			break
+		}
+	}
+	return out, nil
+}

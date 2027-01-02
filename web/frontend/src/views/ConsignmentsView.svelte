@@ -207,8 +207,12 @@
 
   interface CarrierInfo {
     carrier?: string;
+    service?: string;
     tracking_ids?: string[];
     carrier_order?: string;
+    gross_weight_kg?: number;
+    freight_cost?: string;
+    freight_currency?: string;
   }
 
   interface TrackingEventRow {
@@ -248,6 +252,18 @@
     { key: 'packing_list', label: 'Packing List.pdf' },
     { key: 'consignment_manifest', label: 'Shipment Manifest.pdf' }
   ];
+
+  const hasCarrierBox = $derived(
+    Boolean(
+      activeCarrierInfo &&
+        (activeCarrierInfo.carrier ||
+          activeCarrierInfo.service ||
+          (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 ||
+          activeCarrierInfo.carrier_order ||
+          (activeCarrierInfo.gross_weight_kg ?? 0) > 0 ||
+          activeCarrierInfo.freight_cost)
+    )
+  );
 
   const isShipmentFinalized = $derived.by(() => {
     const st = activeConsignment ? displayState(activeConsignment).trim().toUpperCase() : '';
@@ -1224,14 +1240,16 @@
         <div><span style="color: var(--text-muted);">Handling Units:</span> <strong>{activePackingCount}</strong></div>
       </div>
 
-      {#if activeCustomer || (activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order))}
+      {#if activeCustomer || hasCarrierBox}
         <div
-          class="grid grid-cols-1 gap-2.5 {activeCustomer && activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order) ? 'sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : ''}"
+          class="grid grid-cols-1 gap-2.5 {activeCustomer && hasCarrierBox ? 'sm:grid-cols-2' : ''}"
         >
           {#if activeCustomer}
             <div class="flex flex-col justify-between rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
               <div class="min-w-0">
-                <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</div>
+                <div class="mb-2 flex items-center justify-between gap-2 border-b pb-1.5" style="border-color: var(--border-color);">
+                  <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</span>
+                </div>
                 <a
                   href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
                   onclick={(e) => {
@@ -1243,13 +1261,13 @@
                       );
                     }
                   }}
-                  class="mt-0.5 inline-flex max-w-full select-text items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
+                  class="inline-flex max-w-full select-text items-center gap-1.5 text-left text-xs font-bold underline-offset-2 hover:underline"
                   style="color: var(--accent);"
                 >
                   <Building2 class="h-3.5 w-3.5 shrink-0" />
                   <span class="truncate">{activeCustomer.name}</span>
                 </a>
-                <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
+                <div class="mt-1 text-[11px] leading-snug" style="color: var(--text-muted);">
                   {[
                     activeCustomer.street,
                     [activeCustomer.zip, activeCustomer.city].filter(Boolean).join(' '),
@@ -1260,12 +1278,12 @@
                 </div>
               </div>
               {#if osmMapUrl(activeCustomer)}
-                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                <div class="mt-2.5 flex flex-wrap items-center gap-1.5">
                   <a
                     href={osmMapUrl(activeCustomer)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors hover:opacity-85"
                     style="border-color: var(--border-color); background: var(--bg-main);"
                   >
                     <MapPin class="h-3 w-3" />
@@ -1276,7 +1294,7 @@
                     href={googleMapsUrl(activeCustomer)}
                     target="_blank"
                     rel="noopener noreferrer"
-                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[10px] font-semibold transition-colors hover:opacity-85"
                     style="border-color: var(--border-color); background: var(--bg-main);"
                   >
                     <MapPin class="h-3 w-3" />
@@ -1288,54 +1306,83 @@
             </div>
           {/if}
 
-          {#if activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order)}
-            <div class="flex flex-col justify-between gap-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
-              <div>
-                <div class="flex items-center justify-between gap-2">
-                  <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Carrier</span>
-                  {#if activeCarrierInfo.carrier}
-                    <CarrierBadge carrier={activeCarrierInfo.carrier} />
-                  {/if}
-                </div>
+          {#if hasCarrierBox && activeCarrierInfo}
+            <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+              <div class="mb-2 flex items-center justify-between gap-2 border-b pb-1.5" style="border-color: var(--border-color);">
+                <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Carrier</span>
+                {#if activeCarrierInfo.carrier}
+                  <CarrierBadge carrier={activeCarrierInfo.carrier} compact />
+                {/if}
+              </div>
+              <dl class="space-y-1.5 text-[11px]">
                 {#if activeCarrierInfo.tracking_ids && activeCarrierInfo.tracking_ids.length > 0}
-                  <div class="mt-2 flex flex-wrap gap-1.5">
-                    {#each activeCarrierInfo.tracking_ids as tid}
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="shrink-0" style="color: var(--text-muted);">Tracking</dt>
+                    <dd class="min-w-0 text-right">
+                      {#each activeCarrierInfo.tracking_ids as tid, idx}
+                        {#if idx > 0}<span class="mx-1" style="color: var(--text-muted);">,</span>{/if}
+                        <a
+                          href={`/tracking-ids/${encodeURIComponent(tid)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('tracking-ids', tid);
+                            }
+                          }}
+                          class="select-text font-mono font-semibold tabular-nums underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {tid}
+                        </a>
+                      {/each}
+                    </dd>
+                  </div>
+                {/if}
+                {#if activeCarrierInfo.carrier_order}
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="shrink-0" style="color: var(--text-muted);">Order</dt>
+                    <dd class="min-w-0 truncate text-right">
                       <a
-                        href={`/tracking-ids/${encodeURIComponent(tid)}`}
+                        href={`/carrier-orders/${encodeURIComponent(activeCarrierInfo.carrier_order)}`}
                         onclick={(e) => {
                           if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                             e.preventDefault();
-                            onNavigate?.('tracking-ids', tid);
+                            onNavigate?.('carrier-orders', activeCarrierInfo?.carrier_order);
                           }
                         }}
-                        class="select-text rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
-                        style="border-color: var(--border-color); background: var(--bg-main); color: var(--accent);"
+                        class="select-text font-mono font-semibold tabular-nums underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
                       >
-                        {tid}
+                        {activeCarrierInfo.carrier_order}
                       </a>
-                    {/each}
+                    </dd>
                   </div>
                 {/if}
-              </div>
-              {#if activeCarrierInfo.carrier_order}
-                <div class="text-[11px]" style="color: var(--text-muted);">
-                  Order
-                  <a
-                    href={`/carrier-orders/${encodeURIComponent(activeCarrierInfo.carrier_order)}`}
-                    onclick={(e) => {
-                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                        e.preventDefault();
-                        onNavigate?.('carrier-orders', activeCarrierInfo?.carrier_order);
-                      }
-                    }}
-                    class="ml-1 select-text font-mono font-semibold underline-offset-2 hover:underline"
-                    style="color: var(--accent);"
-                    title="Carrier booking order"
-                  >
-                    {activeCarrierInfo.carrier_order}
-                  </a>
-                </div>
-              {/if}
+                {#if activeCarrierInfo.service}
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="shrink-0" style="color: var(--text-muted);">Service</dt>
+                    <dd class="min-w-0 truncate text-right font-medium" style="color: var(--text-main);" title={activeCarrierInfo.service}>
+                      {activeCarrierInfo.service}
+                    </dd>
+                  </div>
+                {/if}
+                {#if (activeCarrierInfo.gross_weight_kg ?? 0) > 0}
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="shrink-0" style="color: var(--text-muted);">Weight</dt>
+                    <dd class="select-text font-mono font-semibold tabular-nums" style="color: var(--text-main);">
+                      {formatNumber(activeCarrierInfo.gross_weight_kg, 3)} kg
+                    </dd>
+                  </div>
+                {/if}
+                {#if activeCarrierInfo.freight_cost}
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="shrink-0" style="color: var(--text-muted);">Shipping Cost</dt>
+                    <dd class="select-text font-mono font-semibold tabular-nums" style="color: var(--text-main);">
+                      {formatMoney(activeCarrierInfo.freight_cost, activeCarrierInfo.freight_currency || 'EUR')}
+                    </dd>
+                  </div>
+                {/if}
+              </dl>
             </div>
           {/if}
         </div>
