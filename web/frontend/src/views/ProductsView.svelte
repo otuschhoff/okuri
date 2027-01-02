@@ -281,20 +281,44 @@
   {#if selectedProduct}
     <div class="space-y-4 text-xs">
       <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-mono text-sm font-bold">{selectedProduct.part_code}</div>
-        {#if selectedProduct.description}
-          <div class="mt-1">{selectedProduct.description}</div>
-        {/if}
-        <div class="mt-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]" style="color: var(--text-muted);">
-          <div>{t('products.col.company')}: <strong style="color: var(--text-main);">{formatCompany(selectedProduct.company_code, companyNames)}</strong></div>
-          <div>{t('products.col.hsCode')}: <strong class="font-mono" style="color: var(--text-main);">{selectedProduct.commodity_code || '—'}</strong></div>
-          <div>{t('products.col.unit')}: <strong style="color: var(--text-main);">{formatUnit(selectedProduct.unit) || '—'}</strong></div>
-          <div>{t('products.col.weight')}: <strong class="font-mono" style="color: var(--text-main);">{Number.parseFloat(selectedProduct.weight || '0') > 0 ? `${formatNumber(selectedProduct.weight, 4)} kg` : '—'}</strong></div>
+        <div class="border-b pb-2" style="border-color: var(--border-color);">
+          <div class="select-text font-mono text-sm font-bold">{selectedProduct.part_code}</div>
+          {#if selectedProduct.description}
+            <div class="mt-0.5 text-xs" style="color: var(--text-muted);">{selectedProduct.description}</div>
+          {/if}
         </div>
+        <table class="mt-2 w-full border-collapse text-[11px]">
+          <tbody class="divide-y" style="border-color: var(--border-color);">
+            <tr style="border-color: var(--border-color);">
+              <td class="whitespace-nowrap py-1.5 pr-4" style="color: var(--text-muted);">{t('products.col.company')}</td>
+              <td class="py-1.5 text-right font-semibold" style="color: var(--text-main);">
+                {formatCompany(selectedProduct.company_code, companyNames)}
+              </td>
+            </tr>
+            <tr style="border-color: var(--border-color);">
+              <td class="whitespace-nowrap py-1.5 pr-4" style="color: var(--text-muted);">{t('products.col.hsCode')}</td>
+              <td class="select-text py-1.5 text-right font-mono font-semibold tabular-nums" style="color: var(--text-main);">
+                {selectedProduct.commodity_code || '—'}
+              </td>
+            </tr>
+            <tr style="border-color: var(--border-color);">
+              <td class="whitespace-nowrap py-1.5 pr-4" style="color: var(--text-muted);">{t('products.col.unit')}</td>
+              <td class="py-1.5 text-right font-semibold" style="color: var(--text-main);">
+                {formatUnit(selectedProduct.unit) || '—'}
+              </td>
+            </tr>
+            <tr style="border-color: var(--border-color);">
+              <td class="whitespace-nowrap py-1.5 pr-4" style="color: var(--text-muted);">Weight</td>
+              <td class="select-text py-1.5 text-right font-mono font-semibold tabular-nums" style="color: var(--text-main);">
+                {Number.parseFloat(selectedProduct.weight || '0') > 0 ? `${formatNumber(selectedProduct.weight, 4)} kg` : '—'}
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
       <div>
-        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
+        <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
           {t('products.referencedIn')} ({loadingConsignments ? '…' : productConsignments.length})
         </h3>
         {#if loadingConsignments}
@@ -302,42 +326,77 @@
         {:else if productConsignments.length === 0}
           <p style="color: var(--text-muted);">{t('products.noConsignments')}</p>
         {:else}
-          <ul class="space-y-2">
-            {#each productConsignments as o}
-              <li class="flex items-center justify-between gap-2 rounded-md border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-2">
-                    <a
-                      href={`/consignments/${o.id}`}
-                      onclick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                          e.preventDefault();
-                          onNavigate?.('consignments', String(o.id));
-                        }
-                      }}
-                      class="select-text font-mono font-bold underline-offset-2 hover:underline"
-                      style="color: var(--accent);"
-                    >
-                      #{o.consignment_number}
-                    </a>
-                    <StatusBadge label={formatState(o.effective_state || o.state)} tone={stateTone(o.effective_state || o.state)} />
-                  </div>
-                  <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">
-                    {(o.consignment_date ?? '').slice(0, 10)} · {formatCompany(o.company, companyNames)} · {formatCountry(o.destination_country)}
-                  </div>
-                </div>
-                <a
-                  href={`/api/consignments/${o.id}/pdf/delivery_note`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="shrink-0 rounded border px-2 py-1 text-[11px] font-semibold"
-                  style="border-color: var(--border-color); background: var(--bg-main);"
-                >
-                  PDF
-                </a>
-              </li>
-            {/each}
-          </ul>
+          <div class="overflow-x-auto rounded-lg border" style="border-color: var(--border-color); background: var(--bg-card);">
+            <table class="w-full border-collapse text-[11px]">
+              <tbody class="divide-y" style="border-color: var(--border-color);">
+                {#each productConsignments as o (o.id)}
+                  <tr class="transition-colors hover:opacity-90" style="border-color: var(--border-color);">
+                    <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2 font-mono font-bold tabular-nums">
+                      <a
+                        href={`/shipments/${o.id}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('consignments', String(o.id));
+                          }
+                        }}
+                        class="select-text underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        #{o.consignment_number}
+                      </a>
+                    </td>
+                    <td class="whitespace-nowrap px-1.5 py-1.5">
+                      <StatusBadge label={formatState(o.effective_state || o.state)} tone={stateTone(o.effective_state || o.state)} />
+                    </td>
+                    <td class="w-full max-w-0 px-2 py-1.5">
+                      <div class="flex min-w-0 items-center gap-1.5 truncate">
+                        {#if o.recipient_name}
+                          <a
+                            href={`/customers/${encodeURIComponent(o.recipient_id ? String(o.recipient_id) : o.recipient_name)}`}
+                            onclick={(e) => {
+                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                                e.preventDefault();
+                                onNavigate?.('customers', o.recipient_id ? String(o.recipient_id) : o.recipient_name);
+                              }
+                            }}
+                            class="truncate font-medium underline-offset-2 hover:underline"
+                            style="color: var(--accent);"
+                            title={o.recipient_name}
+                          >
+                            {o.recipient_name}
+                          </a>
+                          {#if o.destination_country}
+                            <span class="shrink-0 font-mono text-[10px]" style="color: var(--text-muted);">
+                              ({o.destination_country})
+                            </span>
+                          {/if}
+                        {:else}
+                          <span class="truncate" style="color: var(--text-muted);">
+                            {formatCountry(o.destination_country)}
+                          </span>
+                        {/if}
+                      </div>
+                    </td>
+                    <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums" style="color: var(--text-muted);">
+                      {(o.consignment_date ?? '').slice(0, 10) || '—'}
+                    </td>
+                    <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
+                      <a
+                        href={`/api/consignments/${o.id}/pdf/delivery_note`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="rounded border px-1.5 py-0.5 text-[10px] font-semibold"
+                        style="border-color: var(--border-color); background: var(--bg-main);"
+                      >
+                        PDF
+                      </a>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
         {/if}
       </div>
     </div>

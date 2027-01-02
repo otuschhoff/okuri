@@ -209,6 +209,9 @@ func (s *Server) handleListProductConsignments(w http.ResponseWriter, r *http.Re
 		writeDomainError(w, err)
 		return
 	}
+	if len(list) > 0 {
+		s.deps.V2Store.EnrichConsignments(r.Context(), list)
+	}
 	writeJSON(w, http.StatusOK, list)
 }
 
