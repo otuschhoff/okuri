@@ -51,6 +51,7 @@
     total_sum?: string;
     gross_weight?: string;
     forwarder?: string;
+    forwarder_name?: string;
     sales_executive?: string;
     printed?: boolean;
   }
@@ -1397,19 +1398,27 @@
             {#each activeDocs as doc}
               <li class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
                 <div class="mb-2 flex items-center justify-between gap-2 border-b pb-1.5" style="border-color: var(--border-color);">
-                  <div class="flex items-center gap-1.5 font-semibold">
-                    <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                  <a
+                    href={docPdfPath(activeConsignment.id, doc.document_type)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1.5 font-semibold underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                    title={`Open ${docTypeLabel(doc.document_type)} #${doc.doc_number || doc.id} PDF`}
+                  >
+                    <FileText class="h-3.5 w-3.5 shrink-0" />
                     <span>{docTypeLabel(doc.document_type)}</span>
                     <span class="select-text font-mono">#{doc.doc_number || doc.id}</span>
-                  </div>
+                    <ExternalLink class="h-2.5 w-2.5 opacity-65" />
+                  </a>
                   {#if doc.doc_date}
                     <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">{doc.doc_date}</span>
                   {/if}
                 </div>
                 <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11px]">
-                  {#if doc.invoice_number}
+                  {#if doc.invoice_number && doc.invoice_number.trim() !== (doc.doc_number ?? '').trim()}
                     <div class="flex items-baseline justify-between gap-2">
-                      <dt style="color: var(--text-muted);">Invoice</dt>
+                      <dt style="color: var(--text-muted);">External Invoice</dt>
                       <dd class="select-text font-mono font-semibold" style="color: var(--text-main);">{doc.invoice_number}</dd>
                     </div>
                   {/if}
@@ -1436,18 +1445,18 @@
                       <dt style="color: var(--text-muted);">Forwarder</dt>
                       <dd>
                         <a
-                          href="/routing"
+                          href={`/routing/${encodeURIComponent(doc.forwarder)}`}
                           onclick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                               e.preventDefault();
-                              onNavigate?.('routing');
+                              onNavigate?.('routing', doc.forwarder);
                             }
                           }}
-                          class="select-text font-mono font-semibold underline-offset-2 hover:underline"
+                          class="select-text font-semibold underline-offset-2 hover:underline"
                           style="color: var(--accent);"
-                          title="Open Forwarder Routing & Costs"
+                          title="Inspect forwarder tariffs and linked shipments"
                         >
-                          {doc.forwarder}
+                          {doc.forwarder_name ? `${doc.forwarder_name} (${doc.forwarder})` : doc.forwarder}
                         </a>
                       </dd>
                     </div>

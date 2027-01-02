@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { formatAuditAction, formatDateTime, formatMoney, formatNumber, formatTableCell, formatUnit, isMoneyColumn } from './labels';
+import {
+  formatAuditAction,
+  formatDateTime,
+  formatMoney,
+  formatNumber,
+  formatTableCell,
+  formatUnit,
+  incotermInfo,
+  isMoneyColumn,
+  stripDateTimePrefix
+} from './labels';
 
 describe('number and money formatting', () => {
   it('strips unnecessary trailing decimals on general numbers', () => {
@@ -46,5 +56,19 @@ describe('number and money formatting', () => {
     expect(formatAuditAction(4, '2x ZRE-Socionext').title).toBe('Document printed');
     expect(formatAuditAction(1, '').title).toBe('Consignment created');
     expect(formatDateTime('2025-12-04T11:20:39.894Z')).not.toContain('T11:20:39.894Z');
+  });
+
+  it('resolves Incoterms 2020 and legacy terms cleanly', () => {
+    expect(incotermInfo('FCA')?.name).toBe('Free Carrier');
+    expect(incotermInfo(' ddp munich ')?.code).toBe('DDP');
+    expect(incotermInfo('DDU')?.code).toBe('DDU');
+    expect(incotermInfo('UNKNOWN')).toBeNull();
+    expect(incotermInfo('')).toBeNull();
+  });
+
+  it('strips leading date and datetime prefixes for display while leaving names intact', () => {
+    expect(stripDateTimePrefix('2026-12-15 - 10-43-17 - FedEx Shipping Label.pdf')).toBe('FedEx Shipping Label.pdf');
+    expect(stripDateTimePrefix('2026-12-15 - Commercial Invoice #893.pdf')).toBe('Commercial Invoice #893.pdf');
+    expect(stripDateTimePrefix('claim Flo.pdf')).toBe('claim Flo.pdf');
   });
 });

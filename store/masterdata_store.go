@@ -129,6 +129,7 @@ type ConsignmentDocument struct {
 	TotalSum        string `json:"total_sum,omitempty"`
 	GrossWeight     string `json:"gross_weight,omitempty"`
 	Forwarder       string `json:"forwarder,omitempty"`
+	ForwarderName   string `json:"forwarder_name,omitempty"`
 	SalesExecutive  string `json:"sales_executive,omitempty"`
 	Printed         bool   `json:"printed,omitempty"`
 }

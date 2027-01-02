@@ -23,6 +23,14 @@ describe('SPA router', () => {
     expect(formatRoute('dashboard')).toBe('/dashboard');
     expect(formatRoute('consignments', '894')).toBe('/consignments/894');
     expect(formatRoute('customers', '42')).toBe('/customers/42');
+    expect(formatRoute('routing', '994')).toBe('/routing/994');
     expect(formatRoute('masterdata', 'bPart', 'ABC-123')).toBe('/masterdata/bPart?q=ABC-123');
+  });
+
+  it('supports friendly harmonized route aliases', () => {
+    expect(parseRoute('/shipments/3031')).toEqual({ tab: 'consignments', objectId: '3031' });
+    expect(parseRoute('/recipients/239')).toEqual({ tab: 'customers', objectId: '239' });
+    expect(parseRoute('/purchase-orders/PO-123')).toEqual({ tab: 'customer-orders', objectId: 'PO-123' });
+    expect(parseRoute('/routing/994')).toEqual({ tab: 'routing', objectId: '994' });
   });
 });

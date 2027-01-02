@@ -224,7 +224,11 @@
           onSelectId={(id, q) => navigate('masterdata', id, q)}
         />
       {:else if activeTab === 'routing'}
-        <RoutingView />
+        <RoutingView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('routing', id)}
+          onNavigate={navigate}
+        />
       {:else if activeTab === 'prefcalc'}
         <PrefCalcView />
       {:else if activeTab === 'migration'}

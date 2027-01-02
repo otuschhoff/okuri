@@ -207,6 +207,30 @@ func InitSQLiteSchema(ctx context.Context, h *db.Handle) error {
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_bCommodityCodeSOVA_code ON bCommodityCodeSOVA (sCommodityCode, dValidFrom)`,
 
+		`CREATE TABLE IF NOT EXISTS bForwarder (
+			idForwarder INTEGER PRIMARY KEY AUTOINCREMENT,
+			sCompany TEXT NOT NULL DEFAULT '',
+			sForwarder TEXT NOT NULL DEFAULT '',
+			idAddress INTEGER NOT NULL DEFAULT 0,
+			sMatchCode TEXT NOT NULL DEFAULT '',
+			sCustomerNumber TEXT NOT NULL DEFAULT '',
+			sTrackingLink TEXT NOT NULL DEFAULT '',
+			sDescription TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_bForwarder_code ON bForwarder (sCompany, sForwarder)`,
+		`CREATE TABLE IF NOT EXISTS bForwarderCargoTariff (
+			idForwarderCargoTariff INTEGER PRIMARY KEY AUTOINCREMENT,
+			sCompany TEXT NOT NULL DEFAULT '',
+			sForwarder TEXT NOT NULL DEFAULT '',
+			sCargoTariff TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_bFwdTariff_fwd ON bForwarderCargoTariff (sCompany, sForwarder)`,
+		`CREATE TABLE IF NOT EXISTS bForwarderZone (
+			idForwarderZone INTEGER PRIMARY KEY AUTOINCREMENT,
+			idForwarderCargoTariff INTEGER NOT NULL DEFAULT 0,
+			sZoneNumber TEXT NOT NULL DEFAULT '',
+			sDescription TEXT NOT NULL DEFAULT ''
+		)`,
 		`CREATE TABLE IF NOT EXISTS bForwarderRouting (
 			xidForwarderRouting TEXT PRIMARY KEY,
 			sCompany TEXT NOT NULL,

@@ -169,6 +169,7 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		writeDomainError(w, err)
 		return
 	}
+	s.enrichDocumentForwarderNames(r.Context(), docs, s.excludedCompanies(r))
 	files, _ := s.deps.MasterData.ListFilesByOwner(r.Context(), c.GUID)
 	docID := c.MainDocumentID
 	if docID <= 0 {
@@ -221,6 +222,20 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		"items":           items,
 		"packing":         packing,
 	})
+}
+
+func (s *Server) enrichDocumentForwarderNames(ctx context.Context, docs []store.ConsignmentDocument, excl []string) {
+	if len(docs) == 0 {
+		return
+	}
+	fwdNames := s.deps.MasterData.LookupForwarderNames(ctx, excl...)
+	for i := range docs {
+		if code := strings.TrimSpace(docs[i].Forwarder); code != "" {
+			if name, ok := fwdNames[code]; ok {
+				docs[i].ForwarderName = name
+			}
+		}
+	}
 }
 
 func (s *Server) enrichCarrierShippingMetrics(
