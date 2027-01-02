@@ -176,7 +176,26 @@ func loadLogoDataURI(rawPath string) string {
 	return "data:" + mimeType + ";base64," + b64
 }
 
-func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, payload map[string]any) {
+func setIfNonEmpty(payload map[string]any, key, value string) {
+	if trimmed := strings.TrimSpace(value); trimmed != "" {
+		payload[key] = trimmed
+	}
+}
+
+func formatSellerCityCountry(postcode, city, countryCode string) string {
+	cityLine := strings.TrimSpace(strings.TrimSpace(postcode) + " " + strings.TrimSpace(city))
+	cc := strings.TrimSpace(countryCode)
+	switch {
+	case cityLine != "" && cc != "":
+		return cityLine + ", " + cc
+	case cityLine != "":
+		return cityLine
+	default:
+		return cc
+	}
+}
+
+func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, docType reports.DocumentType, payload map[string]any) {
 	if payload == nil {
 		return
 	}
@@ -185,60 +204,106 @@ func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, 
 	if s.deps.MasterData != nil {
 		sellerAddr, _ = s.deps.MasterData.ResolveCompanyAddress(ctx, companyCode)
 	}
-	name := firstNonEmptyStr(sellerCfg.Name, sellerAddr.Name1)
 	street := firstNonEmptyStr(sellerCfg.Street, strings.TrimSpace(strings.TrimSpace(sellerAddr.Street1)+" "+strings.TrimSpace(sellerAddr.HouseNumber)))
-	postcode := firstNonEmptyStr(sellerCfg.Postcode, sellerAddr.Zip)
-	city := firstNonEmptyStr(sellerCfg.City, sellerAddr.City)
-	cityLine := strings.TrimSpace(postcode + " " + city)
-	cc := strings.TrimSpace(sellerCfg.CountryCode)
-	cityCountry := cityLine
-	if cityCountry != "" && cc != "" {
-		cityCountry += ", " + cc
-	} else if cityCountry == "" {
-		cityCountry = cc
+	cityCountry := formatSellerCityCountry(
+		firstNonEmptyStr(sellerCfg.Postcode, sellerAddr.Zip),
+		firstNonEmptyStr(sellerCfg.City, sellerAddr.City),
+		sellerCfg.CountryCode,
+	)
+	setIfNonEmpty(payload, "SellerName", firstNonEmptyStr(sellerCfg.Name, sellerAddr.Name1))
+	setIfNonEmpty(payload, "SellerStreet", street)
+	setIfNonEmpty(payload, "SellerCityLine", cityCountry)
+	if street != "" && cityCountry != "" {
+		payload["SellerAddress"] = street + ", " + cityCountry
+	} else {
+		setIfNonEmpty(payload, "SellerAddress", firstNonEmptyStr(street, cityCountry))
 	}
-	var addrParts []string
-	if street != "" {
-		addrParts = append(addrParts, street)
-	}
-	if cityCountry != "" {
-		addrParts = append(addrParts, cityCountry)
-	}
-	if name != "" {
-		payload["SellerName"] = name
-	}
-	if street != "" {
-		payload["SellerStreet"] = street
-	}
-	if cityCountry != "" {
-		payload["SellerCityLine"] = cityCountry
-	}
-	if len(addrParts) > 0 {
-		payload["SellerAddress"] = strings.Join(addrParts, ", ")
-	}
-	if phone := strings.TrimSpace(sellerCfg.ContactPhone); phone != "" {
-		payload["SellerPhone"] = phone
-	}
-	if fax := strings.TrimSpace(sellerCfg.Fax); fax != "" {
-		payload["SellerFax"] = fax
-	}
-	if web := strings.TrimSpace(sellerCfg.Website); web != "" {
-		payload["SellerWebsite"] = web
-	}
+	setIfNonEmpty(payload, "SellerPhone", sellerCfg.ContactPhone)
+	setIfNonEmpty(payload, "SellerFax", sellerCfg.Fax)
+	setIfNonEmpty(payload, "SellerWebsite", sellerCfg.Website)
+	setIfNonEmpty(payload, "LogoText", sellerCfg.LogoText)
+	setIfNonEmpty(payload, "LogoTagline", sellerCfg.LogoTagline)
 	if mimeType, b64 := loadLogoParts(sellerCfg.LogoPath); mimeType != "" && b64 != "" {
 		payload["LogoDataURI"] = "data:" + mimeType + ";base64," + b64
 		payload["LogoMIME"] = mimeType
 		payload["LogoBase64"] = b64
 	}
-	if lt := strings.TrimSpace(sellerCfg.LogoText); lt != "" {
-		payload["LogoText"] = lt
-	}
-	if tag := strings.TrimSpace(sellerCfg.LogoTagline); tag != "" {
-		payload["LogoTagline"] = tag
-	}
 	if len(sellerCfg.LegalFooterLines) > 0 {
-		payload["LegalFooterLines"] = sellerCfg.LegalFooterLines
+		if docType == reports.DocDeliveryNote || docType == reports.DocPackingList {
+			payload["LegalFooterLines"] = reports.FilterNonFinancialFooterLines(sellerCfg.LegalFooterLines)
+		} else {
+			payload["LegalFooterLines"] = sellerCfg.LegalFooterLines
+		}
 	}
+}
+
+func selectDeliveryNoteDocumentMeta(docs []store.ConsignmentDocument) *reports.ConsignmentDocumentMeta {
+	if len(docs) == 0 {
+		return nil
+	}
+	chosen := docs[0]
+	for _, d := range docs {
+		if strings.EqualFold(strings.TrimSpace(d.DocumentType), "LS") {
+			chosen = d
+			break
+		}
+	}
+	return &reports.ConsignmentDocumentMeta{
+		DocumentType:    chosen.DocumentType,
+		DocNumber:       chosen.DocNumber,
+		DocDate:         chosen.DocDate,
+		OrderNumber:     chosen.OrderNumber,
+		CustomerOrderNr: chosen.CustomerOrderNr,
+		DeliveryNoteNo:  chosen.DeliveryNoteNo,
+		InvoiceNumber:   chosen.InvoiceNumber,
+		ReferenceNumber: chosen.ReferenceNumber,
+		Incoterm:        chosen.Incoterm,
+		ForwarderName:   firstNonEmptyStr(chosen.ForwarderName, chosen.Forwarder),
+		SalesExecutive:  chosen.SalesExecutive,
+		GrossWeight:     chosen.GrossWeight,
+		Currency:        chosen.Currency,
+		TotalSum:        chosen.TotalSum,
+	}
+}
+
+func (s *Server) buildDeliveryNotePDFPayload(ctx context.Context, c domain.Consignment, docID int) (map[string]any, error) {
+	items, err := s.deps.Consignments.ListDocumentItems(ctx, docID)
+	if err != nil {
+		return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
+	}
+	var recipient domain.Address
+	var docs []store.ConsignmentDocument
+	if s.deps.MasterData != nil {
+		recipient, _ = s.deps.MasterData.ResolveConsignmentRecipient(ctx, c)
+		docs, _ = s.deps.MasterData.ListConsignmentDocuments(ctx, c.ID, c.MainDocumentID)
+		s.enrichDocumentForwarderNames(ctx, docs, nil)
+	}
+	serialMap := make(map[string][]domain.DocumentItemSerialNumber, len(items))
+	for _, it := range items {
+		if sns, snErr := s.deps.Consignments.ListSerialNumbers(ctx, it.GUID); snErr == nil {
+			serialMap[it.GUID] = sns
+		}
+	}
+	pack := s.summarizeConsignmentPacking(ctx, c.GUID)
+	var tracking []string
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(ctx) {
+		ci := s.deps.V2Store.GetConsignmentCarrierInfo(ctx, int64(c.ID))
+		tracking = append(tracking, ci.TrackingIDs...)
+	}
+	sellerCfg := s.deps.Config.Invoicing.SellerForCompany(c.Company)
+	return reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+		Consignment:      c,
+		Document:         selectDeliveryNoteDocumentMeta(docs),
+		Recipient:        recipient,
+		Items:            items,
+		SerialsByItem:    serialMap,
+		PackingSummary:   pack.summary,
+		PackingDims:      pack.dims,
+		GrossWeight:      pack.grossWt,
+		NetWeight:        pack.netWt,
+		TrackingNumbers:  tracking,
+		LegalFooterLines: sellerCfg.LegalFooterLines,
+	}), nil
 }
 
 func packingNodeLabel(n domain.Packing) string {
@@ -399,7 +464,7 @@ func (s *Server) renderConsignmentDocumentPDF(
 	if err != nil {
 		return nil, "", err
 	}
-	s.applySellerLetterhead(ctx, c.Company, payload)
+	s.applySellerLetterhead(ctx, c.Company, docType, payload)
 	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(ctx, docType, payload)
 	if err != nil {
 		return nil, "", err //nolint:wrapcheck // reports error handled by writeDomainError

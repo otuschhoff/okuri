@@ -1,4 +1,13 @@
 {{define "document"}}
+{{if .Source.ContinuationTitle}}
+<div class="cont-header">{{.Source.ContinuationTitle}}</div>
+{{end}}
+{{if .Source.LegalFooterLines}}
+<footer class="legal-footer">
+  {{range .Source.LegalFooterLines}}<div>{{.}}</div>{{end}}
+</footer>
+{{end}}
+
 {{if or .Source.SellerName .Source.SellerStreet .Source.SellerAddress .Source.LogoText .Source.LogoBase64}}
 <div class="letterhead">
   <div class="letterhead-left">
@@ -20,50 +29,54 @@
   </div>
 </div>
 {{end}}
-<table class="doc-meta">
-  <tbody>
-    <tr>
-      <td class="doc-meta-title">DELIVERY NOTE:</td>
-      <td>{{.Source.ConsignmentNumber}}</td>
-    </tr>
-    <tr>
-      <td class="doc-meta-label">Date:</td>
-      <td>{{.Source.ConsignmentDate}}</td>
-    </tr>
-  </tbody>
-</table>
 
-<table class="addr-grid">
-  <thead>
-    <tr>
-      <th>Shipping Address</th>
-      <th>Delivery Details</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td>
-        {{if .Source.RecipientName}}<div>{{.Source.RecipientName}}</div>{{end}}
-        {{if .Source.RecipientName2}}<div>{{.Source.RecipientName2}}</div>{{end}}
-        {{if .Source.RecipientStreet}}<div>{{.Source.RecipientStreet}}</div>{{end}}
-        {{if .Source.RecipientCityLine}}<div>{{.Source.RecipientCityLine}}</div>{{end}}
-        {{if and (not .Source.RecipientStreet) (not .Source.RecipientCityLine) .Source.RecipientAddress}}<div>{{.Source.RecipientAddress}}</div>{{end}}
-        {{if .Source.DestinationCountry}}<div>{{.Source.DestinationCountry}}</div>{{end}}
-      </td>
-      <td>
-        <div>Consignment: #{{.Source.ConsignmentNumber}}</div>
-        <div>Destination: {{.Source.DestinationCountry}}</div>
-        <div>Status: {{.Source.State}}</div>
-      </td>
-    </tr>
-  </tbody>
-</table>
+<div class="doc-title-bar">DELIVERY NOTE</div>
 
+<div class="addr-flex">
+  <div class="addr-col">
+    <div class="addr-heading">Ship To</div>
+    {{if .Source.RecipientName}}<div class="addr-name">{{.Source.RecipientName}}</div>{{end}}
+    {{if .Source.RecipientName2}}<div class="addr-line">{{.Source.RecipientName2}}</div>{{end}}
+    {{if .Source.RecipientStreet}}<div class="addr-line">{{.Source.RecipientStreet}}</div>{{end}}
+    {{if .Source.RecipientCityLine}}<div class="addr-line">{{.Source.RecipientCityLine}}</div>{{end}}
+    {{if and (not .Source.RecipientStreet) (not .Source.RecipientCityLine) .Source.RecipientAddress}}<div class="addr-line">{{.Source.RecipientAddress}}</div>{{end}}
+    {{if .Source.DestinationCountry}}<div class="addr-line">{{.Source.DestinationCountry}}</div>{{end}}
+  </div>
+  <div class="addr-col">
+    <div class="addr-heading">Document Reference</div>
+    <div class="meta-row">
+      <div class="meta-k">Delivery Note No.:</div>
+      <div class="meta-v">{{.Source.DeliveryNoteNo}}</div>
+    </div>
+    <div class="meta-row">
+      <div class="meta-k">Delivery Date:</div>
+      <div class="meta-v">{{.Source.ConsignmentDate}}</div>
+    </div>
+    {{if .Source.OrderNumber}}
+    <div class="meta-row">
+      <div class="meta-k">Customer PO:</div>
+      <div class="meta-v">{{.Source.OrderNumber}}</div>
+    </div>
+    {{end}}
+    <div class="meta-row">
+      <div class="meta-k">Consignment:</div>
+      <div class="meta-v">#{{.Source.ConsignmentNumber}}</div>
+    </div>
+    {{if .Source.ContactName}}
+    <div class="meta-row">
+      <div class="meta-k">Contact:</div>
+      <div class="meta-v">{{.Source.ContactName}}</div>
+    </div>
+    {{end}}
+  </div>
+</div>
+
+{{if .Source.HasSerialNumbers}}
 <table class="items-table">
   <thead>
     <tr>
       <th class="w-xs">Pos.</th>
-      <th class="w-dn-item">Item</th>
+      <th class="w-dn-item">Item / Description</th>
       <th class="num w-md">Quantity</th>
       <th class="w-dn-serial">Serial Numbers</th>
     </tr>
@@ -81,31 +94,101 @@
       <td class="w-dn-serial">{{.Serials}}</td>
     </tr>
     {{end}}
+    {{if .Source.TotalQuantity}}
+    <tr class="total-row">
+      <td class="nowrap w-xs">Total</td>
+      <td class="w-dn-item">{{.Source.ItemCount}} {{if eq .Source.ItemCount 1}}line item{{else}}line items{{end}}</td>
+      <td class="num w-md">{{.Source.TotalQuantity}}</td>
+      <td class="w-dn-serial"></td>
+    </tr>
+    {{end}}
   </tbody>
 </table>
+{{else}}
+<table class="items-table">
+  <thead>
+    <tr>
+      <th class="w-xs">Pos.</th>
+      <th class="w-dn-item-wide">Item / Description</th>
+      <th class="num w-dn-qty">Quantity</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{range .Source.Items}}
+    <tr>
+      <td class="nowrap w-xs">{{.ItemNumber}}</td>
+      <td class="w-dn-item-wide">
+        <div class="item-part">{{.Part}}</div>
+        {{if .Description}}<div class="item-sub">{{.Description}}</div>{{end}}
+        {{if .Description2}}<div class="item-sub">{{.Description2}}</div>{{end}}
+      </td>
+      <td class="num w-dn-qty">{{.Quantity}}{{if .QuantityUnit}} {{.QuantityUnit}}{{end}}</td>
+    </tr>
+    {{end}}
+    {{if .Source.TotalQuantity}}
+    <tr class="total-row">
+      <td class="nowrap w-xs">Total</td>
+      <td class="w-dn-item-wide">{{.Source.ItemCount}} {{if eq .Source.ItemCount 1}}line item{{else}}line items{{end}}</td>
+      <td class="num w-dn-qty">{{.Source.TotalQuantity}}</td>
+    </tr>
+    {{end}}
+  </tbody>
+</table>
+{{end}}
 
+{{if .Source.HasLogistics}}
 <table class="details-band">
   <tbody>
+    {{if .Source.ForwarderName}}
     <tr>
-      <td class="details-label">Consignment:</td>
-      <td>#{{.Source.ConsignmentNumber}}</td>
+      <td class="details-label">Carrier / Forwarder:</td>
+      <td>{{.Source.ForwarderName}}</td>
+      <td class="details-extra"></td>
     </tr>
+    {{end}}
+    {{if .Source.Incoterm}}
     <tr>
-      <td class="details-label">Destination Country:</td>
-      <td>{{.Source.DestinationCountry}}</td>
+      <td class="details-label">Terms of Delivery:</td>
+      <td>{{.Source.Incoterm}}</td>
+      <td class="details-extra"></td>
     </tr>
+    {{end}}
+    {{if or .Source.PackingSummary .Source.PackingDims}}
     <tr>
-      <td class="details-label">Status:</td>
-      <td>{{.Source.State}}</td>
+      <td class="details-label">Handling Units:</td>
+      <td>{{.Source.PackingSummary}}</td>
+      <td class="details-extra">{{.Source.PackingDims}}</td>
     </tr>
+    {{end}}
+    {{if .Source.GrossWeight}}
+    <tr>
+      <td class="details-label">Gross Weight:</td>
+      <td>{{.Source.GrossWeight}}</td>
+      <td class="details-extra">{{if .Source.NetWeight}}Net: {{.Source.NetWeight}}{{end}}</td>
+    </tr>
+    {{end}}
+    {{if .Source.TrackingSummary}}
+    <tr>
+      <td class="details-label">Tracking Number:</td>
+      <td>{{.Source.TrackingSummary}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
   </tbody>
 </table>
+{{end}}
 
-{{if .Source.LegalFooterLines}}
-<div class="legal-footer">
-  {{range .Source.LegalFooterLines}}<div>{{.}}</div>{{end}}
+<div class="notice-line">
+  Please inspect the goods immediately upon receipt and report any shortage, discrepancy, or visible transport damage within 48 hours, quoting the Delivery Note and Consignment number above.
+</div>
+
+<div class="receipt-box">
+  <div class="receipt-title">Proof of Receipt</div>
+  <div>Goods received in full and in good external condition.</div>
+  <div class="receipt-fields">
+    <div class="receipt-field">Date</div>
+    <div class="receipt-field">Recipient Name (Printed)</div>
+    <div class="receipt-field">Signature / Stamp</div>
+  </div>
 </div>
 {{end}}
-{{end}}
-
-{{define "page-number"}}<div class="page-num">Page {{.page.pageNumber}} / {{.page.pageNumberTotal}}</div>{{end}}

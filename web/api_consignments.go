@@ -774,18 +774,7 @@ func (s *Server) buildConsignmentPDFPayload(
 	}
 	switch docType {
 	case reports.DocDeliveryNote:
-		items, err := s.deps.Consignments.ListDocumentItems(ctx, docID)
-		if err != nil {
-			return nil, err //nolint:wrapcheck // domain/store error handled by writeDomainError
-		}
-		recipient, _ := s.deps.MasterData.ResolveConsignmentRecipient(ctx, c)
-		serialMap := make(map[string][]domain.DocumentItemSerialNumber, len(items))
-		for _, it := range items {
-			if sns, snErr := s.deps.Consignments.ListSerialNumbers(ctx, it.GUID); snErr == nil {
-				serialMap[it.GUID] = sns
-			}
-		}
-		return reports.BuildDeliveryNotePayload(c, recipient, items, serialMap), nil
+		return s.buildDeliveryNotePDFPayload(ctx, c, docID)
 	case reports.DocPackingList:
 		nodes, err := s.deps.Packing.ListPackingByOwner(ctx, c.GUID)
 		if err != nil {

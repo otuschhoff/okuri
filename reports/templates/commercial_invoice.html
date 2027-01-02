@@ -210,11 +210,9 @@
 {{end}}
 
 {{if or .Source.LegalFooterLines .Source.SellerVAT}}
-<div class="legal-footer">
+<footer class="legal-footer">
   {{range .Source.LegalFooterLines}}<div>{{.}}</div>{{end}}
   {{if and (not .Source.LegalFooterLines) .Source.SellerVAT}}<div>VAT ID No. {{.Source.SellerVAT}}{{if .Source.SellerIBAN}} · IBAN: {{.Source.SellerIBAN}}{{end}}{{if .Source.SellerBIC}} · BIC: {{.Source.SellerBIC}}{{end}}</div>{{end}}
-</div>
+</footer>
 {{end}}
 {{end}}
-
-{{define "page-number"}}<div class="page-num">Page {{.page.pageNumber}} / {{.page.pageNumberTotal}}</div>{{end}}

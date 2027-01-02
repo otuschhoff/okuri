@@ -54,6 +54,7 @@ const (
 	keyPart               = "Part"
 	keyQuantity           = "Quantity"
 	keyQuantityUnit       = "QuantityUnit"
+	keyGrossWeight        = "GrossWeight"
 
 	fontFamilyGoSans     = "GoSans"
 	fontFamilyHelvetica  = "Helvetica"
@@ -258,47 +259,6 @@ func (r *PDFRenderer) readTemplateAsset(name string) ([]byte, error) {
 	return data, nil
 }
 
-// BuildDeliveryNotePayload converts domain entities into template source data for [DocDeliveryNote].
-func BuildDeliveryNotePayload(
-	c domain.Consignment,
-	recipient domain.Address,
-	items []domain.DocumentItem,
-	serialsByItemGUID map[string][]domain.DocumentItemSerialNumber,
-) map[string]any {
-	rows := make([]map[string]any, 0, len(items))
-	for _, it := range items {
-		snList := serialsByItemGUID[it.GUID]
-		snCodes := make([]string, 0, len(snList))
-		for _, sn := range snList {
-			snCodes = append(snCodes, sn.SerialNumber)
-		}
-		rows = append(rows, map[string]any{
-			"ItemNumber":    formatInvoicePos(it.ItemNumber),
-			"Part":          it.Part,
-			keyDescription:  it.Description1,
-			"Description2":  it.Description2,
-			"Quantity":      formatCleanDecimal(it.Quantity),
-			keyQuantityUnit: formatUnitEN(it.QuantityUnit),
-			"Serials":       strings.Join(snCodes, ", "),
-		})
-	}
-	out := map[string]any{
-		keyConsignmentNumber:  c.ConsignmentNumber,
-		keyCompany:            strings.TrimSpace(c.Company),
-		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
-		keyState:              formatConsignmentState(c.State),
-		keyDestinationCountry: c.DestinationCountry,
-		"RecipientName":       recipient.Name1,
-		"RecipientName2":      recipient.Name2,
-		"RecipientStreet":     strings.TrimSpace(strings.TrimSpace(recipient.Street1) + " " + strings.TrimSpace(recipient.HouseNumber)),
-		"RecipientCityLine":   strings.TrimSpace(strings.TrimSpace(recipient.Zip) + " " + strings.TrimSpace(recipient.City)),
-		"RecipientAddress":    formatAddressLine(recipient),
-		"Items":               rows,
-	}
-	initLetterheadDefaults(out)
-	return out
-}
-
 // BuildPackingListPayload converts domain entities into template source data for [DocPackingList].
 func BuildPackingListPayload(
 	c domain.Consignment,
@@ -347,7 +307,7 @@ func BuildPackingListPayload(
 			keyQuantityUnit: n.QuantityUnit,
 			keyDescription:  n.Description,
 			"Count":         n.Count,
-			"GrossWeight":   formatCleanDecimal(n.GrossWeight),
+			keyGrossWeight:  formatCleanDecimal(n.GrossWeight),
 			"Tracking":      strings.Join(trackParts, ", "),
 		})
 	}
@@ -507,7 +467,7 @@ func BuildCommercialInvoicePayload(
 		"ForwarderName":      "",
 		"PackingSummary":     "",
 		"PackingDims":        "",
-		"GrossWeight":        "",
+		keyGrossWeight:       "",
 		"NetWeight":          "",
 		"PaymentTerms":       "",
 		"DueDate":            "",
