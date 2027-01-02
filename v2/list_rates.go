@@ -11,7 +11,10 @@ import (
 	"github.com/otuschhoff/okuri/carrierbridge"
 )
 
-const moneyRoundScale = 100.0
+const (
+	moneyRoundScale       = 100.0
+	fedexFreightMinKgBand = 68.0
+)
 
 // CarrierListZone maps an (origin_country, dest_country, service_group) lane
 // to an official carrier tariff zone (e.g. FedEx "R" for DE->FR, UPS "3" for DE->FR).
@@ -374,7 +377,11 @@ func buildPublishedListQuote(b listRateRow, destCountry string, price float64) c
 	if sourceNote == "" {
 		sourceNote = b.carrier + " published list tariff"
 	}
-	reason := fmt.Sprintf("Published list rate (%s · Zone %s · excl. contract discount & fuel)", sourceNote, b.zone)
+	reason := fmt.Sprintf("Published list rate (%s · Zone %s · door-to-door pickup incl., excl. contract discount & fuel)", sourceNote, b.zone)
+	// FedEx per-kg bands starting at >=68 kg represent FedEx IPF/IEF/Domestic Freight services
+	// capable of carrying individual pieces above the 68 kg parcel limit.
+	isFreight := strings.Contains(strings.ToUpper(b.serviceName), "FREIGHT") ||
+		(b.perKg && strings.EqualFold(b.carrier, "FedEx") && b.minWeightKg >= fedexFreightMinKgBand)
 	return carrierbridge.RateQuote{
 		Carrier:         b.carrier,
 		ServiceCode:     b.serviceCode,
@@ -386,6 +393,8 @@ func buildPublishedListQuote(b listRateRow, destCountry string, price float64) c
 		TransitDays:     days,
 		TimeDefinite:    b.timeDefinite,
 		CustomsIncluded: b.customsIncluded,
+		PickupIncluded:  true,
+		IsFreight:       isFreight,
 		TrackingLevel:   b.trackingLevel,
 		Reason:          reason,
 	}

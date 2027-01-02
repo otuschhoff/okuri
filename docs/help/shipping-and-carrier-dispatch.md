@@ -60,14 +60,27 @@ In real-world parcel and express shipping, **physical packing happens before fin
 
 Inside the **Shipment** detail drawer, open **Carrier Rates & Dispatch** to compare service options based on the shipment's destination, actual packed handling units, billable weight, and Incoterm.
 
-### How okuri sources recommendations (3 tiers)
+### How okuri sources recommendations (4 tiers)
 
 1. **Live Carrier Contract Rates (`Live Rate`)**
-   When direct carrier rating APIs are configured, okuri queries DHL Express, FedEx, and UPS in real time with your exact account contract, current monthly fuel surcharges, remote-area fees, and committed delivery date.
+   When direct carrier rating APIs are configured, okuri queries DHL Express, FedEx, and UPS in real time with your exact account contract, current monthly fuel surcharges, remote-area fees, optional live shipment insurance, and committed delivery date.
 2. **Static Freight Rate Cards (`Rate Card`)**
    For freight forwarders and LTL/pallet carriers that publish annual zone-and-weight tariffs, okuri resolves the matching zone and price from the forwarder routing matrix (**Forwarders & Routing**).
-3. **Historical Dispatch Benchmarks (`Historical`)**
-   When neither a live rating API nor a static zone card is configured for a route, okuri ranks the carriers and service levels most frequently used on past shipments to the same destination country and weight class, clearly labeled as a benchmark rather than a binding price.
+3. **Published Carrier List Rates (`List Rate`)**
+   For carriers whose live rating API is not yet enabled (for example FedEx or UPS prior to live API activation), okuri looks up official published Germany door-to-door list rates stored statically in `okuri.db` (`okuri rates import-list`). The moment live pricing is enabled for a carrier, `Live Rate` quotes automatically supersede its static `List Rate` rows.
+4. **Historical Dispatch Benchmarks (`Historical`)**
+   When no live, rate-card, or published list rate is available for a route, okuri ranks the carriers and service levels most frequently used on past shipments to the same destination country.
+
+### Selection Criteria, Pickup Default & Physical Parcel Limits
+
+- **Sender Pickup (Default On):** All quotes assume door-to-door pickup at the sender's address (`USE_SCHEDULED_PICKUP` for FedEx, shipper contract pickup for DHL, door-to-door business tables for UPS/FedEx list rates). Drop-off-only services are hidden unless you uncheck **Sender Pickup**.
+- **Max Delivery Duration, Customs, Insurance & Tracking:** Use the **Criteria** bar inside **Carrier Rates & Dispatch** to cap transit days, request live shipment insurance (pre-filled from the Commercial Invoice value), override EU/non-EU customs clearance, or require full parcel tracking.
+- **Physical Size & Weight Enforcement:** okuri checks every individual parcel (orientation-agnostic) against official carrier parcel limits before recommending a service:
+  - **FedEx Parcel:** max **68 kg/piece**, max longest side **274 cm**, max `L + 2W + 2H` **330 cm** (larger/heavier pieces automatically require **FedEx Freight**).
+  - **UPS Parcel:** max **70 kg/piece**, max longest side **274 cm**, max `L + 2W + 2H` **400 cm** (larger/heavier pieces require **UPS Freight**).
+  - **DHL Express Parcel:** max **70 kg/piece**, max longest side **300 cm**.
+  - **Additional Handling / Oversize Surcharges:** Parcels within hard limits but exceeding handling thresholds (e.g. `> 25 kg` / `> 31.5 kg`, longest side `> 100–121 cm`, or `L + girth > 300 cm`) remain visible with a **Surcharge Applies** warning.
+- **Pareto & Specialty Pruning:** Specialty non-commercial services (such as `MEDICAL EXPRESS`) and strictly more expensive options that add no faster delivery or time-definite morning guarantee are automatically moved under **Show filtered / dominated options** so the selection list stays focused.
 
 ### Practical selection factors beyond price
 - **Customer-Paid / `FCA` Shipments:** If the Incoterm is `FCA`, verify whether the recipient requires a specific carrier and customer account number.

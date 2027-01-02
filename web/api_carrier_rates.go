@@ -64,7 +64,7 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 
 	rawQuotes, liveNotes := s.collectRateQuotes(r, c, origin, destCountry, destZip, destCity, customsRequired, criteria, parcels, weight.BillableWeightKg)
 	notes = append(notes, liveNotes...)
-	visibleQuotes, hiddenQuotes := carrierbridge.FilterAndPruneQuotes(rawQuotes, origin.CountryCode, destCountry, customsRequired, criteria)
+	visibleQuotes, hiddenQuotes := carrierbridge.FilterAndPruneQuotes(rawQuotes, origin.CountryCode, destCountry, customsRequired, criteria, parcels...)
 
 	writeJSON(w, http.StatusOK, carrierbridge.ShipmentRatesResponse{
 		ConsignmentID:       c.ID,
@@ -110,12 +110,17 @@ func parseRateFilterCriteria(r *http.Request, defaultCurrency string) carrierbri
 	if rawTrk := strings.TrimSpace(q.Get("tracking")); rawTrk == "0" || strings.EqualFold(rawTrk, "false") {
 		requireTracking = false
 	}
+	requirePickup := true
+	if rawPU := strings.TrimSpace(q.Get("pickup")); rawPU == "0" || strings.EqualFold(rawPU, "false") {
+		requirePickup = false
+	}
 	return carrierbridge.RateFilterCriteria{
 		MaxDeliveryDays:   maxDays,
 		InsuranceValue:    insVal,
 		InsuranceCurrency: insCurr,
 		CustomsMode:       customsMode,
 		RequireTracking:   requireTracking,
+		RequirePickup:     requirePickup,
 	}
 }
 
@@ -227,6 +232,7 @@ func (s *Server) collectRateQuotes(
 			},
 			Parcels:           parcels,
 			CustomsRequired:   customsRequired,
+			RequirePickup:     criteria.RequirePickup,
 			InsuranceValue:    criteria.InsuranceValue,
 			InsuranceCurrency: criteria.InsuranceCurrency,
 		})
@@ -291,6 +297,7 @@ func (s *Server) collectStaticZoneQuotes(
 			TransitDays:     carrierbridge.EstimateTransitDays(label, destCountry),
 			TimeDefinite:    carrierbridge.DetectTimeDefinite(label),
 			CustomsIncluded: true,
+			PickupIncluded:  true,
 			TrackingLevel:   carrierbridge.TrackingLevelFull,
 			Reason:          fmt.Sprintf("Matched static routing rule (%s %s)", destCountry, destZip),
 		})
@@ -333,6 +340,7 @@ func (s *Server) collectHistoricalQuotes(r *http.Request, destCountry string) []
 			TransitDays:     carrierbridge.EstimateTransitDays(serviceLabel, destCountry),
 			TimeDefinite:    carrierbridge.DetectTimeDefinite(serviceLabel),
 			CustomsIncluded: true,
+			PickupIncluded:  true,
 			TrackingLevel:   carrierbridge.TrackingLevelFull,
 			HistoricalCount: b.ShipmentCount,
 			Reason:          reason,

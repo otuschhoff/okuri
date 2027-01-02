@@ -57,12 +57,15 @@ type RateQuote struct {
 	TransitDays     int      `json:"transit_days,omitempty"`
 	TimeDefinite    string   `json:"time_definite,omitempty"`
 	CustomsIncluded bool     `json:"customs_included"`
+	PickupIncluded  bool     `json:"pickup_included"`
+	IsFreight       bool     `json:"is_freight,omitempty"`
 	TrackingLevel   string   `json:"tracking_level,omitempty"`
 	InsuredValue    *float64 `json:"insured_value,omitempty"`
 	InsuranceCost   *float64 `json:"insurance_cost,omitempty"`
 	HistoricalCount int      `json:"historical_count,omitempty"`
 	Recommended     bool     `json:"recommended"`
 	Reason          string   `json:"reason,omitempty"`
+	Warnings        []string `json:"warnings,omitempty"`
 	PrunedReason    string   `json:"pruned_reason,omitempty"`
 }
 
@@ -74,6 +77,7 @@ type RateFilterCriteria struct {
 	InsuranceCurrency string  `json:"insurance_currency,omitempty"`
 	CustomsMode       string  `json:"customs_mode,omitempty"` // "auto" | "required" | "none"
 	RequireTracking   bool    `json:"require_tracking"`
+	RequirePickup     bool    `json:"require_pickup"`
 }
 
 // ShipmentRatesResponse is returned by GET /api/consignments/{id}/rates.
@@ -322,6 +326,9 @@ func checkQuoteCriteria(q RateQuote, customsRequired bool, criteria RateFilterCr
 	if criteria.RequireTracking && trackingRank(q.TrackingLevel) < trackingRank(TrackingLevelFull) {
 		return "Does not include full parcel tracking", true
 	}
+	if criteria.RequirePickup && !q.PickupIncluded {
+		return "Does not include pickup at sender's address", true
+	}
 	return "", false
 }
 
@@ -356,6 +363,9 @@ func isStrictlyDominatedPriced(candidate, other RateQuote) bool {
 		}
 	}
 	if candidate.CustomsIncluded && !other.CustomsIncluded {
+		return false
+	}
+	if candidate.PickupIncluded && !other.PickupIncluded {
 		return false
 	}
 	if trackingRank(candidate.TrackingLevel) > trackingRank(other.TrackingLevel) {
@@ -424,15 +434,17 @@ func findDominatedBy(candidates []RateQuote, idx int) string {
 }
 
 // FilterAndPruneQuotes applies specialty-service exclusion, live-supersedes-list/historical
-// deduplication, lane sanity checks, operator criteria filters, and same-carrier Pareto
-// dominance pruning. Pruned options are returned in hidden with explicit PrunedReason
-// strings so operators can optionally inspect them.
+// deduplication, lane sanity checks, per-parcel physical weight/dimension eligibility checks,
+// operator criteria filters (max delivery days, customs, full tracking, sender pickup), and
+// same-carrier Pareto dominance pruning. Pruned options are returned in hidden with explicit
+// PrunedReason strings so operators can optionally inspect them.
 func FilterAndPruneQuotes(
 	quotes []RateQuote,
 	originCountry string,
 	destCountry string,
 	customsRequired bool,
 	criteria RateFilterCriteria,
+	parcels ...ParcelDimensions,
 ) ([]RateQuote, []RateQuote) {
 	if len(quotes) == 0 {
 		return []RateQuote{}, nil
@@ -445,6 +457,17 @@ func FilterAndPruneQuotes(
 			q.PrunedReason = reason
 			hidden = append(hidden, q)
 			continue
+		}
+		if len(parcels) > 0 && q.Source != QuoteSourceLiveAPI {
+			ineligible, warns := CheckParcelEligibility(q.Carrier, q.IsFreight, parcels)
+			if ineligible != "" {
+				q.PrunedReason = ineligible
+				hidden = append(hidden, q)
+				continue
+			}
+			if len(warns) > 0 {
+				q.Warnings = append(q.Warnings, warns...)
+			}
 		}
 		candidates = append(candidates, q)
 	}

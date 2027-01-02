@@ -82,8 +82,8 @@ func TestConsignmentRatesEndpoint_VolumetricCustomsAndBenchmarks(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("unmarshal rates response: %v", err)
 	}
-	if resp.ConsignmentID != 701 || resp.DestinationCountry != "US" || !resp.CustomsRequired {
-		t.Errorf("unexpected shipment metadata: %+v", resp)
+	if resp.ConsignmentID != 701 || resp.DestinationCountry != "US" || !resp.CustomsRequired || !resp.Criteria.RequirePickup || !resp.Criteria.RequireTracking {
+		t.Errorf("unexpected shipment metadata/defaults (RequirePickup & RequireTracking must default true): %+v", resp)
 	}
 	// 450x440x420mm => 16.632 kg volumetric vs 1.2 kg actual -> billable 16.632 kg, dimensional_applied=true.
 	if resp.Weight.ParcelCount != 1 || resp.Weight.ActualWeightKg != 1.2 || resp.Weight.BillableWeightKg != 16.632 || !resp.Weight.DimensionalApplied {

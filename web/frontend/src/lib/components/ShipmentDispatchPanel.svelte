@@ -18,12 +18,15 @@
     transit_days?: number;
     time_definite?: string;
     customs_included?: boolean;
+    pickup_included?: boolean;
+    is_freight?: boolean;
     tracking_level?: string;
     insured_value?: number;
     insurance_cost?: number;
     historical_count?: number;
     recommended: boolean;
     reason?: string;
+    warnings?: string[];
     pruned_reason?: string;
   }
 
@@ -91,6 +94,7 @@
   let maxDays = $state('0');
   let customsMode = $state<'auto' | 'required' | 'none'>('auto');
   let requireTracking = $state(true);
+  let requirePickup = $state(true);
   let insureEnabled = $state(false);
   let insuranceValue = $state('');
   let insuranceCurrency = $state('EUR');
@@ -106,6 +110,7 @@
       maxDays = '0';
       customsMode = 'auto';
       requireTracking = true;
+      requirePickup = true;
       insureEnabled = false;
       insuranceValue = '';
       insuranceCurrency = 'EUR';
@@ -123,6 +128,7 @@
     if (Number.isFinite(md) && md > 0) qs.set('max_days', String(md));
     if (customsMode !== 'auto') qs.set('customs', customsMode);
     if (!requireTracking) qs.set('tracking', '0');
+    if (!requirePickup) qs.set('pickup', '0');
     if (insureEnabled) {
       const iv = Number.parseFloat(insuranceValue);
       if (Number.isFinite(iv) && iv > 0) {
@@ -303,6 +309,18 @@
         <label class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]" style="border-color: var(--border-color); color: var(--text-main);">
           <input
             type="checkbox"
+            checked={requirePickup}
+            onchange={() => {
+              requirePickup = !requirePickup;
+              applyCriteria();
+            }}
+          />
+          <span>Sender Pickup</span>
+        </label>
+
+        <label class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]" style="border-color: var(--border-color); color: var(--text-main);">
+          <input
+            type="checkbox"
             checked={requireTracking}
             onchange={() => {
               requireTracking = !requireTracking;
@@ -451,10 +469,24 @@
                             Insured{q.insurance_cost ? ` (+${formatMoney(q.insurance_cost, q.currency || 'EUR')})` : ''}
                           </span>
                         {/if}
+                        {#if q.warnings && q.warnings.length > 0}
+                          <span
+                            class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                            style="background: var(--status-warn-bg); color: var(--status-warn-fg);"
+                            title={q.warnings.join(' · ')}
+                          >
+                            Surcharge Applies
+                          </span>
+                        {/if}
                       </div>
                       <div class="truncate text-[10px]" style="color: var(--text-muted);">
                         {[q.estimated_days, q.reason].filter(Boolean).join(' · ')}
                       </div>
+                      {#if q.warnings && q.warnings.length > 0}
+                        <div class="mt-0.5 text-[9.5px]" style="color: var(--status-warn-fg);">
+                          {q.warnings.join(' · ')}
+                        </div>
+                      {/if}
                     </td>
                     <td class="whitespace-nowrap px-1.5 py-1.5 text-right">
                       <span class="inline-block rounded px-1.5 py-0.5 text-[9.5px] font-semibold" style={sourceStyle(q.source)}>

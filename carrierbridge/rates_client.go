@@ -58,6 +58,7 @@ type LiveRateRequest struct {
 	Destination       RateAddress
 	Parcels           []ParcelDimensions
 	CustomsRequired   bool
+	RequirePickup     bool
 	InsuranceValue    float64
 	InsuranceCurrency string
 	ShipDate          time.Time
@@ -174,7 +175,7 @@ func nextBusinessDay(now time.Time) time.Time {
 
 func buildRateCacheKey(req LiveRateRequest) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s:%s:%s|%s:%s:%s|%t|ins:%.2f:%s",
+	fmt.Fprintf(&b, "%s|%s:%s:%s|%s:%s:%s|%t|pu:%t|ins:%.2f:%s",
 		strings.TrimSpace(req.CompanyCode),
 		strings.ToUpper(strings.TrimSpace(req.Origin.CountryCode)),
 		strings.TrimSpace(req.Origin.PostalCode),
@@ -183,6 +184,7 @@ func buildRateCacheKey(req LiveRateRequest) string {
 		strings.TrimSpace(req.Destination.PostalCode),
 		strings.ToLower(strings.TrimSpace(req.Destination.CityName)),
 		req.CustomsRequired,
+		req.RequirePickup,
 		req.InsuranceValue,
 		strings.ToUpper(strings.TrimSpace(req.InsuranceCurrency)),
 	)
@@ -538,8 +540,9 @@ func parseDHLRateQuotes(raw []byte, req LiveRateRequest) []RateQuote {
 			TransitDays:     days,
 			TimeDefinite:    DetectTimeDefinite(name),
 			CustomsIncluded: true,
+			PickupIncluded:  code != "7" && code != "8",
 			TrackingLevel:   TrackingLevelFull,
-			Reason:          "Live contracted rate via DHL Express API",
+			Reason:          "Live contracted rate via DHL Express API (sender pickup incl.)",
 		}
 		if req.InsuranceValue > 0 {
 			iv := req.InsuranceValue
@@ -700,6 +703,10 @@ func buildFedExRatePayload(account string, req LiveRateRequest) map[string]any {
 		}
 		pkgItems = append(pkgItems, item)
 	}
+	pickupType := "USE_SCHEDULED_PICKUP"
+	if !req.RequirePickup {
+		pickupType = "DROPOFF_AT_FEDEX_LOCATION"
+	}
 	return map[string]any{
 		"accountNumber":                map[string]string{"value": account},
 		"rateRequestControlParameters": map[string]any{"returnTransitTimes": true},
@@ -716,14 +723,14 @@ func buildFedExRatePayload(account string, req LiveRateRequest) map[string]any {
 					"countryCode": strings.ToUpper(strings.TrimSpace(req.Destination.CountryCode)),
 				},
 			},
-			"pickupType":                "DROPOFF_AT_FEDEX_LOCATION",
+			"pickupType":                pickupType,
 			"rateRequestType":           []string{"ACCOUNT", "LIST"},
 			"requestedPackageLineItems": pkgItems,
 		},
 	}
 }
 
-func parseFedExRateQuotes(raw []byte) []RateQuote {
+func parseFedExRateQuotes(raw []byte, pickupIncluded bool) []RateQuote {
 	var parsed fedexRateResp
 	if json.Unmarshal(raw, &parsed) != nil {
 		return nil
@@ -758,6 +765,8 @@ func parseFedExRateQuotes(raw []byte) []RateQuote {
 			EstimatedDays:   formatTransitSummary(d.OperationalDetail.DeliveryDate, 0),
 			TimeDefinite:    DetectTimeDefinite(svcName),
 			CustomsIncluded: true,
+			PickupIncluded:  pickupIncluded,
+			IsFreight:       strings.Contains(strings.ToUpper(svcName), "FREIGHT"),
 			TrackingLevel:   TrackingLevelFull,
 			Reason:          "Live contracted rate via FedEx Rates API",
 		})
@@ -843,10 +852,10 @@ func (c *RateClient) fetchFedExRates(ctx context.Context, carrierKey string, cfg
 	if httpErr != nil {
 		return nil, "FedEx live rate lookup timed out or failed."
 	}
-	return c.interpretFedExRateResponse(carrierKey, raw, status, retryAfter)
+	return c.interpretFedExRateResponse(carrierKey, raw, status, retryAfter, req.RequirePickup)
 }
 
-func (c *RateClient) interpretFedExRateResponse(carrierKey string, raw []byte, status int, retryAfter string) ([]RateQuote, string) {
+func (c *RateClient) interpretFedExRateResponse(carrierKey string, raw []byte, status int, retryAfter string, pickupIncluded bool) ([]RateQuote, string) {
 	if status == http.StatusTooManyRequests {
 		backoff := parseRetryAfter(retryAfter, c.now())
 		note := fmt.Sprintf("FedEx rate limit reached (HTTP 429) — pausing live FedEx rate queries for %s.", backoff.Round(time.Second))
@@ -861,5 +870,5 @@ func (c *RateClient) interpretFedExRateResponse(carrierKey string, raw []byte, s
 	if status < http.StatusOK || status >= http.StatusMultipleChoices {
 		return nil, fmt.Sprintf("FedEx live rates unavailable for this address (HTTP %d).", status)
 	}
-	return parseFedExRateQuotes(raw), ""
+	return parseFedExRateQuotes(raw, pickupIncluded), ""
 }

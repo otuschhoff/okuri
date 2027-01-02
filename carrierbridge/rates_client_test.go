@@ -3,6 +3,7 @@ package carrierbridge_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -340,5 +341,53 @@ func TestRateClient_PerCarrierConcurrencyCap(t *testing.T) {
 
 	if p := peak.Load(); p > 3 {
 		t.Fatalf("peak concurrent DHL requests = %d, want <= 3", p)
+	}
+}
+
+func TestRateClient_FedExPickupTypeFollowsRequirePickup(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/oauth/token" {
+			_, _ = w.Write([]byte(`{"access_token":"tok-pu","expires_in":3600}`))
+			return
+		}
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"output":{"rateReplyDetails":[{"serviceType":"INTERNATIONAL_PRIORITY","serviceName":"FedEx International Priority","ratedShipmentDetails":[{"rateType":"ACCOUNT","totalNetCharge":55.00,"currency":"EUR"}]}]}}`))
+	}))
+	defer srv.Close()
+
+	rc := carrierbridge.NewRateClient(map[string]config.CarrierProviderConfig{
+		"fedex": {BaseURL: srv.URL, ClientID: "fx-id", ClientSecret: "fx-sec", AccountNumber: "630000001"},
+	})
+	baseReq := carrierbridge.LiveRateRequest{
+		CompanyCode:   "319",
+		Origin:        carrierbridge.RateAddress{CountryCode: "DE", PostalCode: "63225", CityName: "Langen"},
+		Destination:   carrierbridge.RateAddress{CountryCode: "FR", PostalCode: "75008", CityName: "Paris"},
+		Parcels:       []carrierbridge.ParcelDimensions{{GrossWeightKg: 1.0}},
+		RequirePickup: true,
+	}
+	qsPU, _ := rc.FetchLiveRates(context.Background(), baseReq)
+	if len(qsPU) != 1 || !qsPU[0].PickupIncluded {
+		t.Fatalf("expected PickupIncluded=true quote, got %+v", qsPU)
+	}
+
+	dropReq := baseReq
+	dropReq.RequirePickup = false
+	qsDrop, _ := rc.FetchLiveRates(context.Background(), dropReq)
+	if len(qsDrop) != 1 || qsDrop[0].PickupIncluded {
+		t.Fatalf("expected PickupIncluded=false quote on drop-off request, got %+v", qsDrop)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 2 || !strings.Contains(bodies[0], `"USE_SCHEDULED_PICKUP"`) || !strings.Contains(bodies[1], `"DROPOFF_AT_FEDEX_LOCATION"`) {
+		t.Fatalf("unexpected FedEx pickupType payloads: %+v", bodies)
 	}
 }
