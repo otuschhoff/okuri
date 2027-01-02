@@ -104,6 +104,24 @@ func deduplicateTrimmedStrings(values []string) []string {
 	return out
 }
 
+func combineDeliveryItemDescription(part, desc1, desc2 string) string {
+	d1 := strings.TrimSpace(desc1)
+	d2 := strings.TrimSpace(desc2)
+	var combined string
+	switch {
+	case d1 != "" && d2 != "":
+		combined = d1 + " " + d2
+	case d1 != "":
+		combined = d1
+	default:
+		combined = d2
+	}
+	if combined != "" && strings.EqualFold(combined, strings.TrimSpace(part)) {
+		return ""
+	}
+	return combined
+}
+
 func buildDeliveryNoteRows(items []domain.DocumentItem, serialsByItem map[string][]domain.DocumentItemSerialNumber) ([]map[string]any, bool) {
 	rows := make([]map[string]any, 0, len(items))
 	hasSerials := false
@@ -118,11 +136,12 @@ func buildDeliveryNoteRows(items []domain.DocumentItem, serialsByItem map[string
 		if len(snCodes) > 0 {
 			hasSerials = true
 		}
+		part := strings.TrimSpace(it.Part)
 		rows = append(rows, map[string]any{
 			"ItemNumber":    formatInvoicePos(it.ItemNumber),
-			keyPart:         strings.TrimSpace(it.Part),
-			keyDescription:  strings.TrimSpace(it.Description1),
-			"Description2":  strings.TrimSpace(it.Description2),
+			keyPart:         part,
+			keyDescription:  combineDeliveryItemDescription(part, it.Description1, it.Description2),
+			"Description2":  "",
 			keyQuantity:     FormatQuantityGrouped(it.Quantity),
 			keyQuantityUnit: formatUnitEN(it.QuantityUnit),
 			"Serials":       strings.Join(snCodes, ", "),

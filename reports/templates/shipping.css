@@ -366,6 +366,7 @@ body {
   font-size: 8.5pt;
   border-top: 0.8pt solid #111111;
   border-bottom: 0.8pt solid #111111;
+  break-inside: avoid;
 }
 
 .details-band td {
@@ -376,7 +377,8 @@ body {
 
 .details-label {
   font-weight: bold;
-  width: 26%;
+  width: 28%;
+  padding-right: 10pt;
   white-space: nowrap;
 }
 

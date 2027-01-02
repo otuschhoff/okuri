@@ -135,13 +135,16 @@ func TestDeliveryNoteConformityNoSerialsAndWithSerialsAndMultiPage(t *testing.T)
 		"Bank: Example Bank, IBAN: DE89370400440532013000, SWIFT: TESTDEFF",
 	}
 
-	// 1. Without serial numbers: Serial Numbers column omitted, internal ERP State omitted,
-	//    bank line omitted, PO/DeliveryNoteNo/logistics/total/country name included.
+	// Duplicate Description1 == Part (e.g. "Webcam" / "Webcam") must be suppressed,
+	// and legacy 40-char split Description1 + Description2 must be merged cleanly.
 	noSerialPayload := reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
-		Consignment:      cons,
-		Document:         docMeta,
-		Recipient:        recipient,
-		Items:            []domain.DocumentItem{{GUID: "it-1", ItemNumber: mustDec(t, "1"), Part: "SC1721BH5", Description1: "Validation Kit", Description2: "Rev C", Quantity: mustDec(t, "2400"), QuantityUnit: "ST"}},
+		Consignment: cons,
+		Document:    docMeta,
+		Recipient:   recipient,
+		Items: []domain.DocumentItem{
+			{GUID: "it-1", ItemNumber: mustDec(t, "1"), Part: "SC1721BH5", Description1: "Validation Kit with H-MTD", Description2: "connector (No HDCP)", Quantity: mustDec(t, "2400"), QuantityUnit: "ST"},
+			{GUID: "it-2", ItemNumber: mustDec(t, "2"), Part: "Webcam", Description1: "Webcam", Quantity: mustDec(t, "1"), QuantityUnit: "PCS"},
+		},
 		PackingSummary:   "11 Cartons",
 		PackingDims:      "45 × 44 × 42 cm",
 		GrossWeight:      "12.58 kg",
@@ -149,6 +152,10 @@ func TestDeliveryNoteConformityNoSerialsAndWithSerialsAndMultiPage(t *testing.T)
 		TrackingNumbers:  []string{"1366852745", "1366852745"}, // duplicate deduplicated
 		LegalFooterLines: footerLines,
 	})
+	rowsSlice, _ := noSerialPayload["Items"].([]map[string]any)
+	if len(rowsSlice) != 2 || rowsSlice[0]["Description"] != "Validation Kit with H-MTD connector (No HDCP)" || rowsSlice[1]["Description"] != "" {
+		t.Fatalf("unexpected merged/deduplicated item descriptions: %+v", rowsSlice)
+	}
 	if noSerialPayload["HasSerialNumbers"] != false {
 		t.Fatalf("HasSerialNumbers = %v, want false", noSerialPayload["HasSerialNumbers"])
 	}
@@ -158,8 +165,8 @@ func TestDeliveryNoteConformityNoSerialsAndWithSerialsAndMultiPage(t *testing.T)
 	if noSerialPayload["DeliveryNoteNo"] != "1246" || noSerialPayload["OrderNumber"] != "PO-4500036899/10" {
 		t.Fatalf("unexpected doc refs: dn=%v po=%v", noSerialPayload["DeliveryNoteNo"], noSerialPayload["OrderNumber"])
 	}
-	if noSerialPayload["TotalQuantity"] != "2,400 pcs" {
-		t.Fatalf("TotalQuantity = %v, want 2,400 pcs", noSerialPayload["TotalQuantity"])
+	if noSerialPayload["TotalQuantity"] != "2,401 pcs" {
+		t.Fatalf("TotalQuantity = %v, want 2,401 pcs", noSerialPayload["TotalQuantity"])
 	}
 	if noSerialPayload["DestinationCountry"] != "France (FR)" {
 		t.Fatalf("DestinationCountry = %v, want France (FR)", noSerialPayload["DestinationCountry"])
