@@ -334,3 +334,53 @@ func TestPrefCalcStores(t *testing.T) {
 		t.Fatalf("BOM LineTotal = (%v, %v), want 50.0000", lineTotal, err)
 	}
 }
+
+func TestListConsignmentsMultiCompanyAndStateFilter(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	h := newTestStoreHandle(ctx, t)
+	cs := store.NewConsignmentStore(h)
+
+	now := time.Date(2027, time.January, 2, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		company string
+		num     int
+		state   domain.ConsignmentState
+	}{
+		{"318", 1001, domain.StateOpen},
+		{"319", 1002, domain.StateReady},
+		{"320", 1003, domain.StateOpen},
+		{"318", 1004, domain.StateShipped},
+	} {
+		if _, err := cs.CreateConsignment(ctx, nil, domain.Consignment{
+			Company:            tc.company,
+			ConsignmentNumber:  tc.num,
+			ConsignmentDate:    now,
+			State:              tc.state,
+			DestinationCountry: "FR",
+		}, "tester"); err != nil {
+			t.Fatalf("CreateConsignment(%d): %v", tc.num, err)
+		}
+	}
+
+	got, err := cs.ListConsignments(ctx, store.ConsignmentFilter{
+		Company: "318,319",
+		State:   domain.ConsignmentState("O,R"),
+		Page:    store.PageRequest{Limit: 20},
+	})
+	if err != nil {
+		t.Fatalf("ListConsignments multi-filter: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("ListConsignments multi-filter returned %d rows, want 2: %+v", len(got), got)
+	}
+	for _, c := range got {
+		if c.Company != "318" && c.Company != "319" {
+			t.Errorf("unexpected company %q", c.Company)
+		}
+		if c.State != domain.StateOpen && c.State != domain.StateReady {
+			t.Errorf("unexpected state %q", c.State)
+		}
+	}
+}

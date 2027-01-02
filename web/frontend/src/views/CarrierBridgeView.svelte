@@ -1,8 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { CheckSquare, CircleHelp, ExternalLink, Lock, Search } from '@lucide/svelte';
+  import { Check, CheckSquare, CircleHelp, ExternalLink, Lock, Search } from '@lucide/svelte';
   import { apiRequest, type CarrierEvent, type Consignment } from '../lib/api';
-  import { formatCountry, formatDate, formatState, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatDate, formatState, stateTone } from '../lib/labels';
   import { getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload, GUITone } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
@@ -33,6 +33,33 @@
 
   let subTab = $state<DispatchTab>('book');
 
+  const SENDER_FILTER_KEY = 'okuri.dispatch.senders';
+
+  function loadStoredSenders(): string[] {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = window.sessionStorage.getItem(SENDER_FILTER_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string' && v.trim() !== '') : [];
+    } catch {
+      return [];
+    }
+  }
+
+  function saveStoredSenders(codes: string[]): void {
+    if (typeof window === 'undefined') return;
+    try {
+      if (codes.length === 0) {
+        window.sessionStorage.removeItem(SENDER_FILTER_KEY);
+      } else {
+        window.sessionStorage.setItem(SENDER_FILTER_KEY, JSON.stringify(codes));
+      }
+    } catch {
+      // Ignore storage failures.
+    }
+  }
+
   // Ready-to-book queue & optional global shipment search
   let readyQueue = $state<Consignment[]>([]);
   let loadingQueue = $state(false);
@@ -40,6 +67,8 @@
   let searchResults = $state<Consignment[]>([]);
   let searchingShipments = $state(false);
   let selectedShipment = $state<Consignment | null>(null);
+  let companyNames = $state<Record<string, string>>({});
+  let selectedSenders = $state<string[]>(loadStoredSenders());
 
   // Secondary tabs (End-of-Day Closing & Dispatch Log)
   let closingCarrier = $state('DHL');
@@ -52,7 +81,26 @@
   let statusMsg = $state('');
   let error = $state('');
 
-  const displayedList = $derived(shipmentQuery.trim() ? searchResults : readyQueue);
+  const senderOptions = $derived.by(() => {
+    const codes = new Set<string>(Object.keys(companyNames));
+    for (const c of readyQueue) {
+      if (c.company?.trim()) codes.add(c.company.trim());
+    }
+    for (const c of searchResults) {
+      if (c.company?.trim()) codes.add(c.company.trim());
+    }
+    for (const s of selectedSenders) {
+      if (s.trim()) codes.add(s.trim());
+    }
+    return [...codes].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  });
+
+  const displayedList = $derived.by(() => {
+    const base = shipmentQuery.trim() ? searchResults : readyQueue;
+    if (selectedSenders.length === 0) return base;
+    const allowed = new Set(selectedSenders);
+    return base.filter((c) => allowed.has((c.company || '').trim()));
+  });
   const selectedIsFinalized = $derived.by(() => {
     if (!selectedShipment) return false;
     const st = (selectedShipment.effective_state || selectedShipment.state || '').trim().toUpperCase();
@@ -146,18 +194,67 @@
     }
   }
 
-  async function loadReadyQueue(): Promise<void> {
+  function buildCompanyQueryParam(): string {
+    if (selectedSenders.length === 0) return '';
+    return `&company=${encodeURIComponent(selectedSenders.join(','))}`;
+  }
+
+  function toggleSender(code: string): void {
+    const next = selectedSenders.includes(code)
+      ? selectedSenders.filter((s) => s !== code)
+      : [...selectedSenders, code];
+    selectedSenders = next;
+    saveStoredSenders(next);
+    void refreshForSenderFilter();
+  }
+
+  function clearSenderFilter(): void {
+    if (selectedSenders.length === 0) return;
+    selectedSenders = [];
+    saveStoredSenders([]);
+    void refreshForSenderFilter();
+  }
+
+  async function refreshForSenderFilter(): Promise<void> {
+    await loadReadyQueue(false);
+    const q = shipmentQuery.trim();
+    if (q) {
+      await searchShipments(q);
+    }
+    const list = displayedList;
+    if (selectedShipment && !list.some((c) => c.id === selectedShipment?.id)) {
+      if (list.length > 0) {
+        selectShipmentItem(list[0], false);
+      } else {
+        selectedShipment = null;
+      }
+    } else if (!selectedShipment && list.length > 0) {
+      selectShipmentItem(list[0], false);
+    }
+  }
+
+  async function loadReadyQueue(loadCompanies = true): Promise<void> {
     loadingQueue = true;
     error = '';
     try {
-      const url = withVisibilityQuery('/api/consignments?state=O,F,R&limit=100&sort_by=date&sort_dir=desc');
-      const list = (await apiRequest<Consignment[]>(url)) ?? [];
-      readyQueue = list;
+      const url = withVisibilityQuery(
+        `/api/consignments?state=O,F,R&limit=100&sort_by=date&sort_dir=desc${buildCompanyQueryParam()}`
+      );
+      const [list, names] = await Promise.all([
+        apiRequest<Consignment[]>(url),
+        loadCompanies
+          ? apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => null)
+          : Promise.resolve(null)
+      ]);
+      if (names) {
+        companyNames = names;
+      }
+      readyQueue = list ?? [];
       const target = selectedId?.trim();
       if (target) {
         await selectByRef(target);
-      } else if (!selectedShipment && list.length > 0) {
-        selectShipmentItem(list[0], false);
+      } else if (!selectedShipment && readyQueue.length > 0) {
+        selectShipmentItem(readyQueue[0], false);
       }
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load shipments ready for dispatch';
@@ -204,7 +301,9 @@
   async function searchShipments(q: string): Promise<void> {
     searchingShipments = true;
     try {
-      const url = withVisibilityQuery(`/api/consignments?q=${encodeURIComponent(q)}&limit=30&sort_by=date&sort_dir=desc`);
+      const url = withVisibilityQuery(
+        `/api/consignments?q=${encodeURIComponent(q)}&limit=30&sort_by=date&sort_dir=desc${buildCompanyQueryParam()}`
+      );
       searchResults = (await apiRequest<Consignment[]>(url)) ?? [];
     } catch {
       searchResults = [];
@@ -361,12 +460,47 @@
               class="w-full pl-8 text-xs"
             />
           </div>
+          {#if senderOptions.length > 1 || selectedSenders.length > 0}
+            <div class="mt-2 flex flex-wrap items-center gap-1" role="group" aria-label="Filter by sender">
+              <span class="mr-0.5 text-[10px] font-semibold uppercase tracking-wide" style="color: var(--text-muted);">
+                Sender
+              </span>
+              <button
+                type="button"
+                aria-pressed={selectedSenders.length === 0}
+                onclick={clearSenderFilter}
+                class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-semibold transition-colors"
+                style={selectedSenders.length === 0
+                  ? 'border-color: var(--accent-strong); background: var(--accent-strong); color: #ffffff;'
+                  : 'border-color: var(--border-color); background: var(--bg-main); color: var(--text-muted);'}
+              >
+                All
+              </button>
+              {#each senderOptions as code (code)}
+                <button
+                  type="button"
+                  aria-pressed={selectedSenders.includes(code)}
+                  onclick={() => toggleSender(code)}
+                  class="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors"
+                  style={selectedSenders.includes(code)
+                    ? 'border-color: var(--accent-strong); background: var(--accent-strong); color: #ffffff;'
+                    : 'border-color: var(--border-color); background: var(--bg-main); color: var(--text-main);'}
+                  title={`Toggle sender ${formatCompany(code, companyNames)}`}
+                >
+                  {#if selectedSenders.includes(code)}
+                    <Check class="h-2.5 w-2.5 shrink-0" />
+                  {/if}
+                  <span class="max-w-[140px] truncate">{formatCompany(code, companyNames)}</span>
+                </button>
+              {/each}
+            </div>
+          {/if}
           <div class="mt-1.5 flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
             <span>
               {#if shipmentQuery.trim()}
-                {searchingShipments ? 'Searching…' : `${searchResults.length} matching shipments`}
+                {searchingShipments ? 'Searching…' : `${displayedList.length} matching shipments`}
               {:else}
-                {loadingQueue ? 'Loading queue…' : `${readyQueue.length} shipments awaiting label / dispatch`}
+                {loadingQueue ? 'Loading queue…' : `${displayedList.length} shipments awaiting label / dispatch`}
               {/if}
             </span>
             {#if shipmentQuery.trim()}
@@ -389,7 +523,9 @@
           {#if displayedList.length === 0 && !loadingQueue && !searchingShipments}
             <div class="p-6 text-center text-xs" style="color: var(--text-muted);">
               {#if shipmentQuery.trim()}
-                No shipments matched "{shipmentQuery.trim()}".
+                No shipments matched "{shipmentQuery.trim()}"{selectedSenders.length > 0 ? ' for the selected sender(s)' : ''}.
+              {:else if selectedSenders.length > 0}
+                No open or unbooked shipments for the selected sender(s).
               {:else}
                 No open or unbooked shipments in the dispatch queue.
               {/if}
@@ -418,7 +554,13 @@
                 </div>
                 <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-muted);">
                   <span class="truncate">{c.recipient_name || 'No recipient recorded'}</span>
-                  <span class="shrink-0 font-mono text-[10px]">{formatCountry(c.destination_country)}</span>
+                  <span class="shrink-0 font-mono text-[10px]">
+                    {#if c.company}
+                      <span class="opacity-75">{c.company}</span>
+                      <span class="mx-1 opacity-45">→</span>
+                    {/if}
+                    {formatCountry(c.destination_country)}
+                  </span>
                 </div>
               </button>
             {/each}
@@ -440,6 +582,10 @@
                   />
                 </div>
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" style="color: var(--text-muted);">
+                  {#if selectedShipment.company}
+                    <span>From <strong style="color: var(--text-main);">{formatCompany(selectedShipment.company, companyNames)}</strong></span>
+                    <span>·</span>
+                  {/if}
                   {#if selectedShipment.recipient_name}
                     <a
                       href={`/recipients/${encodeURIComponent(selectedShipment.recipient_id ? String(selectedShipment.recipient_id) : selectedShipment.recipient_name)}`}

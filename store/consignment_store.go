@@ -42,13 +42,34 @@ const consignmentColumns = `idConsignment, xidConsignment, sTableId, sCompany, n
 	sDestinationCountry, sTradeType, sTradeCountry, sGRSupplierNumber, sDRSupplierNumber,
 	nDocuments, xsInsertUser, xdInsertTime, xbChanged, xsChangeUser, xdChangeTime, xRowVersion`
 
+func buildCSVInClause(pb *paramBuilder, col, csv string) string {
+	parts := strings.Split(csv, ",")
+	cleaned := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if s := strings.TrimSpace(p); s != "" {
+			cleaned = append(cleaned, s)
+		}
+	}
+	if len(cleaned) == 0 {
+		return ""
+	}
+	if len(cleaned) == 1 {
+		return col + " = " + pb.add(cleaned[0])
+	}
+	placeholders := make([]string, len(cleaned))
+	for i, v := range cleaned {
+		placeholders[i] = pb.add(v)
+	}
+	return fmt.Sprintf("%s IN (%s)", col, strings.Join(placeholders, ","))
+}
+
 // ListConsignments returns a bounded, filtered page of consignments.
 func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuilder) {
 	pb := paramBuilder{dialect: d}
 	where := make([]string, 0, 6)
 
-	if v := strings.TrimSpace(f.Company); v != "" {
-		where = append(where, "sCompany = "+pb.add(v))
+	if clause := buildCSVInClause(&pb, "sCompany", f.Company); clause != "" {
+		where = append(where, clause)
 	}
 	if clause := buildNotInClause(&pb, "sCompany", f.ExcludeCompanies); clause != "" {
 		where = append(where, clause)
@@ -72,8 +93,8 @@ func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuil
 			numCast, pNum, pCo, pDest, pState, pVAT, dateCast, pDate,
 		))
 	}
-	if f.State != "" {
-		where = append(where, "sState = "+pb.add(string(f.State)))
+	if clause := buildCSVInClause(&pb, "sState", string(f.State)); clause != "" {
+		where = append(where, clause)
 	}
 	if v := strings.TrimSpace(f.DestinationCountry); v != "" {
 		where = append(where, "sDestinationCountry = "+pb.add(v))
