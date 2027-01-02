@@ -1,7 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte';
   import { type GUIAlign, type GUITablePayload, type GUITone } from '../tblx';
-  import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
+  import { isColumnFilterActive, matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
   import { formatTableCell } from '../labels';
   import { computeBarPct, isGraphableColumn, parseCellMagnitude } from '../bars';
   import { computeDecimalColumnLayout, type DecimalColumnLayout } from '../decimalAlign';
@@ -205,8 +205,27 @@
 
   const hasActiveColFilter = $derived.by(() => {
     if (!onSearch && query.trim().length > 0) return true;
-    return Object.values(colFilters).some((f) => Boolean(f?.pattern?.trim()) || (f?.selected?.length ?? 0) > 0);
+    return Object.values(colFilters).some((f) => isColumnFilterActive(f));
   });
+
+  function isDateColumn(col: { key: string; header: string; kind: string }): boolean {
+    if (col.kind === 'date') return true;
+    const combined = `${col.key} ${col.header}`.toLowerCase();
+    return /\b(date|timestamp|logged_at|booked_at|created_at|updated_at|last_used|last_action|ts)\b/.test(combined) ||
+      /^x?d[A-Z]/.test(col.key);
+  }
+
+  const primaryDateCol = $derived(visibleColumns.find((item) => isDateColumn(item.col))?.col ?? null);
+
+  function setPrimaryDateRange(dateFrom: string, dateTo: string): void {
+    if (!primaryDateCol) return;
+    const key = primaryDateCol.key;
+    const prev = colFilters[key] ?? { pattern: '', selected: [] };
+    colFilters = {
+      ...colFilters,
+      [key]: { ...prev, dateFrom, dateTo }
+    };
+  }
 
   const isAutoHydrating = $derived(
     Boolean(onLoadMore) &&
@@ -406,9 +425,7 @@
       downloadJSON(`${slug}.json`, headers, rows);
     }
   }
-  const hasLocalFilter = $derived(
-    (!onSearch && query.trim() !== '') || Object.keys(colFilters).length > 0
-  );
+  const hasLocalFilter = $derived(hasActiveColFilter);
   const totalCount = $derived(totalEstimate ?? payload.stats.totalRows);
   const matchingCount = $derived(
     hasLocalFilter ? visibleRowIndices.length : (filteredEstimate ?? totalCount)
@@ -450,6 +467,50 @@
       {/if}
     </div>
     <div class="relative flex flex-wrap items-center gap-1.5">
+      {#if primaryDateCol}
+        <div class="inline-flex items-center gap-1 text-[11px]" style="color: var(--text-muted);">
+          <label class="inline-flex items-center gap-1">
+            <span>From:</span>
+            <input
+              type="date"
+              value={colFilters[primaryDateCol.key]?.dateFrom ?? ''}
+              max={colFilters[primaryDateCol.key]?.dateTo || undefined}
+              onchange={(e) =>
+                setPrimaryDateRange(
+                  (e.currentTarget as HTMLInputElement).value,
+                  colFilters[primaryDateCol.key]?.dateTo ?? ''
+                )}
+              class="px-1.5 py-0.5 font-mono text-[11px]"
+              aria-label={`Filter ${primaryDateCol.header} from date`}
+            />
+          </label>
+          <label class="inline-flex items-center gap-1">
+            <span>To:</span>
+            <input
+              type="date"
+              value={colFilters[primaryDateCol.key]?.dateTo ?? ''}
+              min={colFilters[primaryDateCol.key]?.dateFrom || undefined}
+              onchange={(e) =>
+                setPrimaryDateRange(
+                  colFilters[primaryDateCol.key]?.dateFrom ?? '',
+                  (e.currentTarget as HTMLInputElement).value
+                )}
+              class="px-1.5 py-0.5 font-mono text-[11px]"
+              aria-label={`Filter ${primaryDateCol.header} to date`}
+            />
+          </label>
+          {#if colFilters[primaryDateCol.key]?.dateFrom || colFilters[primaryDateCol.key]?.dateTo}
+            <button
+              type="button"
+              onclick={() => setPrimaryDateRange('', '')}
+              class="rounded border px-1.5 py-0.5 text-[10.5px]"
+              style="border-color: var(--border-color); background: var(--bg-card); color: var(--text-main);"
+            >
+              Clear
+            </button>
+          {/if}
+        </div>
+      {/if}
       {#if searchable && (onSearch || (payload.rows?.length ?? 0) > 0 || query.length > 0)}
         <input
           type="search"
@@ -565,6 +626,7 @@
                   label={item.col.header}
                   options={distinctByCol[item.col.key] ?? []}
                   filter={colFilters[item.col.key] ?? { pattern: '', selected: [] }}
+                  isDate={isDateColumn(item.col)}
                   onChange={(next) => {
                     colFilters = { ...colFilters, [item.col.key]: next };
                   }}

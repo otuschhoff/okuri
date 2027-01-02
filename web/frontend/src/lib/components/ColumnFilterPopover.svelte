@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ListFilter, X } from '@lucide/svelte';
+  import { Calendar, ListFilter, X } from '@lucide/svelte';
   import { isColumnFilterActive, matchesWildcard, type ColumnFilterState } from '../filter';
   import { computePopoverPosition, type PopoverLayout } from '../popover';
 
@@ -12,13 +12,14 @@
     label: string;
     options: DistinctOption[];
     filter: ColumnFilterState;
+    isDate?: boolean;
     onChange: (next: ColumnFilterState) => void;
   }
 
-  let { label, options, filter, onChange }: Props = $props();
+  let { label, options, filter, isDate = false, onChange }: Props = $props();
 
   const POPOVER_WIDTH = 336;
-  const POPOVER_MAX_HEIGHT = 400;
+  const POPOVER_MAX_HEIGHT = 440;
 
   let open = $state(false);
   let rootEl = $state<HTMLElement | null>(null);
@@ -101,13 +102,40 @@
     onChange({ ...filter, pattern });
   }
 
+  function setDateRange(dateFrom: string, dateTo: string): void {
+    onChange({ ...filter, dateFrom, dateTo });
+  }
+
+  function isoDaysAgo(days: number): string {
+    const d = new Date();
+    d.setDate(d.getDate() - days);
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+  }
+
+  function applyDatePreset(preset: 'today' | '7d' | '30d' | 'ytd'): void {
+    const today = isoDaysAgo(0);
+    if (preset === 'today') {
+      setDateRange(today, today);
+    } else if (preset === '7d') {
+      setDateRange(isoDaysAgo(7), today);
+    } else if (preset === '30d') {
+      setDateRange(isoDaysAgo(30), today);
+    } else {
+      const y = new Date().getFullYear();
+      setDateRange(`${y}-01-01`, today);
+    }
+  }
+
   function selectAllVisible(): void {
     const merged = new Set([...filter.selected, ...visibleOptions.map((o) => o.value)]);
     onChange({ ...filter, selected: [...merged] });
   }
 
   function clear(): void {
-    onChange({ pattern: '', selected: [] });
+    onChange({ pattern: '', selected: [], dateFrom: '', dateTo: '' });
   }
 </script>
 
@@ -120,10 +148,14 @@
     style={active
       ? 'background: var(--accent-strong); color: #ffffff;'
       : 'color: var(--text-muted);'}
-    title={`Filter ${label} (* and ? wildcards supported)`}
+    title={isDate ? `Filter ${label} (date range or values)` : `Filter ${label} (* and ? wildcards supported)`}
     aria-label={`Filter ${label}`}
   >
-    <ListFilter size={12} />
+    {#if isDate}
+      <Calendar size={11} />
+    {:else}
+      <ListFilter size={12} />
+    {/if}
     {#if filter.selected.length > 0}
       <span>{filter.selected.length}</span>
     {/if}
@@ -152,6 +184,77 @@
           <X size={12} />
         </button>
       </div>
+
+      {#if isDate}
+        <div class="mb-2 shrink-0 space-y-1.5 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
+          <div class="grid grid-cols-2 gap-1.5 text-[10.5px]">
+            <label class="flex flex-col gap-0.5">
+              <span class="font-medium" style="color: var(--text-muted);">From</span>
+              <input
+                type="date"
+                value={filter.dateFrom ?? ''}
+                max={filter.dateTo || undefined}
+                onchange={(e) => setDateRange((e.currentTarget as HTMLInputElement).value, filter.dateTo ?? '')}
+                class="w-full px-1.5 py-1 font-mono text-[11px]"
+              />
+            </label>
+            <label class="flex flex-col gap-0.5">
+              <span class="font-medium" style="color: var(--text-muted);">To</span>
+              <input
+                type="date"
+                value={filter.dateTo ?? ''}
+                min={filter.dateFrom || undefined}
+                onchange={(e) => setDateRange(filter.dateFrom ?? '', (e.currentTarget as HTMLInputElement).value)}
+                class="w-full px-1.5 py-1 font-mono text-[11px]"
+              />
+            </label>
+          </div>
+          <div class="flex flex-wrap items-center gap-1 text-[10px]">
+            <button
+              type="button"
+              onclick={() => applyDatePreset('today')}
+              class="rounded border px-1.5 py-0.5 font-medium"
+              style="border-color: var(--border-color); background: var(--bg-main); color: var(--text-main);"
+            >
+              Today
+            </button>
+            <button
+              type="button"
+              onclick={() => applyDatePreset('7d')}
+              class="rounded border px-1.5 py-0.5 font-medium"
+              style="border-color: var(--border-color); background: var(--bg-main); color: var(--text-main);"
+            >
+              7d
+            </button>
+            <button
+              type="button"
+              onclick={() => applyDatePreset('30d')}
+              class="rounded border px-1.5 py-0.5 font-medium"
+              style="border-color: var(--border-color); background: var(--bg-main); color: var(--text-main);"
+            >
+              30d
+            </button>
+            <button
+              type="button"
+              onclick={() => applyDatePreset('ytd')}
+              class="rounded border px-1.5 py-0.5 font-medium"
+              style="border-color: var(--border-color); background: var(--bg-main); color: var(--text-main);"
+            >
+              YTD
+            </button>
+            {#if filter.dateFrom || filter.dateTo}
+              <button
+                type="button"
+                onclick={() => setDateRange('', '')}
+                class="ml-auto underline"
+                style="color: var(--status-err-fg);"
+              >
+                Reset dates
+              </button>
+            {/if}
+          </div>
+        </div>
+      {/if}
 
       <input
         type="search"

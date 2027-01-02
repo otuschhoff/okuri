@@ -805,6 +805,8 @@
       states: [...new Set(states)].sort(),
       countries: [...new Set(countries)].sort(),
       companies: [...new Set(companies)].sort(),
+      dateFrom: dateFrom.trim(),
+      dateTo: dateTo.trim(),
       sortBy: sortKey,
       sortDir
     };
@@ -1387,16 +1389,28 @@
         <input
           id="c-from"
           type="date"
-          bind:value={dateFrom}
-          onchange={() => void load()}
+          value={dateFrom}
+          max={dateTo || undefined}
+          onchange={(e) => {
+            const val = (e.currentTarget as HTMLInputElement).value;
+            dateFrom = val;
+            const prev = colFilters.date ?? { pattern: '', selected: [] };
+            colFilters = { ...colFilters, date: { ...prev, dateFrom: val, dateTo } };
+          }}
           class="px-2 py-1 text-xs"
         />
-        <label style="color: var(--text-muted);" for="c-to">Till:</label>
+        <label style="color: var(--text-muted);" for="c-to">To:</label>
         <input
           id="c-to"
           type="date"
-          bind:value={dateTo}
-          onchange={() => void load()}
+          value={dateTo}
+          min={dateFrom || undefined}
+          onchange={(e) => {
+            const val = (e.currentTarget as HTMLInputElement).value;
+            dateTo = val;
+            const prev = colFilters.date ?? { pattern: '', selected: [] };
+            colFilters = { ...colFilters, date: { ...prev, dateFrom, dateTo: val } };
+          }}
           class="px-2 py-1 text-xs"
         />
         {#if dateFrom || dateTo}
@@ -1405,7 +1419,8 @@
             onclick={() => {
               dateFrom = '';
               dateTo = '';
-              void load();
+              const prev = colFilters.date ?? { pattern: '', selected: [] };
+              colFilters = { ...colFilters, date: { ...prev, dateFrom: '', dateTo: '' } };
             }}
             class="rounded border px-2 py-1 text-xs"
             style="border-color: var(--border-color); background: var(--bg-card);"
@@ -1488,9 +1503,16 @@
                 <ColumnFilterPopover
                   label={col.label}
                   options={distinctByCol[col.key] ?? []}
-                  filter={colFilters[col.key] ?? { pattern: '', selected: [] }}
+                  filter={col.key === 'date'
+                    ? { ...(colFilters[col.key] ?? { pattern: '', selected: [] }), dateFrom, dateTo }
+                    : (colFilters[col.key] ?? { pattern: '', selected: [] })}
+                  isDate={col.key === 'date'}
                   onChange={(next) => {
                     colFilters = { ...colFilters, [col.key]: next };
+                    if (col.key === 'date') {
+                      dateFrom = next.dateFrom ?? '';
+                      dateTo = next.dateTo ?? '';
+                    }
                   }}
                 />
               </span>
