@@ -484,11 +484,17 @@ type ConsignmentFacets struct {
 
 // GetConsignmentFacets returns all distinct companies, destination countries, and states
 // across the entire dConsignment table (unbounded by pagination).
-func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context) (ConsignmentFacets, error) {
+func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context, excludeCompanies ...string) (ConsignmentFacets, error) {
 	var f ConsignmentFacets
 	companyNames, _ := s.ListCompanyNames(ctx)
 
-	companies, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment GROUP BY sCompany ORDER BY COUNT(*) DESC`)
+	pb := paramBuilder{dialect: s.h.Dialect()}
+	where := ""
+	if clause := buildNotInClause(&pb, "sCompany", excludeCompanies); clause != "" {
+		where = " WHERE " + clause
+	}
+
+	companies, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sCompany, ''), COUNT(*) FROM dConsignment`+where+` GROUP BY sCompany ORDER BY COUNT(*) DESC`, pb.args...)
 	if err != nil {
 		return ConsignmentFacets{}, fmt.Errorf("facets companies: %w", err)
 	}
@@ -499,13 +505,13 @@ func (s *MasterDataStore) GetConsignmentFacets(ctx context.Context) (Consignment
 	}
 	f.Companies = companies
 
-	countries, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC`)
+	countries, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sDestinationCountry, ''), COUNT(*) FROM dConsignment`+where+` GROUP BY sDestinationCountry ORDER BY COUNT(*) DESC`, pb.args...)
 	if err != nil {
 		return ConsignmentFacets{}, fmt.Errorf("facets countries: %w", err)
 	}
 	f.Countries = countries
 
-	states, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment GROUP BY sState ORDER BY COUNT(*) DESC`)
+	states, err := s.queryCountBuckets(ctx, `SELECT COALESCE(sState, ''), COUNT(*) FROM dConsignment`+where+` GROUP BY sState ORDER BY COUNT(*) DESC`, pb.args...)
 	if err != nil {
 		return ConsignmentFacets{}, fmt.Errorf("facets states: %w", err)
 	}

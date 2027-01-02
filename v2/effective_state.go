@@ -76,7 +76,7 @@ func (s *Store) EnrichConsignments(ctx context.Context, items []domain.Consignme
 
 // GetEffectiveStateBuckets aggregates shipment counts by derived effective_state.
 func (s *Store) GetEffectiveStateBuckets(ctx context.Context, excludeCompanies ...string) ([]store.CountBucket, error) {
-	where, args := buildCompanyExcludeWhere("c.company_code", excludeCompanies)
+	where, args := buildCompanyExcludeWhere(excludeCompanies)
 	query := `
 		SELECT es.effective_state, COUNT(*)
 		FROM consignments c
@@ -100,6 +100,71 @@ func (s *Store) GetEffectiveStateBuckets(ctx context.Context, excludeCompanies .
 	}
 	if rErr := rows.Err(); rErr != nil {
 		return nil, fmt.Errorf("iterate effective state buckets: %w", rErr)
+	}
+	return out, nil
+}
+
+// GetConsignmentFacets returns company, normalized destination-country, and
+// effective-state facet buckets directly from okuri.db, respecting company
+// visibility exclusions so dropdown counts always match ListConsignmentsByFilter.
+func (s *Store) GetConsignmentFacets(
+	ctx context.Context,
+	companyNames map[string]string,
+	excludeCompanies ...string,
+) (store.ConsignmentFacets, error) {
+	where, args := buildCompanyExcludeWhere(excludeCompanies)
+
+	companies, err := s.queryFacetBuckets(ctx,
+		`SELECT COALESCE(c.company_code, ''), COUNT(*) FROM consignments c`+where+` GROUP BY c.company_code ORDER BY COUNT(*) DESC`,
+		args...,
+	)
+	if err != nil {
+		return store.ConsignmentFacets{}, fmt.Errorf("v2 facets companies: %w", err)
+	}
+	for i := range companies {
+		if name, ok := companyNames[strings.TrimSpace(companies[i].Code)]; ok {
+			companies[i].Name = name
+		}
+	}
+
+	countries, err := s.queryFacetBuckets(ctx,
+		`SELECT COALESCE(c.destination_country, ''), COUNT(*) FROM consignments c`+where+` GROUP BY c.destination_country ORDER BY COUNT(*) DESC`,
+		args...,
+	)
+	if err != nil {
+		return store.ConsignmentFacets{}, fmt.Errorf("v2 facets countries: %w", err)
+	}
+
+	states, err := s.GetEffectiveStateBuckets(ctx, excludeCompanies...)
+	if err != nil {
+		return store.ConsignmentFacets{}, fmt.Errorf("v2 facets states: %w", err)
+	}
+
+	return store.ConsignmentFacets{
+		Companies: companies,
+		Countries: countries,
+		States:    states,
+	}, nil
+}
+
+func (s *Store) queryFacetBuckets(ctx context.Context, query string, args ...any) ([]store.CountBucket, error) {
+	rows, err := s.h.Reader().QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query facet buckets: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make([]store.CountBucket, 0, 16)
+	for rows.Next() {
+		var code string
+		var cnt int64
+		if sErr := rows.Scan(&code, &cnt); sErr != nil {
+			return nil, fmt.Errorf("scan facet bucket: %w", sErr)
+		}
+		out = append(out, store.CountBucket{Code: strings.TrimSpace(code), Count: cnt})
+	}
+	if rErr := rows.Err(); rErr != nil {
+		return nil, fmt.Errorf("iterate facet buckets: %w", rErr)
 	}
 	return out, nil
 }
@@ -195,7 +260,7 @@ func (s *Store) ListConsignmentsByFilter(
 	}
 	offset := max(f.Page.Offset, 0)
 
-	baseWhere, baseArgs := buildCompanyExcludeWhere("c.company_code", f.ExcludeCompanies)
+	baseWhere, baseArgs := buildCompanyExcludeWhere(f.ExcludeCompanies)
 	var total int64
 	if err := s.h.Reader().QueryRowContext(ctx, `SELECT COUNT(*) FROM consignments c`+baseWhere, baseArgs...).Scan(&total); err != nil {
 		return nil, 0, 0, fmt.Errorf("count total consignments: %w", err)
@@ -259,7 +324,7 @@ func (s *Store) ListConsignmentsByFilter(
 	return out, total, filtered, nil
 }
 
-func buildCompanyExcludeWhere(col string, excludeCompanies []string) (string, []any) {
+func buildCompanyExcludeWhere(excludeCompanies []string) (string, []any) {
 	cleaned := cleanNonEmptyStrings(excludeCompanies)
 	if len(cleaned) == 0 {
 		return "", nil
@@ -270,7 +335,39 @@ func buildCompanyExcludeWhere(col string, excludeCompanies []string) (string, []
 		args[i] = co
 		phs[i] = fmt.Sprintf("?%d", i+1)
 	}
-	return fmt.Sprintf(" WHERE %s NOT IN (%s)", col, strings.Join(phs, ",")), args
+	return fmt.Sprintf(" WHERE c.company_code NOT IN (%s)", strings.Join(phs, ",")), args
+}
+
+func expandCountryFilterValues(raw string) []string {
+	vals := splitCSVNonEmpty(raw)
+	seen := make(map[string]struct{}, len(vals)*2)
+	expanded := make([]string, 0, len(vals)*2)
+	add := func(code string) {
+		if code == "" {
+			return
+		}
+		if _, ok := seen[code]; !ok {
+			seen[code] = struct{}{}
+			expanded = append(expanded, code)
+		}
+	}
+	for _, v := range vals {
+		add(strings.ToUpper(v))
+		add(NormalizeCountryISO2(v))
+	}
+	return expanded
+}
+
+func appendInCondition(conds *[]string, args *[]any, expr string, vals []string) {
+	if len(vals) == 0 {
+		return
+	}
+	phs := make([]string, len(vals))
+	for i, v := range vals {
+		*args = append(*args, v)
+		phs[i] = fmt.Sprintf("?%d", len(*args))
+	}
+	*conds = append(*conds, fmt.Sprintf("%s IN (%s)", expr, strings.Join(phs, ",")))
 }
 
 func buildConsignmentFilterSQL(f store.ConsignmentFilter) (string, []any) {
@@ -286,31 +383,17 @@ func buildConsignmentFilterSQL(f store.ConsignmentFilter) (string, []any) {
 		conds = append(conds, fmt.Sprintf("c.company_code NOT IN (%s)", strings.Join(phs, ",")))
 	}
 	if co := strings.TrimSpace(f.Company); co != "" {
-		vals := splitCSVNonEmpty(co)
-		phs := make([]string, len(vals))
-		for i, v := range vals {
-			args = append(args, v)
-			phs[i] = fmt.Sprintf("?%d", len(args))
-		}
-		conds = append(conds, fmt.Sprintf("c.company_code IN (%s)", strings.Join(phs, ",")))
+		appendInCondition(&conds, &args, "c.company_code", splitCSVNonEmpty(co))
 	}
 	if st := strings.TrimSpace(string(f.State)); st != "" {
 		vals := splitCSVNonEmpty(st)
-		phs := make([]string, len(vals))
-		for i, v := range vals {
-			args = append(args, strings.ToUpper(v))
-			phs[i] = fmt.Sprintf("?%d", len(args))
+		for i := range vals {
+			vals[i] = strings.ToUpper(vals[i])
 		}
-		conds = append(conds, fmt.Sprintf("UPPER(es.effective_state) IN (%s)", strings.Join(phs, ",")))
+		appendInCondition(&conds, &args, "UPPER(es.effective_state)", vals)
 	}
 	if dest := strings.TrimSpace(f.DestinationCountry); dest != "" {
-		vals := splitCSVNonEmpty(dest)
-		phs := make([]string, len(vals))
-		for i, v := range vals {
-			args = append(args, strings.ToUpper(v))
-			phs[i] = fmt.Sprintf("?%d", len(args))
-		}
-		conds = append(conds, fmt.Sprintf("UPPER(c.destination_country) IN (%s)", strings.Join(phs, ",")))
+		appendInCondition(&conds, &args, "UPPER(c.destination_country)", expandCountryFilterValues(dest))
 	}
 	if f.ConsignmentNumber > 0 {
 		args = append(args, f.ConsignmentNumber)

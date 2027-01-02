@@ -79,15 +79,21 @@ func parseConsignmentFilter(r *http.Request) store.ConsignmentFilter {
 }
 
 func (s *Server) handleConsignmentFacets(w http.ResponseWriter, r *http.Request) {
-	facets, err := s.deps.MasterData.GetConsignmentFacets(r.Context())
+	excl := s.excludedCompanies(r)
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		companyNames, _ := s.deps.MasterData.ListCompanyNames(r.Context())
+		facets, err := s.deps.V2Store.GetConsignmentFacets(r.Context(), companyNames, excl...)
+		if err != nil {
+			writeDomainError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, facets)
+		return
+	}
+	facets, err := s.deps.MasterData.GetConsignmentFacets(r.Context(), excl...)
 	if err != nil {
 		writeDomainError(w, err)
 		return
-	}
-	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		if effStates, sErr := s.deps.V2Store.GetEffectiveStateBuckets(r.Context(), s.excludedCompanies(r)...); sErr == nil && len(effStates) > 0 {
-			facets.States = effStates
-		}
 	}
 	writeJSON(w, http.StatusOK, facets)
 }

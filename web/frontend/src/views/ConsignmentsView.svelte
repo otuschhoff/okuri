@@ -765,6 +765,17 @@
     return map;
   });
 
+  const countryLabelToCode = $derived.by(() => {
+    const map = new Map<string, string>();
+    for (const b of facets?.countries ?? []) {
+      const code = (b.code ?? '').trim().toUpperCase();
+      if (!code) continue;
+      map.set(formatCountry(code), code);
+      map.set(code, code);
+    }
+    return map;
+  });
+
   const serverQueryFilter = $derived.by(() => {
     // Combine top-bar State multi-picker + Status column filter into canonical effective_state codes.
     const colStateSelected = (colFilters.state?.selected ?? [])
@@ -783,8 +794,8 @@
     }
 
     const countries = (colFilters.dest?.selected ?? [])
-      .map((lbl) => extractCountryCode(lbl))
-      .filter(Boolean);
+      .map((lbl) => countryLabelToCode.get(lbl) ?? (extractCountryCode(lbl) || lbl.trim().toUpperCase()))
+      .filter((code) => Boolean(code) && code !== '—' && code !== '-');
     const companies = (colFilters.company?.selected ?? [])
       .map((lbl) => extractCompanyCode(lbl))
       .filter(Boolean);
@@ -1030,7 +1041,7 @@
           ? apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({}))
           : Promise.resolve(companyNames),
         refreshMeta || facets === null
-          ? apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
+          ? apiRequest<ConsignmentFacets>(withVisibilityQuery('/api/consignments/facets')).catch(() => null)
           : Promise.resolve(facets)
       ]);
       if (seq !== loadSeq) return;

@@ -188,7 +188,7 @@ func (s *Store) ListTrackingExceptions(
 		return empty, nil
 	}
 
-	whereComp, args := buildCompanyExcludeWhere("c.company_code", excludeCompanies)
+	whereComp, args := buildCompanyExcludeWhere(excludeCompanies)
 	extraCond := "COALESCE(es.effective_state, c.state, '') NOT IN ('D', 'X', 'C')"
 	if whereComp == "" {
 		whereComp = " WHERE " + extraCond

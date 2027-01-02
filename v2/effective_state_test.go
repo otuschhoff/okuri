@@ -72,4 +72,37 @@ func TestEffectiveShipmentStatusDerivation(t *testing.T) {
 	if err != nil || fCnt != 1 || len(deliveredOnly) != 1 || deliveredOnly[0].ID != 1 {
 		t.Fatalf("filter by StateDelivered failed: %+v fCnt=%d err=%v", deliveredOnly, fCnt, err)
 	}
+
+	// Add a row with normalized 'IN' and a hidden company '99' row with 'SA'.
+	if _, seedErr := h.Writer().ExecContext(ctx, `
+		INSERT INTO consignments (id, legacy_guid, company_code, consignment_number, consignment_date, state, destination_country) VALUES
+			(6, 'g6', '318', 106, '2026-12-06', 'O', 'IN'),
+			(7, 'g7', '99',  107, '2026-12-07', 'O', 'SA');
+	`); seedErr != nil {
+		t.Fatalf("seed extra rows: %v", seedErr)
+	}
+
+	// Filtering by legacy ISO3 code 'IND' must match normalized 'IN'.
+	indRows, _, indCnt, err := st.ListConsignmentsByFilter(ctx, store.ConsignmentFilter{
+		DestinationCountry: "IND",
+		ExcludeCompanies:   []string{"99"},
+		Page:               store.PageRequest{Limit: 20},
+	})
+	if err != nil || indCnt != 1 || len(indRows) != 1 || indRows[0].ID != 6 {
+		t.Fatalf("filter by DestinationCountry=IND failed: %+v indCnt=%d err=%v", indRows, indCnt, err)
+	}
+
+	// GetConsignmentFacets must exclude hidden company '99' (so 'SA' does not appear).
+	facets, err := st.GetConsignmentFacets(ctx, map[string]string{"318": "Main Sender"}, "99")
+	if err != nil {
+		t.Fatalf("GetConsignmentFacets: %v", err)
+	}
+	for _, b := range facets.Countries {
+		if b.Code == "SA" {
+			t.Errorf("hidden company country SA leaked into facets: %+v", facets.Countries)
+		}
+	}
+	if len(facets.Companies) != 1 || facets.Companies[0].Code != "318" || facets.Companies[0].Name != "Main Sender" {
+		t.Errorf("unexpected company facets: %+v", facets.Companies)
+	}
 }
