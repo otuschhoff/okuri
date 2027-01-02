@@ -43,6 +43,7 @@
   interface Props {
     consignmentId: number;
     isFinalized: boolean;
+    defaultExpanded?: boolean;
     readOnly: boolean;
     recipientName?: string;
     street?: string;
@@ -56,6 +57,7 @@
   let {
     consignmentId,
     isFinalized,
+    defaultExpanded,
     readOnly,
     recipientName = '',
     street = '',
@@ -80,8 +82,9 @@
       rates = null;
       error = '';
       bookingNotice = '';
-      expanded = !isFinalized;
-      if (!isFinalized && cid > 0) {
+      const shouldOpen = defaultExpanded ?? !isFinalized;
+      expanded = shouldOpen;
+      if (shouldOpen && cid > 0) {
         void loadRates(cid);
       }
     }

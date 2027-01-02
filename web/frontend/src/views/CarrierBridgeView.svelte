@@ -1,12 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { ArrowRight, CheckSquare, Info, Lock, Search } from '@lucide/svelte';
+  import { CheckSquare, CircleHelp, ExternalLink, Lock, Search } from '@lucide/svelte';
   import { apiRequest, type CarrierEvent, type Consignment } from '../lib/api';
-  import { formatCountry, formatState } from '../lib/labels';
-  import { withVisibilityQuery } from '../lib/visibility.svelte';
+  import { formatCountry, formatState, stateTone } from '../lib/labels';
+  import { getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload, GUITone } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import ShipmentDispatchPanel from '../lib/components/ShipmentDispatchPanel.svelte';
+  import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
   interface ArchivedClosing {
@@ -18,26 +19,43 @@
     document_count: number;
   }
 
+  type DispatchTab = 'book' | 'closing' | 'events';
+
   interface Props {
     readOnly?: boolean;
     onNavigate?: (tab: NavTab, objectId?: string) => void;
+    onOpenHelp?: () => void;
   }
 
-  let { readOnly = false, onNavigate }: Props = $props();
+  let { readOnly = false, onNavigate, onOpenHelp }: Props = $props();
 
+  let subTab = $state<DispatchTab>('book');
+
+  // Ready-to-book queue & optional global shipment search
+  let readyQueue = $state<Consignment[]>([]);
+  let loadingQueue = $state(false);
   let shipmentQuery = $state('');
-  let shipmentMatches = $state<Consignment[]>([]);
+  let searchResults = $state<Consignment[]>([]);
   let searchingShipments = $state(false);
-  let pickedShipment = $state<Consignment | null>(null);
+  let selectedShipment = $state<Consignment | null>(null);
 
+  // Secondary tabs (End-of-Day Closing & Dispatch Log)
   let closingCarrier = $state('DHL');
   let closingFull = $state(true);
   let closingBusy = $state(false);
-
   let events = $state<CarrierEvent[]>([]);
   let closings = $state<ArchivedClosing[]>([]);
+  let loadedSecondary = $state(false);
+
   let statusMsg = $state('');
   let error = $state('');
+
+  const displayedList = $derived(shipmentQuery.trim() ? searchResults : readyQueue);
+  const selectedIsFinalized = $derived.by(() => {
+    if (!selectedShipment) return false;
+    const st = (selectedShipment.effective_state || selectedShipment.state || '').trim().toUpperCase();
+    return st === 'D' || st === 'E' || st === 'V' || st === 'S' || st === 'C' || st === 'X';
+  });
 
   function statusTone(st: string): GUITone {
     if (st === 'succeeded') return 'success';
@@ -87,12 +105,51 @@
     stats: { totalRows: closings.length }
   });
 
+  async function loadReadyQueue(): Promise<void> {
+    loadingQueue = true;
+    error = '';
+    try {
+      const url = withVisibilityQuery('/api/consignments?state=O,F,R&limit=100&sort_by=date&sort_dir=desc');
+      const list = (await apiRequest<Consignment[]>(url)) ?? [];
+      readyQueue = list;
+      if (!selectedShipment && list.length > 0) {
+        selectedShipment = list[0];
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to load shipments ready for dispatch';
+    } finally {
+      loadingQueue = false;
+    }
+  }
+
+  async function loadSecondary(): Promise<void> {
+    try {
+      const [evResp, clResp] = await Promise.all([
+        apiRequest<CarrierEvent[]>('/api/carrier/events?limit=50').catch(() => []),
+        apiRequest<ArchivedClosing[]>('/api/archive/closings?limit=50').catch(() => [])
+      ]);
+      events = evResp ?? [];
+      closings = clResp ?? [];
+      loadedSecondary = true;
+    } catch {
+      // Ignore secondary load errors.
+    }
+  }
+
+  function switchTab(next: DispatchTab): void {
+    subTab = next;
+    if (next !== 'book' && !loadedSecondary) {
+      void loadSecondary();
+    }
+  }
+
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   function onShipmentSearchInput(): void {
     if (searchTimer) clearTimeout(searchTimer);
     const q = shipmentQuery.trim();
     if (!q) {
-      shipmentMatches = [];
+      searchResults = [];
+      searchingShipments = false;
       return;
     }
     searchTimer = setTimeout(() => {
@@ -103,31 +160,12 @@
   async function searchShipments(q: string): Promise<void> {
     searchingShipments = true;
     try {
-      const url = withVisibilityQuery(`/api/consignments?q=${encodeURIComponent(q)}&limit=8&sort_by=date&sort_dir=desc`);
-      shipmentMatches = (await apiRequest<Consignment[]>(url)) ?? [];
+      const url = withVisibilityQuery(`/api/consignments?q=${encodeURIComponent(q)}&limit=30&sort_by=date&sort_dir=desc`);
+      searchResults = (await apiRequest<Consignment[]>(url)) ?? [];
     } catch {
-      shipmentMatches = [];
+      searchResults = [];
     } finally {
       searchingShipments = false;
-    }
-  }
-
-  function selectShipment(c: Consignment): void {
-    pickedShipment = c;
-    shipmentMatches = [];
-    shipmentQuery = `#${c.consignment_number}${c.recipient_name ? ` — ${c.recipient_name}` : ''}`;
-  }
-
-  async function loadAll(): Promise<void> {
-    try {
-      const [evResp, clResp] = await Promise.all([
-        apiRequest<CarrierEvent[]>('/api/carrier/events?limit=50').catch(() => []),
-        apiRequest<ArchivedClosing[]>('/api/archive/closings?limit=50').catch(() => [])
-      ]);
-      events = evResp ?? [];
-      closings = clResp ?? [];
-    } catch (e) {
-      error = e instanceof Error ? e.message : 'Failed to load carrier dispatch data';
     }
   }
 
@@ -145,7 +183,7 @@
         })
       });
       statusMsg = `Queued ${closingFull ? 'full' : 'flag'} daily closing for ${closingCarrier} (Job ${resp.job_id}).`;
-      await loadAll();
+      await loadSecondary();
     } catch (e) {
       error = e instanceof Error ? e.message : 'Daily closing failed';
     } finally {
@@ -153,220 +191,88 @@
     }
   }
 
+  let lastIncludeHidden: boolean | undefined;
+  $effect(() => {
+    const cur = getIncludeHidden();
+    if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
+      selectedShipment = null;
+      void loadReadyQueue();
+    }
+    lastIncludeHidden = cur;
+  });
+
   onMount(() => {
-    void loadAll();
+    void loadReadyQueue();
   });
 </script>
 
 <div class="flex min-h-0 flex-1 flex-col gap-4">
-  <div class="shrink-0">
-    <h1 class="text-xl font-bold">Carrier Dispatch</h1>
-    <p class="text-xs" style="color: var(--text-muted);">
-      Book shipping labels, compare carrier options, and run end-of-day closings for DHL Express, FedEx, and UPS.
-    </p>
-  </div>
-
-  <!-- Workflow explanation (transport mode is abstracted away; admins configure it in Settings) -->
-  <div class="okuri-surface shrink-0 rounded-xl p-4 text-xs">
-    <div class="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide" style="color: var(--text-muted);">
-      <Info class="h-3.5 w-3.5" style="color: var(--accent);" />
-      <span>Outbound Dispatch Workflow</span>
-    </div>
-    <div class="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-      <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">1. Pack &amp; Rate-Shop</div>
-        <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          Pick a packed shipment below (or directly from <strong>Shipments</strong>) to inspect billable vs. volumetric weight, customs requirements, and recommended carrier services.
-        </p>
-      </div>
-      <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">2. Book &amp; Print Label</div>
-        <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          okuri routes the booking asynchronously through the configured carrier transport, attaches the tracking ID and PDF label to the shipment, and archives it permanently.
-        </p>
-      </div>
-      <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">3. Daily Closing &amp; Auto-Tracking</div>
-        <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          Run end-of-day closing per carrier at pickup to generate handover manifests. Subsequent transit and delivery milestones advance shipment status automatically.
-        </p>
-      </div>
+  <!-- Compact header + focused sub-navigation -->
+  <div class="flex shrink-0 flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-bold">Carrier Dispatch</h1>
+      <p class="text-xs" style="color: var(--text-muted);">
+        Select a shipment awaiting dispatch to compare carrier options and book shipping labels.
+      </p>
     </div>
 
-    {#if readOnly}
+    <div class="flex flex-wrap items-center gap-2">
       <div
-        class="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-[11px]"
-        style="border-color: var(--border-color); background: var(--bg-subtle); color: var(--text-muted);"
+        class="inline-flex rounded-lg border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="tablist"
+        aria-label="Carrier Dispatch Views"
       >
-        <span class="inline-flex items-center gap-1.5">
-          <Lock class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
-          <span>
-            <strong>Read-only preparation mode is active</strong> — you can preview billable weights and carrier benchmarks below, while live label bookings and closings are safely disabled.
-          </span>
-        </span>
-        <span class="inline-flex items-center gap-2 font-semibold">
-          <a
-            href="/shipments"
-            onclick={(e) => {
-              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
-                e.preventDefault();
-                onNavigate('consignments');
-              }
-            }}
-            class="inline-flex items-center gap-0.5 underline-offset-2 hover:underline"
-            style="color: var(--accent);"
-          >
-            Shipments <ArrowRight class="h-3 w-3" />
-          </a>
-          <a
-            href="/carrier-orders"
-            onclick={(e) => {
-              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
-                e.preventDefault();
-                onNavigate('carrier-orders');
-              }
-            }}
-            class="inline-flex items-center gap-0.5 underline-offset-2 hover:underline"
-            style="color: var(--accent);"
-          >
-            Carrier Orders <ArrowRight class="h-3 w-3" />
-          </a>
-          <a
-            href="/tracking-ids"
-            onclick={(e) => {
-              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
-                e.preventDefault();
-                onNavigate('tracking-ids');
-              }
-            }}
-            class="inline-flex items-center gap-0.5 underline-offset-2 hover:underline"
-            style="color: var(--accent);"
-          >
-            Tracking IDs <ArrowRight class="h-3 w-3" />
-          </a>
-        </span>
-      </div>
-    {/if}
-  </div>
-
-  <!-- Quick Shipment Rate-Shop & Booking + End-of-Day Daily Closing -->
-  <div class="grid shrink-0 grid-cols-1 gap-4 lg:grid-cols-3">
-    <div class="okuri-surface space-y-3 rounded-xl p-4 lg:col-span-2">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <h2 class="text-xs font-bold uppercase tracking-wide" style="color: var(--text-muted);">
-          Inspect Shipment &amp; Book Label
-        </h2>
-        {#if pickedShipment}
-          <a
-            href={`/shipments/${pickedShipment.id}`}
-            onclick={(e) => {
-              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate && pickedShipment) {
-                e.preventDefault();
-                onNavigate('consignments', String(pickedShipment.id));
-              }
-            }}
-            class="text-xs font-semibold underline-offset-2 hover:underline"
-            style="color: var(--accent);"
-          >
-            Open Shipment #{pickedShipment.consignment_number} →
-          </a>
-        {/if}
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'book'}
+          onclick={() => switchTab('book')}
+          class="rounded-md px-3 py-1 transition-colors"
+          style={subTab === 'book'
+            ? 'background: var(--accent-strong); color: #ffffff;'
+            : 'color: var(--text-muted);'}
+        >
+          Ready to Book ({readyQueue.length})
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'closing'}
+          onclick={() => switchTab('closing')}
+          class="rounded-md px-3 py-1 transition-colors"
+          style={subTab === 'closing'
+            ? 'background: var(--accent-strong); color: #ffffff;'
+            : 'color: var(--text-muted);'}
+        >
+          End-of-Day Closing
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={subTab === 'events'}
+          onclick={() => switchTab('events')}
+          class="rounded-md px-3 py-1 transition-colors"
+          style={subTab === 'events'
+            ? 'background: var(--accent-strong); color: #ffffff;'
+            : 'color: var(--text-muted);'}
+        >
+          Dispatch Log{events.length > 0 ? ` (${events.length})` : ''}
+        </button>
       </div>
 
-      <div class="relative">
-        <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" style="color: var(--text-muted);" />
-        <input
-          type="search"
-          bind:value={shipmentQuery}
-          oninput={onShipmentSearchInput}
-          placeholder="Search shipment # (e.g. 893) or recipient name…"
-          class="w-full pl-8 text-xs"
-        />
-        {#if shipmentMatches.length > 0}
-          <div
-            class="absolute left-0 right-0 top-full z-20 mt-1 max-h-60 overflow-y-auto rounded-lg border p-1 shadow-xl"
-            style="background: var(--bg-main); border-color: var(--border-color);"
-          >
-            {#each shipmentMatches as c (c.id)}
-              <button
-                type="button"
-                onclick={() => selectShipment(c)}
-                class="flex w-full items-center justify-between gap-2 rounded px-2.5 py-1.5 text-left text-xs hover:opacity-85"
-                style="background: var(--bg-card);"
-              >
-                <span class="truncate">
-                  <strong class="font-mono">#{c.consignment_number}</strong>
-                  {#if c.recipient_name}
-                    <span class="ml-1.5">{c.recipient_name}</span>
-                  {/if}
-                  <span class="ml-1.5" style="color: var(--text-muted);">
-                    · {formatCountry(c.destination_country)} · {formatState(c.effective_state || c.state)}
-                  </span>
-                </span>
-                <span class="shrink-0 font-mono text-[10px]" style="color: var(--text-muted);">
-                  {(c.consignment_date ?? '').slice(0, 10)}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {:else if searchingShipments}
-          <div class="mt-1 text-[11px]" style="color: var(--text-muted);">Searching shipments…</div>
-        {/if}
-      </div>
-
-      {#if pickedShipment}
-        <ShipmentDispatchPanel
-          consignmentId={pickedShipment.id}
-          isFinalized={false}
-          {readOnly}
-          recipientName={pickedShipment.recipient_name}
-          country={pickedShipment.destination_country}
-          {onNavigate}
-          onBooked={(jobId) => {
-            statusMsg = `Queued carrier booking (Job ${jobId}).`;
-            void loadAll();
-          }}
-        />
-      {:else}
-        <p class="text-[11px]" style="color: var(--text-muted);">
-          Select a shipment to compute per-parcel billable weight, check customs requirements, compare carrier options, and dispatch labels.
-        </p>
+      {#if onOpenHelp}
+        <button
+          type="button"
+          onclick={onOpenHelp}
+          class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-medium"
+          style="border-color: var(--border-color); background: var(--bg-card); color: var(--text-muted);"
+          title="Open Shipping & Carrier Dispatch User Guide"
+        >
+          <CircleHelp class="h-3.5 w-3.5" style="color: var(--accent);" />
+          <span>Workflow Guide</span>
+        </button>
       {/if}
-    </div>
-
-    <!-- End-of-Day Daily Closing -->
-    <div class="okuri-surface flex flex-col justify-between gap-3 rounded-xl p-4 text-xs">
-      <div class="space-y-2.5">
-        <div class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide" style="color: var(--text-muted);">
-          <CheckSquare class="h-3.5 w-3.5" style="color: var(--accent);" />
-          <span>End-of-Day Daily Closing</span>
-        </div>
-        <p class="text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          Transmit staged parcels for pickup, generate the carrier handover manifest, and mark the batch dispatched.
-        </p>
-        <div>
-          <label class="mb-1 block text-[11px] font-medium" for="dc-carrier">Carrier</label>
-          <select id="dc-carrier" bind:value={closingCarrier} disabled={readOnly} class="w-full text-xs">
-            <option value="DHL">DHL Express</option>
-            <option value="FEDEX">FedEx</option>
-            <option value="UPS">UPS</option>
-          </select>
-        </div>
-        <label class="inline-flex items-center gap-2 text-[11px]" style="color: var(--text-muted);">
-          <input type="checkbox" bind:checked={closingFull} disabled={readOnly} />
-          <span>Full closing (transmit EDI &amp; archive handover manifest)</span>
-        </label>
-      </div>
-      <button
-        type="button"
-        disabled={readOnly || closingBusy}
-        onclick={() => void runDailyClosing()}
-        title={readOnly ? 'Disabled while read-only mode is active' : 'Run carrier end-of-day closing'}
-        class="w-full rounded-md px-3 py-2 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
-        style="background: var(--accent-strong);"
-      >
-        {closingBusy ? 'Submitting Closing…' : `Run ${closingCarrier} Daily Closing`}
-      </button>
     </div>
   </div>
 
@@ -381,19 +287,226 @@
     </div>
   {/if}
 
-  <TblxTable
-    payload={eventsTable}
-    emptyMessage={readOnly
-      ? 'No outbound jobs dispatched in this session (read-only mode active).'
-      : 'No carrier dispatch events recorded in this session.'}
-    {onNavigate}
-  />
+  {#if subTab === 'book'}
+    <!-- Focused 2-column Ready-to-Book Workbench -->
+    <div class="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
+      <!-- Left: Clickable Queue + Search -->
+      <section class="okuri-surface flex min-h-0 flex-col rounded-xl lg:col-span-5">
+        <div class="shrink-0 border-b p-3" style="border-color: var(--border-color);">
+          <div class="relative">
+            <Search class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2" style="color: var(--text-muted);" />
+            <input
+              type="search"
+              bind:value={shipmentQuery}
+              oninput={onShipmentSearchInput}
+              placeholder="Search any shipment # or recipient…"
+              class="w-full pl-8 text-xs"
+            />
+          </div>
+          <div class="mt-1.5 flex items-center justify-between text-[11px]" style="color: var(--text-muted);">
+            <span>
+              {#if shipmentQuery.trim()}
+                {searchingShipments ? 'Searching…' : `${searchResults.length} matching shipments`}
+              {:else}
+                {loadingQueue ? 'Loading queue…' : `${readyQueue.length} shipments awaiting label / dispatch`}
+              {/if}
+            </span>
+            {#if shipmentQuery.trim()}
+              <button
+                type="button"
+                onclick={() => {
+                  shipmentQuery = '';
+                  searchResults = [];
+                }}
+                class="underline"
+                style="color: var(--accent);"
+              >
+                Back to queue
+              </button>
+            {/if}
+          </div>
+        </div>
 
-  {#if closings.length > 0}
+        <div class="min-h-0 flex-1 overflow-y-auto divide-y" style="border-color: var(--border-color);">
+          {#if displayedList.length === 0 && !loadingQueue && !searchingShipments}
+            <div class="p-6 text-center text-xs" style="color: var(--text-muted);">
+              {#if shipmentQuery.trim()}
+                No shipments matched "{shipmentQuery.trim()}".
+              {:else}
+                No open or unbooked shipments in the dispatch queue.
+              {/if}
+            </div>
+          {:else}
+            {#each displayedList as c (c.id)}
+              <button
+                type="button"
+                onclick={() => (selectedShipment = c)}
+                class="flex w-full flex-col gap-1 px-3.5 py-2.5 text-left text-xs transition-colors"
+                style={selectedShipment?.id === c.id
+                  ? 'background: var(--bg-hover); border-left: 3px solid var(--accent-strong);'
+                  : 'border-left: 3px solid transparent;'}
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono font-bold tabular-nums">#{c.consignment_number}</span>
+                    <StatusBadge
+                      label={formatState(c.effective_state || c.state)}
+                      tone={stateTone(c.effective_state || c.state)}
+                    />
+                  </div>
+                  <span class="font-mono text-[10.5px] tabular-nums" style="color: var(--text-muted);">
+                    {(c.consignment_date ?? '').slice(0, 10) || '—'}
+                  </span>
+                </div>
+                <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-muted);">
+                  <span class="truncate">{c.recipient_name || 'No recipient recorded'}</span>
+                  <span class="shrink-0 font-mono text-[10px]">{formatCountry(c.destination_country)}</span>
+                </div>
+              </button>
+            {/each}
+          {/if}
+        </div>
+      </section>
+
+      <!-- Right: Selected Shipment Rate-Shop & Label Booking Workspace -->
+      <section class="okuri-surface flex min-h-0 flex-col overflow-y-auto rounded-xl p-4 lg:col-span-7">
+        {#if selectedShipment}
+          <div class="space-y-4">
+            <div class="flex flex-wrap items-start justify-between gap-3 border-b pb-3" style="border-color: var(--border-color);">
+              <div class="space-y-1">
+                <div class="flex items-center gap-2">
+                  <h2 class="font-mono text-base font-bold">Shipment #{selectedShipment.consignment_number}</h2>
+                  <StatusBadge
+                    label={formatState(selectedShipment.effective_state || selectedShipment.state)}
+                    tone={stateTone(selectedShipment.effective_state || selectedShipment.state)}
+                  />
+                </div>
+                <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" style="color: var(--text-muted);">
+                  {#if selectedShipment.recipient_name}
+                    <a
+                      href={`/customers/${encodeURIComponent(selectedShipment.recipient_id ? String(selectedShipment.recipient_id) : selectedShipment.recipient_name)}`}
+                      onclick={(e) => {
+                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate && selectedShipment) {
+                          e.preventDefault();
+                          onNavigate(
+                            'customers',
+                            selectedShipment.recipient_id ? String(selectedShipment.recipient_id) : selectedShipment.recipient_name
+                          );
+                        }
+                      }}
+                      class="font-medium underline-offset-2 hover:underline"
+                      style="color: var(--accent);"
+                    >
+                      {selectedShipment.recipient_name}
+                    </a>
+                    <span>·</span>
+                  {/if}
+                  <span>{formatCountry(selectedShipment.destination_country)}</span>
+                  <span>·</span>
+                  <span class="font-mono tabular-nums">{(selectedShipment.consignment_date ?? '').slice(0, 10)}</span>
+                </div>
+              </div>
+              <a
+                href={`/shipments/${selectedShipment.id}`}
+                onclick={(e) => {
+                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate && selectedShipment) {
+                    e.preventDefault();
+                    onNavigate('consignments', String(selectedShipment.id));
+                  }
+                }}
+                class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1.5 text-xs font-semibold"
+                style="border-color: var(--border-color); background: var(--bg-card); color: var(--accent);"
+              >
+                <span>Open Shipment</span>
+                <ExternalLink class="h-3 w-3" />
+              </a>
+            </div>
+
+            {#if readOnly}
+              <div
+                class="flex items-center gap-2 rounded-lg border px-3 py-2 text-[11px]"
+                style="border-color: var(--border-color); background: var(--bg-subtle); color: var(--text-muted);"
+              >
+                <Lock class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                <span>Read-only preparation mode active — compare billable weights &amp; carrier options below; live booking is disabled.</span>
+              </div>
+            {/if}
+
+            {#key selectedShipment.id}
+              <ShipmentDispatchPanel
+                consignmentId={selectedShipment.id}
+                isFinalized={selectedIsFinalized}
+                defaultExpanded={true}
+                {readOnly}
+                recipientName={selectedShipment.recipient_name}
+                country={selectedShipment.destination_country}
+                {onNavigate}
+                onBooked={(jobId) => {
+                  statusMsg = `Queued carrier booking (Job ${jobId}).`;
+                  void loadReadyQueue();
+                  void loadSecondary();
+                }}
+              />
+            {/key}
+          </div>
+        {:else}
+          <div class="flex flex-1 items-center justify-center p-8 text-center text-xs" style="color: var(--text-muted);">
+            Select a shipment on the left to inspect billable weight, customs notes, and carrier booking options.
+          </div>
+        {/if}
+      </section>
+    </div>
+  {:else if subTab === 'closing'}
+    <!-- Secondary Tab: End-of-Day Daily Closing & Historical Archive -->
+    <div class="space-y-4">
+      <div class="okuri-surface flex flex-wrap items-end justify-between gap-4 rounded-xl p-4 text-xs">
+        <div class="space-y-1">
+          <div class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide" style="color: var(--text-muted);">
+            <CheckSquare class="h-3.5 w-3.5" style="color: var(--accent);" />
+            <span>End-of-Day Daily Closing</span>
+          </div>
+          <p class="max-w-xl text-[11px]" style="color: var(--text-muted);">
+            Run at carrier pickup to transmit staged parcels, generate the handover manifest, and mark the batch dispatched.
+          </p>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-3">
+          <select id="dc-carrier" aria-label="Closing Carrier" bind:value={closingCarrier} disabled={readOnly} class="text-xs">
+            <option value="DHL">DHL Express</option>
+            <option value="FEDEX">FedEx</option>
+            <option value="UPS">UPS</option>
+          </select>
+          <label class="inline-flex items-center gap-1.5 text-[11px]" style="color: var(--text-muted);">
+            <input type="checkbox" bind:checked={closingFull} disabled={readOnly} />
+            <span>Full closing</span>
+          </label>
+          <button
+            type="button"
+            disabled={readOnly || closingBusy}
+            onclick={() => void runDailyClosing()}
+            title={readOnly ? 'Disabled while read-only mode is active' : 'Run carrier end-of-day closing'}
+            class="rounded-md px-3.5 py-1.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+            style="background: var(--accent-strong);"
+          >
+            {closingBusy ? 'Submitting…' : `Run ${closingCarrier} Closing`}
+          </button>
+        </div>
+      </div>
+
+      <TblxTable
+        payload={closingsTable}
+        searchPlaceholder="Filter closing date, carrier, closing ID…"
+        emptyMessage="No archived end-of-day closings recorded."
+        {onNavigate}
+      />
+    </div>
+  {:else}
+    <!-- Secondary Tab: Live Outbound Dispatch Events -->
     <TblxTable
-      payload={closingsTable}
-      searchPlaceholder="Filter closing date, carrier, closing ID…"
-      emptyMessage="No archived daily closings."
+      payload={eventsTable}
+      emptyMessage={readOnly
+        ? 'No outbound jobs dispatched in this session (read-only mode active).'
+        : 'No carrier dispatch events recorded in this session.'}
       {onNavigate}
     />
   {/if}

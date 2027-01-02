@@ -384,7 +384,11 @@
           onNavigate={navigate}
         />
       {:else if activeTab === 'carrier'}
-        <CarrierBridgeView {readOnly} onNavigate={navigate} />
+        <CarrierBridgeView
+          {readOnly}
+          onNavigate={navigate}
+          onOpenHelp={() => (helpOpen = true)}
+        />
       {:else if activeTab === 'masterdata'}
         <MasterDataView
           selectedId={routeObjectId}
