@@ -5,10 +5,11 @@ go 1.27.1
 require (
 	github.com/google/uuid v1.6.0
 	github.com/microsoft/go-mssqldb v1.12.0
-	github.com/otuschhoff/adkit v0.10.1
+	github.com/otuschhoff/adkit v0.10.3
 	github.com/otuschhoff/csspdf v0.4.1
 	github.com/otuschhoff/tblx v0.7.0
 	github.com/otuschhoff/zugferd-go v0.2.1
+	github.com/pdfcpu/pdfcpu v0.16.4
 	github.com/spf13/cobra v1.10.2
 	golang.org/x/image v0.49.0
 	golang.org/x/sync v0.25.0
@@ -36,7 +37,6 @@ require (
 	github.com/otuschhoff/gokrb5/v9 v9.7.14 // indirect
 	github.com/otuschhoff/ldap/v3 v3.5.1 // indirect
 	github.com/otuschhoff/pdfa3-go v0.2.1 // indirect
-	github.com/pdfcpu/pdfcpu v0.16.4 // indirect
 	github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec // indirect
 	github.com/richardlehane/mscfb v1.0.10 // indirect
 	github.com/richardlehane/msoleps v1.0.6 // indirect

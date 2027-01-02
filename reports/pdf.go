@@ -420,7 +420,7 @@ func BuildCommercialInvoicePayload(
 	}
 	return map[string]any{
 		keyConsignmentNumber: c.ConsignmentNumber,
-		keyCompany:           c.Company,
+		keyCompany:           strings.TrimSpace(c.Company),
 		keyConsignmentDate:   c.ConsignmentDate.UTC().Format(dateDisplayLayout),
 		"InvoiceTitle":       "COMMERCIAL INVOICE:",
 		"InvoiceNumber":      "",

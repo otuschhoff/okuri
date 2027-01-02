@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	pdfcpuapi "github.com/pdfcpu/pdfcpu/pkg/api"
 	"github.com/spf13/cobra"
 
 	"github.com/otuschhoff/okuri/audit"
@@ -58,6 +59,10 @@ func newServeCommand(logger *slog.Logger, cfgPath *string) *cobra.Command {
 }
 
 func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) error {
+	// Disable pdfcpu's default $HOME/.config/pdfcpu directory once at server startup
+	// (strictly before request goroutines start) so ZUGFeRD PDF/A-3 packaging works
+	// cleanly under hardened read-only systemd units (ProtectHome=true / ProtectSystem=strict).
+	pdfcpuapi.DisableConfigDir() //nolint:staticcheck // zugferd-go invokes pdfcpu internally without exposing ConfigurationModeStateless
 	primary, syncTarget, closeDBs, err := openConfiguredStorage(ctx, cfg)
 	if err != nil {
 		return err

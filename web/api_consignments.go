@@ -668,6 +668,8 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 
 	pdfBytes, einvoiceProfile, err := s.renderConsignmentDocumentPDF(r.Context(), c, docType, profileOverride)
 	if err != nil {
+		s.deps.Logger.ErrorContext(r.Context(), "render consignment PDF failed",
+			"consignment_id", c.ID, "doc_type", string(docType), "error", err.Error())
 		writeDomainError(w, err)
 		return
 	}

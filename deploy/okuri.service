@@ -8,6 +8,7 @@ Type=simple
 User=okuri
 Group=okuri
 WorkingDirectory=/var/lib/okuri
+Environment=XDG_CONFIG_HOME=/var/lib/okuri/.config
 ExecStart=/usr/local/bin/okuri serve --config /etc/okuri/config.yaml
 Restart=on-failure
 RestartSec=5s
