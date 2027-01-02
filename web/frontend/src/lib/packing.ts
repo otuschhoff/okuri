@@ -76,6 +76,75 @@ export interface HandlingUnitRow {
   packed_parts_summary?: string;
 }
 
+export type PackageIconKind =
+  | 'esd_carton'
+  | 'envelope'
+  | 'bag'
+  | 'pallet'
+  | 'crate'
+  | 'case'
+  | 'white_carton'
+  | 'brown_carton'
+  | 'heavy_box'
+  | 'carton';
+
+export interface PackageVisualMeta {
+  kind: PackageIconKind;
+  label: string;
+  accent: string;
+  fill: string;
+  stroke: string;
+  badgeText?: string;
+}
+
+/**
+ * Classifies a raw `dPacking.sPacking` packaging type string into a visual icon
+ * category and cohesive color palette for tables and handling-unit trees.
+ */
+export function classifyPackageType(raw?: string): PackageVisualMeta {
+  const s = (raw ?? '').trim().toLowerCase();
+  if (!s) {
+    return { kind: 'carton', label: 'Carton', accent: '#B45309', fill: '#FEF3C7', stroke: '#D97706' };
+  }
+  if (s.includes('esd') || s.includes('antistat') || s.includes('blau')) {
+    return { kind: 'esd_carton', label: 'ESD Carton', accent: '#1D4ED8', fill: '#DBEAFE', stroke: '#2563EB' };
+  }
+  if (s.includes('palet') || s.includes('pallet')) {
+    return { kind: 'pallet', label: 'Pallet', accent: '#92400E', fill: '#FDE68A', stroke: '#B45309' };
+  }
+  if (s.includes('kiste') || s.includes('crate') || s.includes('holz')) {
+    return { kind: 'crate', label: 'Wooden Crate', accent: '#9A3412', fill: '#FFEDD5', stroke: '#C2410C' };
+  }
+  if (s.includes('koffer') || s.includes('trolley') || s.includes('case') || s.includes('flight')) {
+    return { kind: 'case', label: 'Rolling Case', accent: '#334155', fill: '#E2E8F0', stroke: '#475569' };
+  }
+  if (s.includes('umschlag') || s.includes('envelope') || s.includes('brief') || s.includes('mailer')) {
+    if (s.includes('fedex') || s.includes('fdx')) {
+      return { kind: 'envelope', label: 'Express Envelope', accent: '#6D28D9', fill: '#EDE9FE', stroke: '#7C3AED' };
+    }
+    if (s.includes('dhl')) {
+      return { kind: 'envelope', label: 'Express Envelope', accent: '#B45309', fill: '#FEF9C3', stroke: '#CA8A04' };
+    }
+    return { kind: 'envelope', label: 'Envelope', accent: '#0369A1', fill: '#E0F2FE', stroke: '#0284C7' };
+  }
+  if (s.includes('beutel') || s.includes('bag') || s.includes('pouch') || s.includes('sack') || s.includes('tüte') || s.includes('tuete')) {
+    if (s.includes('fedex') || s.includes('fdx')) {
+      return { kind: 'bag', label: 'Express Pouch', accent: '#6D28D9', fill: '#EDE9FE', stroke: '#7C3AED' };
+    }
+    return { kind: 'bag', label: 'Pouch / Bag', accent: '#0F766E', fill: '#CCFBF1', stroke: '#0D9488' };
+  }
+  if (s.includes('weiss') || s.includes('weiß') || s.includes('white')) {
+    return { kind: 'white_carton', label: 'White Carton', accent: '#2563EB', fill: '#F8FAFC', stroke: '#64748B' };
+  }
+  if (s.includes('braun') || s.includes('brown')) {
+    return { kind: 'brown_carton', label: 'Brown Carton', accent: '#78350F', fill: '#FDE68A', stroke: '#92400E' };
+  }
+  if (s === 'box' || s.includes('container') || s.includes('gitter')) {
+    return { kind: 'heavy_box', label: 'Rigid Box', accent: '#047857', fill: '#D1FAE5', stroke: '#059669' };
+  }
+  return { kind: 'carton', label: 'Carton', accent: '#B45309', fill: '#FEF3C7', stroke: '#D97706' };
+}
+
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
 /**

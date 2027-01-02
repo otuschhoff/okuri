@@ -5,6 +5,7 @@
   import { formatTableCell } from '../labels';
   import { downloadCSV, downloadJSON } from '../export';
   import StatusBadge from './StatusBadge.svelte';
+  import PackageTypeIcon from './PackageTypeIcon.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
   interface Props {
@@ -278,6 +279,10 @@
     return payload.cellLinks?.[rowIdx]?.[colIdx] ?? '';
   }
 
+  function cellPackageType(rowIdx: number, colIdx: number): string {
+    return payload.cellPackageTypes?.[rowIdx]?.[colIdx] ?? (payload.rows?.[rowIdx]?.[colIdx] ?? '');
+  }
+
   function exportFiltered(fmt: 'csv' | 'json'): void {
     const headers = visibleColumns.map((c) => c.col.header);
     const rows = visibleRowIndices.map((rowIdx) =>
@@ -467,6 +472,11 @@
               >
                 {#if item.col.kind === 'status' && cellTone(rowIdx, item.origIdx)}
                   <StatusBadge label={payload.rows?.[rowIdx]?.[item.origIdx] ?? ''} tone={badgeTone(cellTone(rowIdx, item.origIdx))} />
+                {:else if item.col.kind === 'package'}
+                  <span class="inline-flex items-center gap-2">
+                    <PackageTypeIcon packageType={cellPackageType(rowIdx, item.origIdx)} size={18} />
+                    <span class="font-medium">{payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}</span>
+                  </span>
                 {:else if cellLink(rowIdx, item.origIdx)}
                   <a
                     href={cellLink(rowIdx, item.origIdx)}

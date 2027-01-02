@@ -1,5 +1,5 @@
 export type GUIAlign = 'left' | 'right' | 'center';
-export type GUIKind = 'text' | 'number' | 'bytes' | 'percent' | 'duration' | 'date' | 'status' | 'graph';
+export type GUIKind = 'text' | 'number' | 'bytes' | 'percent' | 'duration' | 'date' | 'status' | 'graph' | 'package';
 export type GUITone = '' | 'muted' | 'emphasis' | 'info' | 'success' | 'warning' | 'critical';
 
 export interface GUIColumn {
@@ -21,6 +21,7 @@ export interface GUITablePayload {
   };
   cellTones?: GUITone[][];
   cellLinks?: string[][];
+  cellPackageTypes?: string[][];
 }
 
 export function filterTblxRows(payload: GUITablePayload, query: string): number[] {

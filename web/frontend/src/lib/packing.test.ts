@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildPackingTree,
+  classifyPackageType,
   countHandlingUnits,
   formatDimensionsMM,
   formatWeightKg,
@@ -115,5 +116,21 @@ describe('packing helpers', () => {
     expect(roots[0].containers.map((c) => c.node.guid)).toEqual(['CARTON-1', 'CARTON-2']);
     expect(roots[0].containers[0].items.map((i) => i.part)).toEqual(['SW-DSX-SUITE']);
     expect(orphanItems.map((i) => i.part)).toEqual(['LOOSE-PART']);
+  });
+
+  it('classifies packaging types into representative icon categories and colors', () => {
+    expect(classifyPackageType('Karton blau ESD gros').kind).toBe('esd_carton');
+    expect(classifyPackageType('Umschlag DHL').kind).toBe('envelope');
+    expect(classifyPackageType('FedEx Umschlag').accent).toBe('#6D28D9');
+    expect(classifyPackageType('FedEx Beutel').kind).toBe('bag');
+    expect(classifyPackageType('Beutel').kind).toBe('bag');
+    expect(classifyPackageType('Palette').kind).toBe('pallet');
+    expect(classifyPackageType('Mini Palette').kind).toBe('pallet');
+    expect(classifyPackageType('Kiste').kind).toBe('crate');
+    expect(classifyPackageType('Rollkoffer').kind).toBe('case');
+    expect(classifyPackageType('Karton Weiss').kind).toBe('white_carton');
+    expect(classifyPackageType('Karton braun').kind).toBe('brown_carton');
+    expect(classifyPackageType('Box').kind).toBe('heavy_box');
+    expect(classifyPackageType('Karton').kind).toBe('carton');
   });
 });

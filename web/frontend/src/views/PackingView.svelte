@@ -58,7 +58,7 @@
     version: 1,
     title: 'Packaging Types Catalog',
     columns: [
-      { key: 'package_type', header: 'Packaging Type', align: 'left', kind: 'text' },
+      { key: 'package_type', header: 'Packaging Type', align: 'left', kind: 'package' },
       { key: 'unit_count', header: 'Handling Units', align: 'right', kind: 'number' },
       { key: 'shipment_count', header: 'Shipments', align: 'right', kind: 'number' },
       { key: 'avg_dims', header: 'Avg Dimensions', align: 'right', kind: 'text' },
@@ -93,7 +93,7 @@
     columns: [
       { key: 'shipment', header: 'Shipment', align: 'left', kind: 'text' },
       { key: 'date', header: 'Date', align: 'right', kind: 'date' },
-      { key: 'package', header: 'Handling Unit', align: 'left', kind: 'text' },
+      { key: 'package', header: 'Handling Unit', align: 'left', kind: 'package' },
       { key: 'dims', header: 'Dimensions', align: 'right', kind: 'text' },
       { key: 'weight', header: 'Gross Weight', align: 'right', kind: 'text' },
       { key: 'contents', header: 'Contents', align: 'left', kind: 'text' },
@@ -113,6 +113,16 @@
           : '—',
       u.tracking_number || (u.nve ? `NVE ${u.nve}` : '—'),
       u.recipient_name || formatCountry(u.destination_country)
+    ]),
+    cellPackageTypes: units.map((u: HandlingUnitRow) => [
+      '',
+      '',
+      u.package_type || u.description || '',
+      '',
+      '',
+      '',
+      '',
+      ''
     ]),
     cellLinks: units.map((u: HandlingUnitRow) => [
       `/shipments/${u.consignment_id}`,
@@ -359,6 +369,13 @@
         onRowClick={(rowIdx) => {
           const hit = units[rowIdx];
           if (hit) void inspectOwner(hit.owner_guid, hit);
+        }}
+        onCellLinkClick={(_href, rowIdx, colKey) => {
+          const hit = units[rowIdx];
+          if (!hit || !onNavigate) return;
+          if (colKey === 'shipment') onNavigate('consignments', String(hit.consignment_id));
+          else if (colKey === 'tracking' && hit.tracking_number) onNavigate('tracking-ids', hit.tracking_number);
+          else if (colKey === 'recipient' && hit.recipient_id) onNavigate('customers', String(hit.recipient_id));
         }}
       />
       <div class="flex items-center justify-between text-xs" style="color: var(--text-muted);">

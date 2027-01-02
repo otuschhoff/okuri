@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { Box, Package } from '@lucide/svelte';
+  import { Package } from '@lucide/svelte';
   import { formatNumber } from '../labels';
   import {
     buildPackingTree,
@@ -8,6 +8,7 @@
     type PackingNode,
     type PackingTreeNode
   } from '../packing';
+  import PackageTypeIcon from './PackageTypeIcon.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
   interface Props {
@@ -58,7 +59,7 @@
   >
     <div class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px]">
       <div class="flex min-w-0 items-center gap-2">
-        <Box class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+        <PackageTypeIcon packageType={branch.node.packing_code || branch.node.description} size={18} />
         <span class="truncate font-semibold" style="color: var(--text-main);">
           {containerTitle(branch.node)}
         </span>
