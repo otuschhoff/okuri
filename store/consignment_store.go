@@ -96,8 +96,8 @@ func buildConsignmentWhere(d db.Dialect, f ConsignmentFilter) (string, paramBuil
 	if clause := buildCSVInClause(&pb, "sState", string(f.State)); clause != "" {
 		where = append(where, clause)
 	}
-	if v := strings.TrimSpace(f.DestinationCountry); v != "" {
-		where = append(where, "sDestinationCountry = "+pb.add(v))
+	if clause := buildCSVInClause(&pb, "sDestinationCountry", f.DestinationCountry); clause != "" {
+		where = append(where, clause)
 	}
 	if f.ConsignmentNumber > 0 {
 		where = append(where, "nConsignmentNumber = "+pb.add(f.ConsignmentNumber))
@@ -124,8 +124,11 @@ func (s *ConsignmentStore) ListConsignments(ctx context.Context, f ConsignmentFi
 		"id":      "idConsignment",
 		"number":  "nConsignmentNumber",
 		"date":    "dConsignmentDate",
+		"company": "sCompany",
 		"state":   "sState",
+		"dest":    "sDestinationCountry",
 		"country": "sDestinationCountry",
+		"docs":    "nDocuments",
 	})
 
 	pb.args = append(pb.args, limit)

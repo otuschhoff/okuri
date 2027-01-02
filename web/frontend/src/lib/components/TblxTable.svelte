@@ -5,6 +5,7 @@
   import { formatTableCell } from '../labels';
   import { computeBarPct, isGraphableColumn, parseCellMagnitude } from '../bars';
   import { computeDecimalColumnLayout, type DecimalColumnLayout } from '../decimalAlign';
+  import { compareTableCells, shouldAutoHydrate } from '../tableSort';
   import { downloadCSV, downloadJSON } from '../export';
   import { navigateByHref } from '../router';
   import type { NavTab } from './Sidebar.svelte';
@@ -194,20 +195,56 @@
       const sortMeta = orderedColumns.find((c) => c.col.key === sortKey);
       if (sortMeta) {
         const idx = sortMeta.origIdx;
+        const kind = sortMeta.col.kind;
         const mult = sortDir === 'asc' ? 1 : -1;
-        indices.sort((a, b) => {
-          const av = rows[a]?.[idx] ?? '';
-          const bv = rows[b]?.[idx] ?? '';
-          const an = Number(av.replace(/[,%]/g, ''));
-          const bn = Number(bv.replace(/[,%]/g, ''));
-          if (!Number.isNaN(an) && !Number.isNaN(bn) && av.trim() !== '' && bv.trim() !== '') {
-            return (an - bn) * mult;
-          }
-          return av.localeCompare(bv, undefined, { numeric: true, sensitivity: 'base' }) * mult;
-        });
+        indices.sort((a, b) => compareTableCells(rows[a]?.[idx] ?? '', rows[b]?.[idx] ?? '', kind) * mult);
       }
     }
     return indices;
+  });
+
+  const hasActiveColFilter = $derived.by(() => {
+    if (!onSearch && query.trim().length > 0) return true;
+    return Object.values(colFilters).some((f) => Boolean(f?.pattern?.trim()) || (f?.selected?.length ?? 0) > 0);
+  });
+
+  const isAutoHydrating = $derived(
+    Boolean(onLoadMore) &&
+      hasMore &&
+      (sortKey !== '' || hasActiveColFilter)
+  );
+
+  // Dynamically hydrate additional pages when client-side sorting is active
+  // (so reverse/extremum sort sees the full dataset) or when an active filter
+  // yields fewer rows than the viewport (so IntersectionObserver cannot stall).
+  $effect(() => {
+    if (!onLoadMore) return;
+    const minViewportRows = Math.max(12, Math.ceil((viewportHeight || 520) / ROW_HEIGHT) + 2);
+    if (
+      shouldAutoHydrate({
+        hasMore,
+        loadingMore,
+        loadedCount: payload.rows?.length ?? 0,
+        visibleCount: visibleRowIndices.length,
+        minViewportRows,
+        hasActiveSort: sortKey !== '',
+        hasActiveFilter: hasActiveColFilter
+      })
+    ) {
+      onLoadMore();
+    }
+  });
+
+  let lastViewResetSig: string | undefined;
+  $effect(() => {
+    const sig = `${sortKey}|${sortDir}|${onSearch ? '' : query}|${JSON.stringify(colFilters)}`;
+    if (lastViewResetSig !== undefined && sig !== lastViewResetSig) {
+      scrollTop = 0;
+      if (scrollEl) {
+        scrollEl.scrollTop = 0;
+      }
+    }
+    lastViewResetSig = sig;
   });
 
   const virtualWindow = $derived.by(() => {
@@ -403,6 +440,14 @@
           {totalCount.toLocaleString()}
         {/if}
       </span>
+      {#if isAutoHydrating}
+        <span
+          class="rounded-full px-2 py-0.5 text-[10.5px] font-medium"
+          style="background: var(--bg-subtle); color: var(--accent);"
+        >
+          Hydrating {(payload.rows?.length ?? 0).toLocaleString()}{totalEstimate ? ` / ${totalEstimate.toLocaleString()}` : ''}…
+        </span>
+      {/if}
     </div>
     <div class="relative flex flex-wrap items-center gap-1.5">
       {#if searchable && (onSearch || (payload.rows?.length ?? 0) > 0 || query.length > 0)}

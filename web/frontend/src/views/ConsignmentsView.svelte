@@ -4,6 +4,8 @@
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { computeBarPct, parseCellMagnitude } from '../lib/bars';
   import { computeDecimalColumnLayout } from '../lib/decimalAlign';
+  import { extractCountryCode } from '../lib/countryFlag';
+  import { extractCompanyCode, shouldAutoHydrate } from '../lib/tableSort';
   import CountryFlag from '../lib/components/CountryFlag.svelte';
   import DecimalNumber from '../lib/components/DecimalNumber.svelte';
   import { formatAuditAction, formatCompany, formatCountry, formatDate, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
@@ -750,9 +752,67 @@
     return map;
   });
 
+  const stateLabelToCode = $derived.by(() => {
+    const map = new Map<string, string>();
+    const known = new Set<string>(['O', 'F', 'R', 'S', 'V', 'E', 'D', 'C', 'X']);
+    for (const b of facets?.states ?? []) {
+      if (b.code) known.add(b.code.trim().toUpperCase());
+    }
+    for (const code of known) {
+      map.set(formatState(code), code);
+      map.set(code, code);
+    }
+    return map;
+  });
+
+  const serverQueryFilter = $derived.by(() => {
+    // Combine top-bar State multi-picker + Status column filter into canonical effective_state codes.
+    const colStateSelected = (colFilters.state?.selected ?? [])
+      .map((lbl) => stateLabelToCode.get(lbl) ?? lbl.trim().toUpperCase())
+      .filter(Boolean);
+    let states: string[] = [];
+    let impossible = false;
+    if (selectedStates.length > 0 && colStateSelected.length > 0) {
+      const colSet = new Set(colStateSelected);
+      states = selectedStates.filter((s) => colSet.has(s));
+      if (states.length === 0) impossible = true;
+    } else if (selectedStates.length > 0) {
+      states = [...selectedStates];
+    } else if (colStateSelected.length > 0) {
+      states = colStateSelected;
+    }
+
+    const countries = (colFilters.dest?.selected ?? [])
+      .map((lbl) => extractCountryCode(lbl))
+      .filter(Boolean);
+    const companies = (colFilters.company?.selected ?? [])
+      .map((lbl) => extractCompanyCode(lbl))
+      .filter(Boolean);
+
+    return {
+      impossible,
+      states: [...new Set(states)].sort(),
+      countries: [...new Set(countries)].sort(),
+      companies: [...new Set(companies)].sort(),
+      sortBy: sortKey,
+      sortDir
+    };
+  });
+
+  const hasClientOnlyFilter = $derived.by(() => {
+    for (const [k, f] of Object.entries(colFilters)) {
+      if (!f) continue;
+      if (f.pattern?.trim()) return true;
+      if (f.selected && f.selected.length > 0 && k !== 'state' && k !== 'dest' && k !== 'company') {
+        return true;
+      }
+    }
+    return false;
+  });
+
   const filtered = $derived.by(() => {
     const list = items.filter((c) => {
-      if (selectedStates.length > 0 && !selectedStates.includes((c.state ?? '').trim().toUpperCase())) {
+      if (selectedStates.length > 0 && !selectedStates.includes(displayState(c).trim().toUpperCase())) {
         return false;
       }
       for (const col of visibleCols) {
@@ -765,6 +825,10 @@
     return [...list].sort((a, b) => {
       if (sortKey === 'number') return (a.consignment_number - b.consignment_number) * mult;
       if (sortKey === 'docs') return (a.document_count - b.document_count) * mult;
+      if (sortKey === 'date') {
+        const cmp = (a.consignment_date || '').localeCompare(b.consignment_date || '');
+        return cmp !== 0 ? cmp * mult : (a.id - b.id) * mult;
+      }
       return cellText(a, sortKey).localeCompare(cellText(b, sortKey), undefined, { numeric: true, sensitivity: 'base' }) * mult;
     });
   });
@@ -795,6 +859,13 @@
     });
   }
 
+  function resetScrollTop(): void {
+    scrollTop = 0;
+    if (scrollEl) {
+      scrollEl.scrollTop = 0;
+    }
+  }
+
   $effect(() => {
     if (!sentinelEl || !scrollEl || !hasMore || typeof IntersectionObserver === 'undefined') return;
     const obs = new IntersectionObserver(
@@ -807,6 +878,45 @@
     );
     obs.observe(sentinelEl);
     return () => obs.disconnect();
+  });
+
+  // Auto-hydrate additional pages when a client-only column filter leaves the viewport short
+  // or empty, so IntersectionObserver never stalls while sentinelEl stays visible.
+  $effect(() => {
+    const minViewportRows = Math.max(12, Math.ceil((viewportHeight || 520) / ROW_HEIGHT) + 2);
+    if (
+      !loading &&
+      shouldAutoHydrate({
+        hasMore,
+        loadingMore,
+        loadedCount: items.length,
+        visibleCount: filtered.length,
+        minViewportRows,
+        hasActiveSort: false,
+        hasActiveFilter: hasClientOnlyFilter
+      })
+    ) {
+      void loadNextPage();
+    }
+  });
+
+  let lastServerFilterSig: string | undefined;
+  $effect(() => {
+    const sig = JSON.stringify(serverQueryFilter);
+    if (lastServerFilterSig !== undefined && sig !== lastServerFilterSig) {
+      resetScrollTop();
+      void load();
+    }
+    lastServerFilterSig = sig;
+  });
+
+  let lastClientFilterSig: string | undefined;
+  $effect(() => {
+    const sig = JSON.stringify(colFilters);
+    if (lastClientFilterSig !== undefined && sig !== lastClientFilterSig) {
+      resetScrollTop();
+    }
+    lastClientFilterSig = sig;
   });
 
   function persistCols(): void {
@@ -822,7 +932,7 @@
       sortDir = sortDir === 'asc' ? 'desc' : 'asc';
     } else {
       sortKey = key;
-      sortDir = 'asc';
+      sortDir = key === 'date' ? 'desc' : 'asc';
     }
   }
 
@@ -860,24 +970,31 @@
   }
 
   function buildListURL(offset: number): string {
+    const f = serverQueryFilter;
     const qs = appendVisibilityParam(
       new URLSearchParams({
         limit: String(PAGE_SIZE),
         offset: String(offset),
-        sort_by: 'date',
-        sort_dir: 'desc'
+        sort_by: f.sortBy,
+        sort_dir: f.sortDir
       })
     );
     if (search.trim()) qs.set('q', search.trim());
+    if (f.states.length > 0) qs.set('state', f.states.join(','));
+    if (f.countries.length > 0) qs.set('country', f.countries.join(','));
+    if (f.companies.length > 0) qs.set('company', f.companies.join(','));
     if (dateFrom) qs.set('date_from', dateFrom);
     if (dateTo) qs.set('date_to', dateTo);
     return `/api/consignments?${qs.toString()}`;
   }
 
+  let loadSeq = 0;
+
   let searchDebounce: ReturnType<typeof setTimeout> | null = null;
   function onSearchInput(): void {
     if (searchDebounce) clearTimeout(searchDebounce);
     searchDebounce = setTimeout(() => {
+      resetScrollTop();
       void load();
     }, 220);
   }
@@ -886,12 +1003,22 @@
   $effect(() => {
     const cur = getIncludeHidden();
     if (lastIncludeHidden !== undefined && cur !== lastIncludeHidden) {
-      void load();
+      resetScrollTop();
+      void load(true);
     }
     lastIncludeHidden = cur;
   });
 
-  async function load(): Promise<void> {
+  async function load(refreshMeta = false): Promise<void> {
+    const seq = ++loadSeq;
+    if (serverQueryFilter.impossible) {
+      items = [];
+      matchedConsignments = 0;
+      nextOffset = 0;
+      hasMore = false;
+      loading = false;
+      return;
+    }
     loading = true;
     error = '';
     nextOffset = 0;
@@ -899,9 +1026,14 @@
     try {
       const [cResp, namesResp, facetsResp] = await Promise.all([
         apiRequestWithMeta<Consignment[]>(buildListURL(0)),
-        apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({})),
-        apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
+        refreshMeta || Object.keys(companyNames).length === 0
+          ? apiRequest<Record<string, string>>(withVisibilityQuery('/api/companies')).catch(() => ({}))
+          : Promise.resolve(companyNames),
+        refreshMeta || facets === null
+          ? apiRequest<ConsignmentFacets>('/api/consignments/facets').catch(() => null)
+          : Promise.resolve(facets)
       ]);
+      if (seq !== loadSeq) return;
       items = cResp.data ?? [];
       if (cResp.totalCount !== undefined) totalConsignments = cResp.totalCount;
       if (cResp.filteredCount !== undefined) matchedConsignments = cResp.filteredCount;
@@ -910,17 +1042,22 @@
       nextOffset = items.length;
       hasMore = items.length >= PAGE_SIZE;
     } catch (e) {
+      if (seq !== loadSeq) return;
       error = e instanceof Error ? e.message : 'Failed to load consignments';
     } finally {
-      loading = false;
+      if (seq === loadSeq) {
+        loading = false;
+      }
     }
   }
 
   async function loadNextPage(): Promise<void> {
-    if (loadingMore || !hasMore) return;
+    if (loadingMore || loading || !hasMore) return;
+    const seq = loadSeq;
     loadingMore = true;
     try {
       const chunk = await apiRequest<Consignment[]>(buildListURL(nextOffset));
+      if (seq !== loadSeq) return;
       const added = chunk ?? [];
       if (added.length > 0) {
         const seen = new Set(items.map((i) => i.id));
@@ -930,9 +1067,13 @@
       }
       hasMore = added.length >= PAGE_SIZE;
     } catch {
-      hasMore = false;
+      if (seq === loadSeq) {
+        hasMore = false;
+      }
     } finally {
-      loadingMore = false;
+      if (seq === loadSeq) {
+        loadingMore = false;
+      }
     }
   }
 
