@@ -567,7 +567,7 @@
                       {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
                     </span>
                     <div
-                      class="mt-0.5 h-[3px] w-full overflow-hidden rounded-full"
+                      class="mt-0.5 h-[2px] w-full overflow-hidden rounded-full"
                       style="background: var(--bg-subtle);"
                       aria-hidden="true"
                     >

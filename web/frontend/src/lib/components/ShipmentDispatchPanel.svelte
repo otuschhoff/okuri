@@ -101,8 +101,13 @@
   let insuranceCurrency = $state('EUR');
   let reqSeq = 0;
 
+  const pricedQuotes = $derived((rates?.quotes ?? []).filter((q) => typeof q.estimated_cost === 'number' && Number.isFinite(q.estimated_cost)));
+  const historicalQuotes = $derived((rates?.quotes ?? []).filter((q) => typeof q.estimated_cost !== 'number' || !Number.isFinite(q.estimated_cost)));
+  const hasHiddenHistorical = $derived((rates?.hidden_quotes ?? []).some((h) => h.estimated_cost === undefined && !!h.historical_count));
+
   const quoteCostStats = $derived.by(() => {
-    const qs = rates?.quotes ?? [];
+    const qs = pricedQuotes;
+    const hqs = historicalQuotes;
     const hs = rates?.hidden_quotes ?? [];
     let minCost = Number.POSITIVE_INFINITY;
     let maxCost = 0;
@@ -113,6 +118,8 @@
         if (q.estimated_cost < minCost) minCost = q.estimated_cost;
         if (q.estimated_cost > maxCost) maxCost = q.estimated_cost;
       }
+    }
+    for (const q of hqs) {
       if (typeof q.historical_count === 'number' && q.historical_count > maxHist) {
         maxHist = q.historical_count;
       }
@@ -454,151 +461,244 @@
             No carrier options match the selected criteria. Relax <strong>Max delivery</strong> or inspect hidden options below.
           </p>
         {:else}
-          <div class="overflow-x-auto rounded-md border" style="border-color: var(--border-color); background: var(--bg-main); opacity: {loading ? 0.65 : 1};">
-            <table class="w-full border-collapse text-[11px]">
-              <tbody class="divide-y" style="border-color: var(--border-color);">
-                {#each rates.quotes as q (`${q.carrier}-${q.service_code}-${q.service_name}-${q.source}`)}
-                  <tr style="border-color: var(--border-color);">
-                    <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2">
-                      <CarrierBadge carrier={q.carrier} compact />
-                    </td>
-                    <td class="w-full max-w-0 py-1.5 pr-2">
-                      <div class="flex flex-wrap items-center gap-1.5 font-semibold">
-                        {#if q.forwarder_code}
-                          <a
-                            href={`/routing/${encodeURIComponent(q.forwarder_code)}`}
-                            onclick={(e) => {
-                              if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
-                                e.preventDefault();
-                                onNavigate('routing', q.forwarder_code);
-                              }
-                            }}
-                            class="truncate underline-offset-2 hover:underline"
-                            style="color: var(--text-main);"
-                            title={q.reason || q.service_name}
-                          >
-                            {q.service_name}
-                          </a>
-                        {:else}
-                          <span class="truncate">{q.service_name}</span>
-                        {/if}
-                        {#if q.recommended}
-                          <span
-                            class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold"
-                            style="background: var(--status-ok-bg); color: var(--status-ok-fg);"
-                          >
-                            <Sparkles class="h-2.5 w-2.5" />
-                            Recommended
-                          </span>
-                        {/if}
-                        {#if q.time_definite}
-                          <span
-                            class="rounded px-1 py-0.2 font-mono text-[9px] font-semibold"
-                            style="background: var(--bg-subtle); color: var(--accent);"
-                          >
-                            by {q.time_definite}
-                          </span>
-                        {/if}
-                        {#if q.insured_value && q.insured_value > 0}
-                          <span
-                            class="rounded px-1 py-0.2 text-[9px] font-semibold"
-                            style="background: var(--bg-subtle); color: var(--text-main);"
-                            title={q.insurance_cost ? `Includes ${formatMoney(q.insurance_cost, q.currency || 'EUR')} shipment insurance` : 'Includes shipment insurance'}
-                          >
-                            Insured{q.insurance_cost ? ` (+${formatMoney(q.insurance_cost, q.currency || 'EUR')})` : ''}
-                          </span>
-                        {/if}
-                        {#if q.warnings && q.warnings.length > 0}
-                          <span
-                            class="rounded px-1 py-0.2 text-[9px] font-semibold"
-                            style="background: var(--status-warn-bg); color: var(--status-warn-fg);"
-                            title={q.warnings.join(' · ')}
-                          >
-                            Surcharge Applies
-                          </span>
-                        {/if}
-                      </div>
-                      <div class="truncate text-[10px]" style="color: var(--text-muted);">
-                        {[q.estimated_days, q.reason].filter(Boolean).join(' · ')}
-                      </div>
-                      {#if q.warnings && q.warnings.length > 0}
-                        <div class="mt-0.5 text-[9.5px]" style="color: var(--status-warn-fg);">
-                          {q.warnings.join(' · ')}
+          {#if pricedQuotes.length > 0}
+            <div class="overflow-x-auto rounded-md border" style="border-color: var(--border-color); background: var(--bg-main); opacity: {loading ? 0.65 : 1};">
+              <table class="w-full border-collapse text-[11px]">
+                <thead>
+                  <tr class="border-b text-[9.5px] uppercase tracking-wide" style="border-color: var(--border-color); color: var(--text-muted); background: var(--bg-subtle);">
+                    <th class="py-1 pl-2.5 pr-2 text-left font-semibold">Carrier</th>
+                    <th class="py-1 pr-2 text-left font-semibold">Service</th>
+                    <th class="px-1.5 py-1 text-right font-semibold">Source</th>
+                    <th class="px-2 py-1 text-right font-semibold">Cost</th>
+                    <th class="py-1 pl-1 pr-2.5 text-right font-semibold"></th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y" style="border-color: var(--border-color);">
+                  {#each pricedQuotes as q (`p-${q.carrier}-${q.service_code}-${q.service_name}-${q.source}`)}
+                    <tr style="border-color: var(--border-color);">
+                      <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2">
+                        <CarrierBadge carrier={q.carrier} compact />
+                      </td>
+                      <td class="w-full max-w-0 py-1.5 pr-2">
+                        <div class="flex flex-wrap items-center gap-1.5 font-semibold">
+                          {#if q.forwarder_code}
+                            <a
+                              href={`/routing/${encodeURIComponent(q.forwarder_code)}`}
+                              onclick={(e) => {
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                                  e.preventDefault();
+                                  onNavigate('routing', q.forwarder_code);
+                                }
+                              }}
+                              class="truncate underline-offset-2 hover:underline"
+                              style="color: var(--text-main);"
+                              title={q.reason || q.service_name}
+                            >
+                              {q.service_name}
+                            </a>
+                          {:else}
+                            <span class="truncate">{q.service_name}</span>
+                          {/if}
+                          {#if q.recommended}
+                            <span
+                              class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                              style="background: var(--status-ok-bg); color: var(--status-ok-fg);"
+                            >
+                              <Sparkles class="h-2.5 w-2.5" />
+                              Recommended
+                            </span>
+                          {/if}
+                          {#if q.time_definite}
+                            <span
+                              class="rounded px-1 py-0.2 font-mono text-[9px] font-semibold"
+                              style="background: var(--bg-subtle); color: var(--accent);"
+                            >
+                              by {q.time_definite}
+                            </span>
+                          {/if}
+                          {#if q.insured_value && q.insured_value > 0}
+                            <span
+                              class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                              style="background: var(--bg-subtle); color: var(--text-main);"
+                              title={q.insurance_cost ? `Includes ${formatMoney(q.insurance_cost, q.currency || 'EUR')} shipment insurance` : 'Includes shipment insurance'}
+                            >
+                              Insured{q.insurance_cost ? ` (+${formatMoney(q.insurance_cost, q.currency || 'EUR')})` : ''}
+                            </span>
+                          {/if}
+                          {#if q.warnings && q.warnings.length > 0}
+                            <span
+                              class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                              style="background: var(--status-warn-bg); color: var(--status-warn-fg);"
+                              title={q.warnings.join(' · ')}
+                            >
+                              Surcharge Applies
+                            </span>
+                          {/if}
                         </div>
-                      {/if}
-                    </td>
-                    <td class="whitespace-nowrap px-1.5 py-1.5 text-right">
-                      <span class="inline-block rounded px-1.5 py-0.5 text-[9.5px] font-semibold" style={sourceStyle(q.source)}>
-                        {sourceLabel(q.source)}
-                      </span>
-                    </td>
-                    <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono font-semibold tabular-nums">
-                      {#if q.estimated_cost !== undefined}
+                        <div class="truncate text-[10px]" style="color: var(--text-muted);">
+                          {[q.estimated_days, q.reason].filter(Boolean).join(' · ')}
+                        </div>
+                        {#if q.warnings && q.warnings.length > 0}
+                          <div class="mt-0.5 text-[9.5px]" style="color: var(--status-warn-fg);">
+                            {q.warnings.join(' · ')}
+                          </div>
+                        {/if}
+                      </td>
+                      <td class="whitespace-nowrap px-1.5 py-1.5 text-right">
+                        <span class="inline-block rounded px-1.5 py-0.5 text-[9.5px] font-semibold" style={sourceStyle(q.source)}>
+                          {sourceLabel(q.source)}
+                        </span>
+                      </td>
+                      <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono font-semibold tabular-nums">
                         <div class="ml-auto w-24">
                           <div
                             class="leading-tight"
-                            style={`color: ${costToneColors(classifyCostRatio(q.estimated_cost, quoteCostStats.minCost)).text};`}
-                            title={quoteCostStats.minCost > 0 && q.estimated_cost > quoteCostStats.minCost
-                              ? `${(q.estimated_cost / quoteCostStats.minCost).toFixed(1)}× cheapest option (${formatMoney(quoteCostStats.minCost, q.currency || 'EUR')})`
+                            style={`color: ${costToneColors(classifyCostRatio(q.estimated_cost!, quoteCostStats.minCost)).text};`}
+                            title={quoteCostStats.minCost > 0 && q.estimated_cost! > quoteCostStats.minCost
+                              ? `${(q.estimated_cost! / quoteCostStats.minCost).toFixed(1)}× cheapest option (${formatMoney(quoteCostStats.minCost, q.currency || 'EUR')})`
                               : 'Cheapest eligible option'}
                           >
-                            {formatMoney(q.estimated_cost, q.currency || 'EUR')}
+                            {formatMoney(q.estimated_cost!, q.currency || 'EUR')}
                           </div>
                           {#if quoteCostStats.maxCost > 0}
                             <div
-                              class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full"
+                              class="mt-1 h-[2px] w-full overflow-hidden rounded-full"
                               style="background: var(--bg-subtle);"
                               aria-hidden="true"
                             >
                               <div
                                 class="h-full rounded-full transition-all"
-                                style={`width: ${computeBarPct(q.estimated_cost, quoteCostStats.maxCost)}%; background: ${costToneColors(classifyCostRatio(q.estimated_cost, quoteCostStats.minCost)).bar};`}
+                                style={`width: ${computeBarPct(q.estimated_cost!, quoteCostStats.maxCost)}%; background: ${costToneColors(classifyCostRatio(q.estimated_cost!, quoteCostStats.minCost)).bar};`}
                               ></div>
                             </div>
                           {/if}
                         </div>
-                      {:else if q.historical_count}
-                        <div class="ml-auto w-20">
-                          <div class="leading-tight" style="color: var(--text-muted);">{q.historical_count}×</div>
-                          {#if quoteCostStats.maxHist > 0}
-                            <div
-                              class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full"
-                              style="background: var(--bg-subtle);"
-                              aria-hidden="true"
-                            >
-                              <div
-                                class="h-full rounded-full"
-                                style={`width: ${computeBarPct(q.historical_count, quoteCostStats.maxHist)}%; background: #64748B;`}
-                              ></div>
-                            </div>
-                          {/if}
-                        </div>
-                      {:else}
-                        <span style="color: var(--text-muted);">—</span>
-                      {/if}
-                    </td>
-                    <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
-                      <button
-                        type="button"
-                        disabled={readOnly || isFinalized || bookingKey !== ''}
-                        onclick={() => void bookService(q)}
-                        title={readOnly
-                          ? 'Disabled while read-only preparation mode is active'
-                          : isFinalized
-                            ? 'Shipment is already dispatched/delivered'
-                            : `Book ${q.carrier} — ${q.service_name}`}
-                        class="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
-                        style="background: var(--accent-strong);"
-                      >
-                        <Send class="h-2.5 w-2.5" />
-                        <span>Book</span>
-                      </button>
-                    </td>
+                      </td>
+                      <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
+                        <button
+                          type="button"
+                          disabled={readOnly || isFinalized || bookingKey !== ''}
+                          onclick={() => void bookService(q)}
+                          title={readOnly
+                            ? 'Disabled while read-only preparation mode is active'
+                            : isFinalized
+                              ? 'Shipment is already dispatched/delivered'
+                              : `Book ${q.carrier} — ${q.service_name}`}
+                          class="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                          style="background: var(--accent-strong);"
+                        >
+                          <Send class="h-2.5 w-2.5" />
+                          <span>Book</span>
+                        </button>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
+
+          {#if historicalQuotes.length > 0}
+            <div class="overflow-x-auto rounded-md border" style="border-color: var(--border-color); background: var(--bg-main); opacity: {loading ? 0.65 : 1};">
+              <table class="w-full border-collapse text-[11px]">
+                <thead>
+                  <tr class="border-b text-[9.5px] uppercase tracking-wide" style="border-color: var(--border-color); color: var(--text-muted); background: var(--bg-subtle);">
+                    <th class="py-1 pl-2.5 pr-2 text-left font-semibold">Carrier</th>
+                    <th class="py-1 pr-2 text-left font-semibold">Historical Benchmark (Unpriced)</th>
+                    <th class="px-1.5 py-1 text-right font-semibold">Source</th>
+                    <th class="px-2 py-1 text-right font-semibold">Past Use</th>
+                    <th class="py-1 pl-1 pr-2.5 text-right font-semibold"></th>
                   </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody class="divide-y" style="border-color: var(--border-color);">
+                  {#each historicalQuotes as q (`h-${q.carrier}-${q.service_code}-${q.service_name}-${q.source}`)}
+                    <tr style="border-color: var(--border-color);">
+                      <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2">
+                        <CarrierBadge carrier={q.carrier} compact />
+                      </td>
+                      <td class="w-full max-w-0 py-1.5 pr-2">
+                        <div class="flex flex-wrap items-center gap-1.5 font-semibold">
+                          {#if q.forwarder_code}
+                            <a
+                              href={`/routing/${encodeURIComponent(q.forwarder_code)}`}
+                              onclick={(e) => {
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate) {
+                                  e.preventDefault();
+                                  onNavigate('routing', q.forwarder_code);
+                                }
+                              }}
+                              class="truncate underline-offset-2 hover:underline"
+                              style="color: var(--text-main);"
+                              title={q.reason || q.service_name}
+                            >
+                              {q.service_name}
+                            </a>
+                          {:else}
+                            <span class="truncate">{q.service_name}</span>
+                          {/if}
+                          {#if q.recommended}
+                            <span
+                              class="inline-flex shrink-0 items-center gap-0.5 rounded px-1.5 py-0.5 text-[9px] font-bold"
+                              style="background: var(--status-ok-bg); color: var(--status-ok-fg);"
+                            >
+                              <Sparkles class="h-2.5 w-2.5" />
+                              Recommended
+                            </span>
+                          {/if}
+                        </div>
+                        <div class="truncate text-[10px]" style="color: var(--text-muted);">
+                          {[q.estimated_days, q.reason].filter(Boolean).join(' · ')}
+                        </div>
+                      </td>
+                      <td class="whitespace-nowrap px-1.5 py-1.5 text-right">
+                        <span class="inline-block rounded px-1.5 py-0.5 text-[9.5px] font-semibold" style={sourceStyle(q.source)}>
+                          {sourceLabel(q.source)}
+                        </span>
+                      </td>
+                      <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono font-semibold tabular-nums">
+                        {#if q.historical_count}
+                          <div class="ml-auto w-20">
+                            <div class="leading-tight" style="color: var(--text-muted);">{q.historical_count}×</div>
+                            {#if quoteCostStats.maxHist > 0}
+                              <div
+                                class="mt-1 h-[2px] w-full overflow-hidden rounded-full"
+                                style="background: var(--bg-subtle);"
+                                aria-hidden="true"
+                              >
+                                <div
+                                  class="h-full rounded-full"
+                                  style={`width: ${computeBarPct(q.historical_count, quoteCostStats.maxHist)}%; background: #64748B;`}
+                                ></div>
+                              </div>
+                            {/if}
+                          </div>
+                        {:else}
+                          <span style="color: var(--text-muted);">—</span>
+                        {/if}
+                      </td>
+                      <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
+                        <button
+                          type="button"
+                          disabled={readOnly || isFinalized || bookingKey !== ''}
+                          onclick={() => void bookService(q)}
+                          title={readOnly
+                            ? 'Disabled while read-only preparation mode is active'
+                            : isFinalized
+                              ? 'Shipment is already dispatched/delivered'
+                              : `Book ${q.carrier} — ${q.service_name}`}
+                          class="inline-flex items-center gap-1 rounded px-2 py-1 text-[10px] font-semibold text-white disabled:cursor-not-allowed disabled:opacity-45"
+                          style="background: var(--accent-strong);"
+                        >
+                          <Send class="h-2.5 w-2.5" />
+                          <span>Book</span>
+                        </button>
+                      </td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            </div>
+          {/if}
         {/if}
 
         {#if rates.hidden_quotes && rates.hidden_quotes.length > 0}
@@ -618,8 +718,18 @@
               {/if}
             </button>
             {#if showHidden}
-              <div class="mt-1.5 overflow-x-auto rounded-md border opacity-80" style="border-color: var(--border-color); background: var(--bg-main);">
+              <div class="mt-1.5 overflow-x-auto rounded-md border opacity-85" style="border-color: var(--border-color); background: var(--bg-main);">
                 <table class="w-full border-collapse text-[10.5px]">
+                  <thead>
+                    <tr class="border-b text-[9px] uppercase tracking-wide" style="border-color: var(--border-color); color: var(--text-muted); background: var(--bg-subtle);">
+                      <th class="py-1 pl-2.5 pr-2 text-left font-semibold">Carrier</th>
+                      <th class="py-1 pr-2 text-left font-semibold">Filtered Option</th>
+                      {#if hasHiddenHistorical}
+                        <th class="px-2 py-1 text-right font-semibold">Past Use</th>
+                      {/if}
+                      <th class="py-1 pl-2 pr-2.5 text-right font-semibold">Cost</th>
+                    </tr>
+                  </thead>
                   <tbody class="divide-y" style="border-color: var(--border-color);">
                     {#each rates.hidden_quotes as h (`h-${h.carrier}-${h.service_code}-${h.service_name}-${h.source}`)}
                       <tr style="border-color: var(--border-color);">
@@ -632,6 +742,11 @@
                             {h.pruned_reason || h.reason}
                           </div>
                         </td>
+                        {#if hasHiddenHistorical}
+                          <td class="whitespace-nowrap px-2 py-1 text-right font-mono tabular-nums" style="color: var(--text-muted);">
+                            {h.estimated_cost === undefined && h.historical_count ? `${h.historical_count}×` : '—'}
+                          </td>
+                        {/if}
                         <td class="whitespace-nowrap py-1 pl-2 pr-2.5 text-right font-mono tabular-nums" style="color: var(--text-muted);">
                           {#if h.estimated_cost !== undefined}
                             <div class="ml-auto w-24">
@@ -643,7 +758,7 @@
                               </div>
                               {#if quoteCostStats.maxHiddenCost > 0}
                                 <div
-                                  class="mt-0.5 h-1 w-full overflow-hidden rounded-full"
+                                  class="mt-1 h-[2px] w-full overflow-hidden rounded-full"
                                   style="background: var(--bg-subtle);"
                                   aria-hidden="true"
                                 >
@@ -654,8 +769,6 @@
                                 </div>
                               {/if}
                             </div>
-                          {:else if h.historical_count}
-                            {h.historical_count}×
                           {:else}
                             —
                           {/if}
