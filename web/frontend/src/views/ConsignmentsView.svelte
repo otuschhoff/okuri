@@ -1224,111 +1224,120 @@
         <div><span style="color: var(--text-muted);">Handling Units:</span> <strong>{activePackingCount}</strong></div>
       </div>
 
-      {#if activeCustomer}
-        <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
-          <div class="flex items-start justify-between gap-2">
-            <div class="min-w-0">
-              <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</div>
-              <a
-                href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
-                onclick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                    e.preventDefault();
-                    onNavigate?.(
-                      'customers',
-                      activeCustomer?.id ? String(activeCustomer.id) : activeCustomer?.name
-                    );
-                  }
-                }}
-                class="mt-0.5 inline-flex select-text items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
-                style="color: var(--accent);"
-              >
-                <Building2 class="h-3.5 w-3.5 shrink-0" />
-                <span>{activeCustomer.name}</span>
-              </a>
-              <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
-                {[
-                  activeCustomer.street,
-                  [activeCustomer.zip, activeCustomer.city].filter(Boolean).join(' '),
-                  formatCountry(activeCustomer.country || activeConsignment.destination_country)
-                ]
-                  .filter((v) => v && v !== '—')
-                  .join(', ')}
-              </div>
-            </div>
-          </div>
-          {#if osmMapUrl(activeCustomer)}
-            <div class="mt-2 flex flex-wrap items-center gap-2">
-              <a
-                href={osmMapUrl(activeCustomer)}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
-                style="border-color: var(--border-color); background: var(--bg-main);"
-              >
-                <MapPin class="h-3 w-3" />
-                {t('customers.mapOsm')}
-                <ExternalLink class="h-2.5 w-2.5 opacity-60" />
-              </a>
-              <a
-                href={googleMapsUrl(activeCustomer)}
-                target="_blank"
-                rel="noopener noreferrer"
-                class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
-                style="border-color: var(--border-color); background: var(--bg-main);"
-              >
-                <MapPin class="h-3 w-3" />
-                {t('customers.mapGoogle')}
-                <ExternalLink class="h-2.5 w-2.5 opacity-60" />
-              </a>
-            </div>
-          {/if}
-        </div>
-      {/if}
-
-      {#if activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order)}
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Carrier</span>
-            {#if activeCarrierInfo.carrier}
-              <CarrierBadge carrier={activeCarrierInfo.carrier} />
-            {/if}
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            {#if activeCarrierInfo.tracking_ids && activeCarrierInfo.tracking_ids.length > 0}
-              {#each activeCarrierInfo.tracking_ids as tid}
+      {#if activeCustomer || (activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order))}
+        <div
+          class="grid grid-cols-1 gap-2.5 {activeCustomer && activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order) ? 'sm:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]' : ''}"
+        >
+          {#if activeCustomer}
+            <div class="flex flex-col justify-between rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+              <div class="min-w-0">
+                <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</div>
                 <a
-                  href={`/tracking-ids/${encodeURIComponent(tid)}`}
+                  href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
                   onclick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                       e.preventDefault();
-                      onNavigate?.('tracking-ids', tid);
+                      onNavigate?.(
+                        'customers',
+                        activeCustomer?.id ? String(activeCustomer.id) : activeCustomer?.name
+                      );
                     }
                   }}
-                  class="select-text rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
-                  style="border-color: var(--border-color); background: var(--bg-main); color: var(--accent);"
+                  class="mt-0.5 inline-flex max-w-full select-text items-center gap-1.5 text-left text-sm font-bold underline-offset-2 hover:underline"
+                  style="color: var(--accent);"
                 >
-                  {tid}
+                  <Building2 class="h-3.5 w-3.5 shrink-0" />
+                  <span class="truncate">{activeCustomer.name}</span>
                 </a>
-              {/each}
-            {/if}
-            {#if activeCarrierInfo.carrier_order}
-              <a
-                href={`/carrier-orders/${encodeURIComponent(activeCarrierInfo.carrier_order)}`}
-                onclick={(e) => {
-                  if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                    e.preventDefault();
-                    onNavigate?.('carrier-orders', activeCarrierInfo?.carrier_order);
-                  }
-                }}
-                class="select-text font-mono text-[11px] underline-offset-2 hover:underline"
-                style="color: var(--text-muted);"
-                title="Carrier booking order"
-              >
-                Order {activeCarrierInfo.carrier_order}
-              </a>
-            {/if}
-          </div>
+                <div class="mt-1 text-[11px]" style="color: var(--text-muted);">
+                  {[
+                    activeCustomer.street,
+                    [activeCustomer.zip, activeCustomer.city].filter(Boolean).join(' '),
+                    formatCountry(activeCustomer.country || activeConsignment.destination_country)
+                  ]
+                    .filter((v) => v && v !== '—')
+                    .join(', ')}
+                </div>
+              </div>
+              {#if osmMapUrl(activeCustomer)}
+                <div class="mt-2 flex flex-wrap items-center gap-1.5">
+                  <a
+                    href={osmMapUrl(activeCustomer)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                    style="border-color: var(--border-color); background: var(--bg-main);"
+                  >
+                    <MapPin class="h-3 w-3" />
+                    {t('customers.mapOsm')}
+                    <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                  </a>
+                  <a
+                    href={googleMapsUrl(activeCustomer)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
+                    style="border-color: var(--border-color); background: var(--bg-main);"
+                  >
+                    <MapPin class="h-3 w-3" />
+                    {t('customers.mapGoogle')}
+                    <ExternalLink class="h-2.5 w-2.5 opacity-60" />
+                  </a>
+                </div>
+              {/if}
+            </div>
+          {/if}
+
+          {#if activeCarrierInfo && (activeCarrierInfo.carrier || (activeCarrierInfo.tracking_ids?.length ?? 0) > 0 || activeCarrierInfo.carrier_order)}
+            <div class="flex flex-col justify-between gap-2 rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
+              <div>
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Carrier</span>
+                  {#if activeCarrierInfo.carrier}
+                    <CarrierBadge carrier={activeCarrierInfo.carrier} />
+                  {/if}
+                </div>
+                {#if activeCarrierInfo.tracking_ids && activeCarrierInfo.tracking_ids.length > 0}
+                  <div class="mt-2 flex flex-wrap gap-1.5">
+                    {#each activeCarrierInfo.tracking_ids as tid}
+                      <a
+                        href={`/tracking-ids/${encodeURIComponent(tid)}`}
+                        onclick={(e) => {
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            e.preventDefault();
+                            onNavigate?.('tracking-ids', tid);
+                          }
+                        }}
+                        class="select-text rounded border px-1.5 py-0.5 font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        style="border-color: var(--border-color); background: var(--bg-main); color: var(--accent);"
+                      >
+                        {tid}
+                      </a>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+              {#if activeCarrierInfo.carrier_order}
+                <div class="text-[11px]" style="color: var(--text-muted);">
+                  Order
+                  <a
+                    href={`/carrier-orders/${encodeURIComponent(activeCarrierInfo.carrier_order)}`}
+                    onclick={(e) => {
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        e.preventDefault();
+                        onNavigate?.('carrier-orders', activeCarrierInfo?.carrier_order);
+                      }
+                    }}
+                    class="ml-1 select-text font-mono font-semibold underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                    title="Carrier booking order"
+                  >
+                    {activeCarrierInfo.carrier_order}
+                  </a>
+                </div>
+              {/if}
+            </div>
+          {/if}
         </div>
       {/if}
 
