@@ -18,6 +18,14 @@ function renderInline(escaped: string): string {
   return out;
 }
 
+function indentOf(line: string): number {
+  let n = 0;
+  while (n < line.length && (line[n] === ' ' || line[n] === '\t')) {
+    n += line[n] === '\t' ? 2 : 1;
+  }
+  return n;
+}
+
 function isTableSeparator(line: string): boolean {
   const trimmed = line.trim();
   return /^\|?[\s:-]+\|[\s|:-]*$/.test(trimmed) && trimmed.includes('-');
@@ -26,6 +34,166 @@ function isTableSeparator(line: string): boolean {
 function splitTableRow(line: string): string[] {
   const trimmed = line.trim().replace(/^\|/, '').replace(/\|$/, '');
   return trimmed.split('|').map((cell) => renderInline(escapeHTML(cell.trim())));
+}
+
+/**
+ * Renders simple `flowchart LR` / `graph LR` Mermaid blocks as an accessible,
+ * CSP-safe horizontal visual step pipeline with XSS-escaped step labels.
+ * Returns null if the block does not match a linear node-edge flow so the caller
+ * falls back cleanly to a regular `<pre><code>` block.
+ */
+function tryRenderMermaidFlow(rawLines: string[]): string | null {
+  const nonEmpty = rawLines.map((l) => l.trim()).filter(Boolean);
+  if (nonEmpty.length < 2 || !/^(flowchart|graph)\s+(LR|TB|TD)\b/i.test(nonEmpty[0])) {
+    return null;
+  }
+  const nodes = new Map<string, string>();
+  const order: string[] = [];
+  const nodeRe = /([A-Za-z0-9_]+)\[([^\]]+)\]/g;
+
+  for (const line of nonEmpty.slice(1)) {
+    let match: RegExpExecArray | null;
+    while ((match = nodeRe.exec(line)) !== null) {
+      const id = match[1];
+      const label = match[2];
+      if (!nodes.has(id)) {
+        order.push(id);
+      }
+      nodes.set(id, label);
+    }
+  }
+  if (order.length < 2) return null;
+
+  const cards = order.map((id) => {
+    const rawLabel = nodes.get(id) ?? id;
+    const parts = rawLabel.split(/\\n|<br\s*\/?>/i).map((p) => p.trim()).filter(Boolean);
+    const title = renderInline(escapeHTML(parts[0] ?? rawLabel));
+    const sub = parts.length > 1 ? renderInline(escapeHTML(parts.slice(1).join(' · '))) : '';
+    return `<div class="okuri-md-flow-node"><div class="okuri-md-flow-title">${title}</div>${
+      sub ? `<div class="okuri-md-flow-sub">${sub}</div>` : ''
+    }</div>`;
+  });
+
+  return `<div class="okuri-md-flow" role="list">${cards.join('<span class="okuri-md-flow-arrow" aria-hidden="true">→</span>')}</div>`;
+}
+
+function renderListBlock(
+  lines: string[],
+  startIdx: number,
+  ordered: boolean,
+  baseIndent: number
+): { html: string; nextIdx: number } {
+  const itemRe = ordered ? /^(\d+)\.\s+(.+)$/ : /^[-*]\s+(.+)$/;
+  let i = startIdx;
+  let startNum = 1;
+  let first = true;
+  const items: string[] = [];
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    if (!trimmed) {
+      // Peek ahead: keep the same list going if the next non-blank line continues
+      // this list (same indent + same list marker) OR is indented inside the current item.
+      let k = i + 1;
+      while (k < lines.length && lines[k].trim() === '') k++;
+      if (k >= lines.length) {
+        i = k;
+        break;
+      }
+      const nextInd = indentOf(lines[k]);
+      const nextTrim = lines[k].trim();
+      if (nextInd === baseIndent && itemRe.test(nextTrim)) {
+        i = k;
+        continue;
+      }
+      if (nextInd > baseIndent && items.length > 0) {
+        i = k;
+        continue;
+      }
+      break;
+    }
+
+    const ind = indentOf(line);
+    if (ind < baseIndent) break;
+
+    if (ind === baseIndent) {
+      const m = itemRe.exec(trimmed);
+      if (!m) break;
+      if (ordered && first) {
+        const parsed = Number.parseInt(m[1], 10);
+        if (Number.isFinite(parsed) && parsed > 0) startNum = parsed;
+      }
+      first = false;
+      const bodyText = ordered ? m[2] : m[1];
+      const parts: string[] = [renderInline(escapeHTML(bodyText))];
+      i++;
+
+      // Consume any indented continuation lines, nested lists, or blockquotes belonging to this <li>.
+      while (i < lines.length) {
+        const subRaw = lines[i];
+        const subTrim = subRaw.trim();
+        if (!subTrim) {
+          let k = i + 1;
+          while (k < lines.length && lines[k].trim() === '') k++;
+          if (k < lines.length && indentOf(lines[k]) > baseIndent) {
+            i = k;
+            continue;
+          }
+          break;
+        }
+        const subInd = indentOf(subRaw);
+        if (subInd <= baseIndent) break;
+
+        if (/^[-*]\s+/.test(subTrim)) {
+          const nested = renderListBlock(lines, i, false, subInd);
+          parts.push(nested.html);
+          i = nested.nextIdx;
+          continue;
+        }
+        if (/^\d+\.\s+/.test(subTrim)) {
+          const nested = renderListBlock(lines, i, true, subInd);
+          parts.push(nested.html);
+          i = nested.nextIdx;
+          continue;
+        }
+        if (subTrim.startsWith('>')) {
+          const qLines: string[] = [];
+          while (i < lines.length && lines[i].trim().startsWith('>')) {
+            qLines.push(renderInline(escapeHTML(lines[i].trim().replace(/^>\s?/, ''))));
+            i++;
+          }
+          parts.push(`<blockquote class="okuri-md-quote">${qLines.join('<br />')}</blockquote>`);
+          continue;
+        }
+        // Indented continuation paragraph inside this list item.
+        const pLines: string[] = [];
+        while (
+          i < lines.length &&
+          lines[i].trim() !== '' &&
+          indentOf(lines[i]) > baseIndent &&
+          !/^[-*]\s+/.test(lines[i].trim()) &&
+          !/^\d+\.\s+/.test(lines[i].trim()) &&
+          !lines[i].trim().startsWith('>')
+        ) {
+          pLines.push(renderInline(escapeHTML(lines[i].trim())));
+          i++;
+        }
+        parts.push(`<div class="okuri-md-li-cont">${pLines.join(' ')}</div>`);
+      }
+
+      items.push(`<li>${parts.join('')}</li>`);
+      continue;
+    }
+
+    break;
+  }
+
+  if (ordered) {
+    const startAttr = startNum > 1 ? ` start="${startNum}"` : '';
+    return { html: `<ol class="okuri-md-ol"${startAttr}>${items.join('')}</ol>`, nextIdx: i };
+  }
+  return { html: `<ul class="okuri-md-ul">${items.join('')}</ul>`, nextIdx: i };
 }
 
 /**
@@ -49,15 +217,25 @@ export function renderSafeMarkdown(markdown: string): string {
 
     // Fenced code / mermaid block
     if (trimmed.startsWith('```')) {
-      const lang = escapeHTML(trimmed.slice(3).trim());
-      const codeLines: string[] = [];
+      const langRaw = trimmed.slice(3).trim();
+      const lang = escapeHTML(langRaw);
+      const rawCodeLines: string[] = [];
       i++;
       while (i < lines.length && !lines[i].trim().startsWith('```')) {
-        codeLines.push(escapeHTML(lines[i]));
+        rawCodeLines.push(lines[i]);
         i++;
       }
       if (i < lines.length) i++;
-      html.push(`<pre class="okuri-md-pre" data-lang="${lang}"><code>${codeLines.join('\n')}</code></pre>`);
+      if (langRaw.toLowerCase() === 'mermaid') {
+        const flowHTML = tryRenderMermaidFlow(rawCodeLines);
+        if (flowHTML) {
+          html.push(flowHTML);
+          continue;
+        }
+      }
+      html.push(
+        `<pre class="okuri-md-pre" data-lang="${lang}"><code>${rawCodeLines.map(escapeHTML).join('\n')}</code></pre>`
+      );
       continue;
     }
 
@@ -113,25 +291,19 @@ export function renderSafeMarkdown(markdown: string): string {
       continue;
     }
 
-    // Unordered list
+    // Unordered list (supports nested lists & indented continuations)
     if (/^[-*]\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^[-*]\s+/.test(lines[i].trim())) {
-        items.push(`<li>${renderInline(escapeHTML(lines[i].trim().replace(/^[-*]\s+/, '')))}</li>`);
-        i++;
-      }
-      html.push(`<ul class="okuri-md-ul">${items.join('')}</ul>`);
+      const res = renderListBlock(lines, i, false, indentOf(rawLine));
+      html.push(res.html);
+      i = res.nextIdx;
       continue;
     }
 
-    // Ordered list
+    // Ordered list (supports nested lists, continuations, and explicit start numbers)
     if (/^\d+\.\s+/.test(trimmed)) {
-      const items: string[] = [];
-      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
-        items.push(`<li>${renderInline(escapeHTML(lines[i].trim().replace(/^\d+\.\s+/, '')))}</li>`);
-        i++;
-      }
-      html.push(`<ol class="okuri-md-ol">${items.join('')}</ol>`);
+      const res = renderListBlock(lines, i, true, indentOf(rawLine));
+      html.push(res.html);
+      i = res.nextIdx;
       continue;
     }
 

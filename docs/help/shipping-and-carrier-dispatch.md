@@ -45,9 +45,8 @@ In real-world parcel and express shipping, **physical packing happens before fin
 2. **Record actual gross weight and box dimensions (`L × W × H` in mm)** per handling unit.
 3. **Why before rating?** Express carriers price each parcel on **billable weight**:
 
-   $$\text{Volumetric Weight (kg)} = \frac{L\text{ (cm)} \times W\text{ (cm)} \times H\text{ (cm)}}{5000}$$
-
-   $$\text{Billable Weight (kg)} = \max(\text{Actual Gross Weight}, \text{Volumetric Weight})$$
+   > **Volumetric Weight (kg)** = `(L × W × H in cm) ÷ 5,000`
+   > **Billable Weight (kg)** = `max(Actual Gross Weight, Volumetric Weight)`
 
    - Fragile or anti-static (ESD) electronics often ship in protective boxes whose **volumetric weight exceeds actual scale weight**.
    - Multi-piece shipments (for example, 11 cartons on one shipment) are rated per handling unit, not as a single hypothetical cube.

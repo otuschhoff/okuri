@@ -187,7 +187,50 @@
     list-style-type: decimal;
   }
   .okuri-help-article :global(li) {
-    margin-bottom: 0.3rem;
+    margin-bottom: 0.35rem;
+  }
+  .okuri-help-article :global(.okuri-md-li-cont) {
+    margin-top: 0.25rem;
+    color: var(--text-muted);
+  }
+  .okuri-help-article :global(li > .okuri-md-ul),
+  .okuri-help-article :global(li > .okuri-md-ol) {
+    margin-top: 0.35rem;
+    margin-bottom: 0.35rem;
+  }
+  .okuri-help-article :global(.okuri-md-flow) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+    margin: 0.75rem 0 1rem;
+    padding: 0.75rem;
+    border-radius: 0.65rem;
+    background: var(--bg-card);
+    border: 1px solid var(--border-color);
+  }
+  .okuri-help-article :global(.okuri-md-flow-node) {
+    flex: 1 1 128px;
+    min-width: 120px;
+    padding: 0.5rem 0.65rem;
+    border-radius: 0.5rem;
+    background: var(--bg-main);
+    border: 1px solid var(--border-color);
+  }
+  .okuri-help-article :global(.okuri-md-flow-title) {
+    font-weight: 700;
+    font-size: 0.73rem;
+    color: var(--text-main);
+  }
+  .okuri-help-article :global(.okuri-md-flow-sub) {
+    margin-top: 0.15rem;
+    font-size: 0.66rem;
+    color: var(--text-muted);
+  }
+  .okuri-help-article :global(.okuri-md-flow-arrow) {
+    font-weight: 700;
+    color: var(--accent);
+    flex-shrink: 0;
   }
   .okuri-help-article :global(.okuri-md-code) {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

@@ -37,4 +37,37 @@ describe('renderSafeMarkdown', () => {
     expect(html).toContain('&lt;img src=x onerror=alert(2)&gt;');
     expect(html).toContain('<strong>safe</strong>');
   });
+
+  it('renders mermaid flowchart LR blocks as a visual step pipeline with XSS escaping', () => {
+    const md = [
+      '```mermaid',
+      'flowchart LR',
+      '    A[1. Create Shipment\\nItems & <Incoterm>] --> B[2. Pick & Pack\\nBoxes & Weight]',
+      '```'
+    ].join('\n');
+    const html = renderSafeMarkdown(md);
+    expect(html).toContain('okuri-md-flow');
+    expect(html).toContain('1. Create Shipment');
+    expect(html).toContain('Items &amp; &lt;Incoterm&gt;');
+    expect(html).toContain('2. Pick &amp; Pack');
+    expect(html).not.toContain('flowchart LR');
+  });
+
+  it('preserves ordered list numbering across continuation paragraphs, blockquotes, and nested sub-lists', () => {
+    const md = [
+      '1. **First step**',
+      '   Indented continuation paragraph.',
+      '2. **Second step**',
+      '   > **Formula** = `L * W * H / 5000`',
+      '   - Sub-bullet A',
+      '   - Sub-bullet B',
+      '3. **Third step**'
+    ].join('\n');
+    const html = renderSafeMarkdown(md);
+    // Must stay inside ONE single <ol> with 3 top-level <li> elements (never resetting to 1.)
+    expect(html.match(/<ol /g)?.length).toBe(1);
+    expect(html).toContain('okuri-md-li-cont');
+    expect(html).toContain('Sub-bullet A');
+    expect(html).toContain('Third step');
+  });
 });
