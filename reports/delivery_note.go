@@ -66,13 +66,26 @@ func resolveDeliveryNoteMeta(c domain.Consignment, doc *ConsignmentDocumentMeta,
 	if meta.orderNumber == "" {
 		meta.orderNumber = strings.TrimSpace(doc.OrderNumber)
 	}
-	meta.incoterm = strings.TrimSpace(doc.Incoterm)
+	meta.incoterm = NormalizeIncoterm(doc.Incoterm)
 	meta.forwarderName = strings.TrimSpace(doc.ForwarderName)
 	meta.contactName = strings.TrimSpace(doc.SalesExecutive)
 	if meta.grossWeight == "" {
 		meta.grossWeight = parseFallbackGrossWeight(doc.GrossWeight)
 	}
 	return meta
+}
+
+// NormalizeIncoterm trims and uppercases an Incoterm code while suppressing
+// legacy ERP placeholder values (such as "XXX", "---", "N/A", "NONE", "-")
+// that represent an unset delivery term on internal/sample shipments.
+func NormalizeIncoterm(raw string) string {
+	cleaned := strings.ToUpper(strings.TrimSpace(raw))
+	switch cleaned {
+	case "", "-", "--", "---", "?", "N/A", "NA", "NONE", "NULL", "X", "XX", "XXX":
+		return ""
+	default:
+		return cleaned
+	}
 }
 
 func parseFallbackGrossWeight(raw string) string {
@@ -172,9 +185,12 @@ func BuildDeliveryNotePayloadWithMeta(in DeliveryNoteInput) map[string]any {
 		contTitle += " — " + recipientName
 	}
 
-	hasLogistics := meta.forwarderName != "" || meta.incoterm != "" ||
-		strings.TrimSpace(in.PackingSummary) != "" || strings.TrimSpace(in.PackingDims) != "" ||
-		meta.grossWeight != "" || strings.TrimSpace(in.NetWeight) != "" || len(trackingClean) > 0
+	packingSummary := strings.TrimSpace(in.PackingSummary)
+	packingDims := strings.TrimSpace(in.PackingDims)
+	netWeight := strings.TrimSpace(in.NetWeight)
+	hasShipping := meta.forwarderName != "" || meta.incoterm != "" || len(trackingClean) > 0
+	hasPackaging := packingSummary != "" || packingDims != "" || meta.grossWeight != "" || netWeight != ""
+	hasLogistics := hasShipping || hasPackaging
 
 	out := map[string]any{
 		keyConsignmentNumber:  in.Consignment.ConsignmentNumber,
@@ -195,12 +211,14 @@ func BuildDeliveryNotePayloadWithMeta(in DeliveryNoteInput) map[string]any {
 		"HasSerialNumbers":    hasSerials,
 		"TotalQuantity":       SummarizeDeliveryQuantities(in.Items),
 		"HasLogistics":        hasLogistics,
+		"HasShipping":         hasShipping,
+		"HasPackaging":        hasPackaging,
 		"ForwarderName":       meta.forwarderName,
 		"Incoterm":            meta.incoterm,
-		"PackingSummary":      strings.TrimSpace(in.PackingSummary),
-		"PackingDims":         strings.TrimSpace(in.PackingDims),
+		"PackingSummary":      packingSummary,
+		"PackingDims":         packingDims,
 		keyGrossWeight:        meta.grossWeight,
-		"NetWeight":           strings.TrimSpace(in.NetWeight),
+		"NetWeight":           netWeight,
 		"TrackingSummary":     strings.Join(trackingClean, ", "),
 		"LegalFooterLines":    FilterNonFinancialFooterLines(in.LegalFooterLines),
 	}

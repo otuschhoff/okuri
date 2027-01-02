@@ -50,26 +50,26 @@
   <div class="addr-col">
     <div class="addr-heading">Document Reference</div>
     <div class="meta-row">
-      <div class="meta-k">Delivery Note No.:</div>
+      <div class="meta-k">Delivery Note No.</div>
       <div class="meta-v">{{.Source.DeliveryNoteNo}}</div>
     </div>
     <div class="meta-row">
-      <div class="meta-k">Delivery Date:</div>
+      <div class="meta-k">Delivery Date</div>
       <div class="meta-v">{{.Source.ConsignmentDate}}</div>
     </div>
     {{if .Source.OrderNumber}}
     <div class="meta-row">
-      <div class="meta-k">Customer PO:</div>
+      <div class="meta-k">Customer PO</div>
       <div class="meta-v">{{.Source.OrderNumber}}</div>
     </div>
     {{end}}
     <div class="meta-row">
-      <div class="meta-k">Consignment:</div>
+      <div class="meta-k">Consignment</div>
       <div class="meta-v">#{{.Source.ConsignmentNumber}}</div>
     </div>
     {{if .Source.ContactName}}
     <div class="meta-row">
-      <div class="meta-k">Contact:</div>
+      <div class="meta-k">Contact</div>
       <div class="meta-v">{{.Source.ContactName}}</div>
     </div>
     {{end}}
@@ -142,45 +142,60 @@
 {{end}}
 
 {{if .Source.HasLogistics}}
-<table class="details-band">
-  <tbody>
+<div class="logistics-flex">
+  <div class="addr-col">
+    {{if .Source.HasShipping}}
+    <div class="addr-heading">Shipping</div>
     {{if .Source.ForwarderName}}
-    <tr>
-      <td class="details-label">Carrier / Forwarder:</td>
-      <td>{{.Source.ForwarderName}}</td>
-      <td class="details-extra"></td>
-    </tr>
+    <div class="meta-row">
+      <div class="meta-k">Carrier / Forwarder</div>
+      <div class="meta-v">{{.Source.ForwarderName}}</div>
+    </div>
     {{end}}
     {{if .Source.Incoterm}}
-    <tr>
-      <td class="details-label">Terms of Delivery:</td>
-      <td>{{.Source.Incoterm}}</td>
-      <td class="details-extra"></td>
-    </tr>
-    {{end}}
-    {{if or .Source.PackingSummary .Source.PackingDims}}
-    <tr>
-      <td class="details-label">Handling Units:</td>
-      <td>{{.Source.PackingSummary}}</td>
-      <td class="details-extra">{{.Source.PackingDims}}</td>
-    </tr>
-    {{end}}
-    {{if .Source.GrossWeight}}
-    <tr>
-      <td class="details-label">Gross Weight:</td>
-      <td>{{.Source.GrossWeight}}</td>
-      <td class="details-extra">{{if .Source.NetWeight}}Net: {{.Source.NetWeight}}{{end}}</td>
-    </tr>
+    <div class="meta-row">
+      <div class="meta-k">Terms of Delivery</div>
+      <div class="meta-v">{{.Source.Incoterm}}</div>
+    </div>
     {{end}}
     {{if .Source.TrackingSummary}}
-    <tr>
-      <td class="details-label">Tracking Number:</td>
-      <td>{{.Source.TrackingSummary}}</td>
-      <td class="details-extra"></td>
-    </tr>
+    <div class="meta-row">
+      <div class="meta-k">Tracking Number</div>
+      <div class="meta-v">{{.Source.TrackingSummary}}</div>
+    </div>
     {{end}}
-  </tbody>
-</table>
+    {{end}}
+  </div>
+  <div class="addr-col">
+    {{if .Source.HasPackaging}}
+    <div class="addr-heading">Packaging &amp; Weight</div>
+    {{if .Source.PackingSummary}}
+    <div class="meta-row">
+      <div class="meta-k">Handling Units</div>
+      <div class="meta-v">{{.Source.PackingSummary}}</div>
+    </div>
+    {{end}}
+    {{if .Source.PackingDims}}
+    <div class="meta-row">
+      <div class="meta-k">Dimensions</div>
+      <div class="meta-v">{{.Source.PackingDims}}</div>
+    </div>
+    {{end}}
+    {{if .Source.GrossWeight}}
+    <div class="meta-row">
+      <div class="meta-k">Gross Weight</div>
+      <div class="meta-v">{{.Source.GrossWeight}}</div>
+    </div>
+    {{end}}
+    {{if .Source.NetWeight}}
+    <div class="meta-row">
+      <div class="meta-k">Net Weight</div>
+      <div class="meta-v">{{.Source.NetWeight}}</div>
+    </div>
+    {{end}}
+    {{end}}
+  </div>
+</div>
 {{end}}
 
 <div class="notice-line">Please inspect the goods immediately upon receipt and report any shortage, discrepancy, or visible transport damage within 48 hours, quoting the Delivery Note and Consignment number above.</div>

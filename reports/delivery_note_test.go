@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/otuschhoff/csspdf"
+
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/reports"
 )
@@ -237,5 +239,211 @@ func TestDeliveryNoteConformityNoSerialsAndWithSerialsAndMultiPage(t *testing.T)
 	// Multi-page PDF must contain at least 2 /Type /Page dictionary entries.
 	if pageCount := bytes.Count(pdfMulti1, []byte("/Type /Page\n")) + bytes.Count(pdfMulti1, []byte("/Type /Page ")); pageCount < 2 {
 		t.Errorf("expected multi-page PDF with >=2 pages, got marker count %d", pageCount)
+	}
+}
+
+func TestDeliveryNoteIncotermNormalizationAndLogisticsFlags(t *testing.T) {
+	t.Parallel()
+
+	placeholderCases := []string{"", " ", "-", "--", "---", "?", "N/A", "na", "NONE", "null", "X", "XX", "XXX", " xxx "}
+	for _, raw := range placeholderCases {
+		if got := reports.NormalizeIncoterm(raw); got != "" {
+			t.Errorf("NormalizeIncoterm(%q) = %q, want empty", raw, got)
+		}
+	}
+	validCases := []struct {
+		raw  string
+		want string
+	}{
+		{"dap", "DAP"},
+		{" DDP ", "DDP"},
+		{"fca", "FCA"},
+		{"EXW", "EXW"},
+		{"ddu", "DDU"},
+	}
+	for _, tc := range validCases {
+		if got := reports.NormalizeIncoterm(tc.raw); got != tc.want {
+			t.Errorf("NormalizeIncoterm(%q) = %q, want %q", tc.raw, got, tc.want)
+		}
+	}
+
+	baseCons := domain.Consignment{
+		ID:                101,
+		ConsignmentNumber: 101,
+		ConsignmentDate:   time.Date(2027, time.January, 2, 0, 0, 0, 0, time.UTC),
+	}
+
+	// Only a placeholder Incoterm ("XXX") must yield HasLogistics == false.
+	placeholderOnly := reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+		Consignment: baseCons,
+		Document:    &reports.ConsignmentDocumentMeta{Incoterm: "XXX"},
+	})
+	if placeholderOnly["Incoterm"] != "" || placeholderOnly["HasLogistics"] != false || placeholderOnly["HasShipping"] != false || placeholderOnly["HasPackaging"] != false {
+		t.Fatalf("placeholder-only logistics flags = (%v, %v, %v, %v), want all empty/false",
+			placeholderOnly["Incoterm"], placeholderOnly["HasLogistics"], placeholderOnly["HasShipping"], placeholderOnly["HasPackaging"])
+	}
+
+	// Shipping-only vs packaging-only split flags.
+	shippingOnly := reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+		Consignment: baseCons,
+		Document:    &reports.ConsignmentDocumentMeta{ForwarderName: "DHL Express"},
+	})
+	if shippingOnly["HasLogistics"] != true || shippingOnly["HasShipping"] != true || shippingOnly["HasPackaging"] != false {
+		t.Fatalf("shipping-only flags = (%v, %v, %v), want (true, true, false)",
+			shippingOnly["HasLogistics"], shippingOnly["HasShipping"], shippingOnly["HasPackaging"])
+	}
+
+	packagingOnly := reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+		Consignment:    baseCons,
+		PackingSummary: "2 Cartons",
+		GrossWeight:    "4.20 kg",
+	})
+	if packagingOnly["HasLogistics"] != true || packagingOnly["HasShipping"] != false || packagingOnly["HasPackaging"] != true {
+		t.Fatalf("packaging-only flags = (%v, %v, %v), want (true, false, true)",
+			packagingOnly["HasLogistics"], packagingOnly["HasShipping"], packagingOnly["HasPackaging"])
+	}
+}
+
+func TestAllShippingPDFsSingleEmbeddedFontFamilyAndZeroHelveticaFallback(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	fixedNow := func() time.Time { return time.Date(2027, time.January, 2, 12, 0, 0, 0, time.UTC) }
+	renderer := reports.NewPDFRenderer(reports.PDFRendererOptions{Now: fixedNow})
+
+	cons := domain.Consignment{
+		ID:                 202,
+		Company:            "318",
+		ConsignmentNumber:  202,
+		ConsignmentDate:    time.Date(2027, time.January, 2, 0, 0, 0, 0, time.UTC),
+		State:              domain.StateOpen,
+		DestinationCountry: "DE",
+	}
+	recipient := domain.Address{Name1: "Example Receiver GmbH", Street1: "Main St", HouseNumber: "1", Zip: "80331", City: "Munich"}
+	items := []domain.DocumentItem{{
+		GUID:         "it-1",
+		ItemNumber:   mustDec(t, "1"),
+		Part:         "PART-01",
+		Description1: "Sample Component",
+		Quantity:     mustDec(t, "5"),
+		QuantityUnit: "PCS",
+	}}
+	packings := []domain.Packing{{
+		GUID:        "pk-1",
+		Level:       1,
+		Numeration:  1,
+		Description: "Carton",
+		Count:       1,
+		GrossWeight: mustDec(t, "1.50"),
+	}}
+	packingPayload, err := reports.BuildPackingListPayload(cons, packings, nil)
+	if err != nil {
+		t.Fatalf("BuildPackingListPayload failed: %v", err)
+	}
+	invPayload, err := reports.BuildCommercialInvoicePayload(cons, recipient, "EUR", []reports.InvoiceLine{{
+		ItemNumber:   mustDec(t, "1"),
+		Part:         "PART-01",
+		Description:  "Sample Component",
+		Quantity:     mustDec(t, "5"),
+		QuantityUnit: "PCS",
+		UnitPrice:    mustDec(t, "10.00"),
+	}})
+	if err != nil {
+		t.Fatalf("BuildCommercialInvoicePayload failed: %v", err)
+	}
+	prefPayload := reports.BuildPrefCalcBOMPayload(domain.OriginRollup{
+		PartID:     1,
+		PartCode:   "PART-01",
+		TotalValue: mustDec(t, "100.00"),
+		Groups: []domain.OriginGroup{{
+			CommodityCode: "85423190",
+			LineCount:     2,
+			TotalValue:    mustDec(t, "100.00"),
+			SharePercent:  mustDec(t, "100.0"),
+		}},
+	})
+
+	docs := []struct {
+		name    string
+		docType reports.DocumentType
+		payload map[string]any
+	}{
+		{
+			name:    "delivery_note_no_serials",
+			docType: reports.DocDeliveryNote,
+			payload: reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+				Consignment:    cons,
+				Document:       &reports.ConsignmentDocumentMeta{ForwarderName: "DHL", Incoterm: "DAP", DeliveryNoteNo: "202"},
+				Recipient:      recipient,
+				Items:          items,
+				PackingSummary: "1 Carton",
+				GrossWeight:    "1.50 kg",
+			}),
+		},
+		{
+			name:    "delivery_note_with_serials",
+			docType: reports.DocDeliveryNote,
+			payload: reports.BuildDeliveryNotePayloadWithMeta(reports.DeliveryNoteInput{
+				Consignment:    cons,
+				Document:       &reports.ConsignmentDocumentMeta{ForwarderName: "DHL", Incoterm: "DAP", DeliveryNoteNo: "202"},
+				Recipient:      recipient,
+				Items:          items,
+				SerialsByItem:  map[string][]domain.DocumentItemSerialNumber{"it-1": {{SerialNumber: "SN-001"}}},
+				PackingSummary: "1 Carton",
+				GrossWeight:    "1.50 kg",
+			}),
+		},
+		{name: "packing_list", docType: reports.DocPackingList, payload: packingPayload},
+		{name: "commercial_invoice", docType: reports.DocCommercialInvoice, payload: invPayload},
+		{name: "consignment_manifest", docType: reports.DocConsignmentManifest, payload: reports.BuildConsignmentManifestPayload("318", fixedNow(), []domain.Consignment{cons})},
+		{name: "prefcalc_bom", docType: reports.DocPrefCalcBOM, payload: prefPayload},
+	}
+
+	for _, tc := range docs {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			pdfBytes, err := renderer.RenderBytes(ctx, tc.docType, tc.payload)
+			if err != nil {
+				t.Fatalf("RenderBytes(%s) failed: %v", tc.docType, err)
+			}
+			if !bytes.Contains(pdfBytes, []byte("utf8gosans")) {
+				t.Errorf("%s PDF missing embedded utf8gosans font", tc.docType)
+			}
+			if bytes.Contains(pdfBytes, []byte("/BaseFont /Helvetica")) {
+				t.Errorf("%s PDF unexpectedly emitted unembedded core Type1 /BaseFont /Helvetica fallback", tc.docType)
+			}
+			if bytes.Contains(pdfBytes, []byte("utf8helvetica")) {
+				t.Errorf("%s PDF unexpectedly embedded duplicate utf8helvetica font family", tc.docType)
+			}
+		})
+	}
+}
+
+func TestShippingCSSVisualConsistencyConformity(t *testing.T) {
+	t.Parallel()
+
+	cssText, err := reports.EmbeddedCSS()
+	if err != nil {
+		t.Fatalf("EmbeddedCSS failed: %v", err)
+	}
+	diags, err := csspdf.AnalyzeCSSSupport(cssText)
+	if err != nil {
+		t.Fatalf("AnalyzeCSSSupport failed: %v", err)
+	}
+	if len(diags) != 0 {
+		t.Fatalf("shipping.css has unsupported CSS diagnostics: %+v", diags)
+	}
+
+	lower := strings.ToLower(cssText)
+	for _, forbidden := range []string{"#000000", "#111111", "#222222", "#333333", "#555555", "#777777"} {
+		if strings.Contains(lower, forbidden) {
+			t.Errorf("shipping.css contains off-palette harsh/legacy ink %q; keep cohesive slate tokens only", forbidden)
+		}
+	}
+	if !strings.Contains(cssText, "font-family: GoSans, sans-serif;") {
+		t.Error("shipping.css must declare GoSans, sans-serif")
+	}
+	if strings.Count(cssText, "font-family: GoSans, sans-serif;") < 2 {
+		t.Error("shipping.css must declare GoSans on both body and @bottom-right page counter")
 	}
 }

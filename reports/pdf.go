@@ -57,7 +57,6 @@ const (
 	keyGrossWeight        = "GrossWeight"
 
 	fontFamilyGoSans     = "GoSans"
-	fontFamilyHelvetica  = "Helvetica"
 	fontFileGoRegular    = "GoSans-Regular.ttf"
 	fontFileGoBold       = "GoSans-Bold.ttf"
 	fontFileGoItalic     = "GoSans-Italic.ttf"
@@ -192,17 +191,17 @@ func (embeddedFontResolver) ReadDir(_ context.Context, _ string) ([]fs.DirEntry,
 }
 
 func defaultEmbeddedFontRegistrations() []csspdf.FontRegistration {
+	// Register GoSans as the sole embedded TrueType family across all 5 PDF
+	// templates (regular/bold/italic/bold-italic). Because csspdf inherits
+	// body { font-family: GoSans } into blocks, tables, and running elements,
+	// and @page margin boxes explicitly declare GoSans, every generated PDF
+	// embeds exactly one font family with zero unembedded Type1 Helvetica
+	// fallback (ISO 19005-3 PDF/A-3 compliant and ~40% smaller output).
 	return []csspdf.FontRegistration{
 		{Family: fontFamilyGoSans, Style: "", Sources: []string{fontFileGoRegular}},
 		{Family: fontFamilyGoSans, Style: "B", Sources: []string{fontFileGoBold}},
 		{Family: fontFamilyGoSans, Style: "I", Sources: []string{fontFileGoItalic}},
 		{Family: fontFamilyGoSans, Style: "BI", Sources: []string{fontFileGoBoldItalic}},
-		// Override csspdf's default Helvetica face with embedded TrueType so all tables/text
-		// emit ISO 19005-3 PDF/A-3 compliant embedded Type0 fonts (zero unembedded Type1 fonts).
-		{Family: fontFamilyHelvetica, Style: "", Sources: []string{fontFileGoRegular}},
-		{Family: fontFamilyHelvetica, Style: "B", Sources: []string{fontFileGoBold}},
-		{Family: fontFamilyHelvetica, Style: "I", Sources: []string{fontFileGoItalic}},
-		{Family: fontFamilyHelvetica, Style: "BI", Sources: []string{fontFileGoBoldItalic}},
 	}
 }
 
