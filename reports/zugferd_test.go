@@ -268,6 +268,7 @@ func TestRenderCommercialInvoiceZUGFeRD_FullLegacyLetterheadAndLogistics(t *test
 			Website:      "example.com",
 			LogoText:     "example",
 			LogoTagline:  "precision engineering",
+			LogoDataURI:  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==",
 			Signatory:    "Logistics Desk",
 			TermsText:    "General terms and conditions apply exclusively.",
 			LegalFooterLines: []string{

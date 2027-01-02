@@ -10,20 +10,17 @@ body {
 }
 
 .letterhead {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
   width: 100%;
   margin-top: 0;
-  margin-bottom: 14pt;
+  margin-bottom: 18pt;
   font-size: 8.5pt;
 }
 
-.letterhead td {
-  border: none;
-  padding: 0;
-  vertical-align: top;
-}
-
 .letterhead-left {
-  width: 60%;
+  width: 58%;
   line-height: 1.35;
 }
 

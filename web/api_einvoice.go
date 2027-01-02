@@ -2,8 +2,10 @@ package web
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -95,6 +97,7 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 		Website:                 sellerCfg.Website,
 		LogoText:                sellerCfg.LogoText,
 		LogoTagline:             sellerCfg.LogoTagline,
+		LogoDataURI:             loadLogoDataURI(sellerCfg.LogoPath),
 		Signatory:               sellerCfg.Signatory,
 		TermsText:               sellerCfg.TermsText,
 		LegalFooterLines:        sellerCfg.LegalFooterLines,
@@ -134,7 +137,94 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 	return in, profile, nil
 }
 
-const mmPerCM = 10.0
+const (
+	mmPerCM          = 10.0
+	maxLogoFileBytes = 2 << 20
+)
+
+func loadLogoParts(rawPath string) (string, string) {
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return "", ""
+	}
+	info, err := os.Stat(p)
+	if err != nil || info.IsDir() || info.Size() <= 0 || info.Size() > maxLogoFileBytes {
+		return "", ""
+	}
+	data, err := os.ReadFile(p) //nolint:gosec // admin-configured logo path from server YAML
+	if err != nil || len(data) == 0 || len(data) > maxLogoFileBytes {
+		return "", ""
+	}
+	mimeType := http.DetectContentType(data)
+	switch mimeType {
+	case "image/png", "image/jpeg", "image/gif":
+		return mimeType, base64.StdEncoding.EncodeToString(data)
+	default:
+		return "", ""
+	}
+}
+
+func loadLogoDataURI(rawPath string) string {
+	mimeType, b64 := loadLogoParts(rawPath)
+	if mimeType == "" || b64 == "" {
+		return ""
+	}
+	return "data:" + mimeType + ";base64," + b64
+}
+
+func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, payload map[string]any) {
+	if payload == nil {
+		return
+	}
+	sellerCfg := s.deps.Config.Invoicing.SellerForCompany(companyCode)
+	var sellerAddr domain.Address
+	if s.deps.MasterData != nil {
+		sellerAddr, _ = s.deps.MasterData.ResolveCompanyAddress(ctx, companyCode)
+	}
+	name := firstNonEmptyStr(sellerCfg.Name, sellerAddr.Name1)
+	street := firstNonEmptyStr(sellerCfg.Street, strings.TrimSpace(strings.TrimSpace(sellerAddr.Street1)+" "+strings.TrimSpace(sellerAddr.HouseNumber)))
+	postcode := firstNonEmptyStr(sellerCfg.Postcode, sellerAddr.Zip)
+	city := firstNonEmptyStr(sellerCfg.City, sellerAddr.City)
+	var addrParts []string
+	if street != "" {
+		addrParts = append(addrParts, street)
+	}
+	if cityLine := strings.TrimSpace(postcode + " " + city); cityLine != "" {
+		addrParts = append(addrParts, cityLine)
+	}
+	if cc := strings.TrimSpace(sellerCfg.CountryCode); cc != "" {
+		addrParts = append(addrParts, cc)
+	}
+	if name != "" {
+		payload["SellerName"] = name
+	}
+	if len(addrParts) > 0 {
+		payload["SellerAddress"] = strings.Join(addrParts, ", ")
+	}
+	if phone := strings.TrimSpace(sellerCfg.ContactPhone); phone != "" {
+		payload["SellerPhone"] = phone
+	}
+	if fax := strings.TrimSpace(sellerCfg.Fax); fax != "" {
+		payload["SellerFax"] = fax
+	}
+	if web := strings.TrimSpace(sellerCfg.Website); web != "" {
+		payload["SellerWebsite"] = web
+	}
+	if mimeType, b64 := loadLogoParts(sellerCfg.LogoPath); mimeType != "" && b64 != "" {
+		payload["LogoDataURI"] = "data:" + mimeType + ";base64," + b64
+		payload["LogoMIME"] = mimeType
+		payload["LogoBase64"] = b64
+	}
+	if lt := strings.TrimSpace(sellerCfg.LogoText); lt != "" {
+		payload["LogoText"] = lt
+	}
+	if tag := strings.TrimSpace(sellerCfg.LogoTagline); tag != "" {
+		payload["LogoTagline"] = tag
+	}
+	if len(sellerCfg.LegalFooterLines) > 0 {
+		payload["LegalFooterLines"] = sellerCfg.LegalFooterLines
+	}
+}
 
 func packingNodeLabel(n domain.Packing) string {
 	if lbl := strings.TrimSpace(n.PackingCode); lbl != "" {
@@ -294,6 +384,7 @@ func (s *Server) renderConsignmentDocumentPDF(
 	if err != nil {
 		return nil, "", err
 	}
+	s.applySellerLetterhead(ctx, c.Company, payload)
 	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(ctx, docType, payload)
 	if err != nil {
 		return nil, "", err //nolint:wrapcheck // reports error handled by writeDomainError

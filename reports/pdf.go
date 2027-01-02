@@ -281,9 +281,9 @@ func BuildDeliveryNotePayload(
 			"Serials":       strings.Join(snCodes, ", "),
 		})
 	}
-	return map[string]any{
+	out := map[string]any{
 		keyConsignmentNumber:  c.ConsignmentNumber,
-		keyCompany:            c.Company,
+		keyCompany:            strings.TrimSpace(c.Company),
 		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
 		keyState:              formatConsignmentState(c.State),
 		keyDestinationCountry: c.DestinationCountry,
@@ -291,6 +291,8 @@ func BuildDeliveryNotePayload(
 		"RecipientAddress":    formatAddressLine(recipient),
 		"Items":               rows,
 	}
+	initLetterheadDefaults(out)
+	return out
 }
 
 // BuildPackingListPayload converts domain entities into template source data for [DocPackingList].
@@ -345,15 +347,17 @@ func BuildPackingListPayload(
 			"Tracking":      strings.Join(trackParts, ", "),
 		})
 	}
-	return map[string]any{
+	out := map[string]any{
 		keyConsignmentNumber:  c.ConsignmentNumber,
-		keyCompany:            c.Company,
+		keyCompany:            strings.TrimSpace(c.Company),
 		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
 		keyDestinationCountry: c.DestinationCountry,
 		"PackageCount":        containerCount,
 		"Packages":            rows,
 		"TotalGrossWeight":    formatCleanDecimal(totalWeight),
-	}, nil
+	}
+	initLetterheadDefaults(out)
+	return out, nil
 }
 
 // InvoiceLine represents a priced line item for [DocCommercialInvoice].
@@ -369,6 +373,39 @@ type InvoiceLine struct {
 	UnitCode          string
 	UnitPrice         domain.Decimal
 	ExplicitLineTotal *domain.Decimal
+}
+
+func splitLogoDataURI(uri string) (string, string) {
+	trimmed := strings.TrimSpace(uri)
+	if !strings.HasPrefix(trimmed, "data:") {
+		return "", ""
+	}
+	comma := strings.IndexByte(trimmed, ',')
+	if comma < 0 {
+		return "", ""
+	}
+	header := strings.ToLower(strings.TrimSpace(trimmed[len("data:"):comma]))
+	if !strings.HasSuffix(header, ";base64") {
+		return "", ""
+	}
+	mimeType := strings.TrimSuffix(header, ";base64")
+	switch mimeType {
+	case "image/png", "image/jpeg", "image/gif":
+		return mimeType, strings.TrimSpace(trimmed[comma+1:])
+	default:
+		return "", ""
+	}
+}
+
+func initLetterheadDefaults(m map[string]any) {
+	for _, k := range []string{
+		"SellerName", "SellerAddress", "SellerPhone", "SellerFax", "SellerWebsite",
+		"LogoText", "LogoTagline", "LogoDataURI", "LogoMIME", "LogoBase64",
+	} {
+		if _, exists := m[k]; !exists {
+			m[k] = ""
+		}
+	}
 }
 
 func formatInvoicePos(d domain.Decimal) string {
@@ -450,6 +487,8 @@ func BuildCommercialInvoicePayload(
 		"LogoText":           "",
 		"LogoTagline":        "",
 		"LogoDataURI":        "",
+		"LogoMIME":           "",
+		"LogoBase64":         "",
 		"SellerVAT":          "",
 		"SellerTaxNumber":    "",
 		"SellerIBAN":         "",
@@ -494,12 +533,14 @@ func BuildConsignmentManifestPayload(company string, generatedAt time.Time, list
 			"DocumentCount":       c.DocumentCount,
 		})
 	}
-	return map[string]any{
-		keyCompany:      company,
+	out := map[string]any{
+		keyCompany:      strings.TrimSpace(company),
 		"GeneratedDate": generatedAt.UTC().Format(dateDisplayLayout),
 		"Count":         len(list),
 		"Consignments":  rows,
 	}
+	initLetterheadDefaults(out)
+	return out
 }
 
 // BuildPrefCalcBOMPayload converts an [domain.OriginRollup] into template source data for [DocPrefCalcBOM].

@@ -1,23 +1,23 @@
 {{define "document"}}
 {{if or .Source.SellerName .Source.SellerAddress .Source.LogoText .Source.LogoDataURI}}
-<table class="letterhead">
-  <tbody>
-    <tr>
-      <td class="letterhead-left">
-        {{if .Source.SellerName}}<div class="letterhead-company">{{.Source.SellerName}}</div>{{end}}
-        {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
-        {{if or .Source.SellerPhone .Source.SellerFax}}
-        <div>{{if .Source.SellerPhone}}Tel {{.Source.SellerPhone}}{{end}}{{if and .Source.SellerPhone .Source.SellerFax}}, {{end}}{{if .Source.SellerFax}}Fax {{.Source.SellerFax}}{{end}}</div>
-        {{end}}
-        {{if .Source.SellerWebsite}}<div>{{.Source.SellerWebsite}}</div>{{end}}
-      </td>
-      <td class="letterhead-right">
-        {{if .Source.LogoText}}<div class="letterhead-logo-text">{{.Source.LogoText}}</div>{{end}}
-        {{if .Source.LogoTagline}}<div class="letterhead-logo-tagline">{{.Source.LogoTagline}}</div>{{end}}
-      </td>
-    </tr>
-  </tbody>
-</table>
+<div class="letterhead">
+  <div class="letterhead-left">
+    {{if .Source.SellerName}}<div class="letterhead-company">{{.Source.SellerName}}</div>{{end}}
+    {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
+    {{if or .Source.SellerPhone .Source.SellerFax}}
+    <div>{{if .Source.SellerPhone}}Tel {{.Source.SellerPhone}}{{end}}{{if and .Source.SellerPhone .Source.SellerFax}}, {{end}}{{if .Source.SellerFax}}Fax {{.Source.SellerFax}}{{end}}</div>
+    {{end}}
+    {{if .Source.SellerWebsite}}<div>{{.Source.SellerWebsite}}</div>{{end}}
+  </div>
+  <div class="letterhead-right">
+    {{if and .Source.LogoMIME .Source.LogoBase64}}
+    <img src="data:{{.Source.LogoMIME}};base64,{{.Source.LogoBase64}}" width="155pt" />
+    {{else}}
+    {{if .Source.LogoText}}<div class="letterhead-logo-text">{{.Source.LogoText}}</div>{{end}}
+    {{if .Source.LogoTagline}}<div class="letterhead-logo-tagline">{{.Source.LogoTagline}}</div>{{end}}
+    {{end}}
+  </div>
+</div>
 {{end}}
 
 <table class="doc-meta">

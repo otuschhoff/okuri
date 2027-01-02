@@ -762,6 +762,9 @@ func BuildCommercialInvoicePayloadFromZUGFeRD(
 	base["LogoText"] = strings.TrimSpace(in.Seller.LogoText)
 	base["LogoTagline"] = strings.TrimSpace(in.Seller.LogoTagline)
 	base["LogoDataURI"] = strings.TrimSpace(in.Seller.LogoDataURI)
+	logoMIME, logoB64 := splitLogoDataURI(in.Seller.LogoDataURI)
+	base["LogoMIME"] = logoMIME
+	base["LogoBase64"] = logoB64
 	base["SellerVAT"] = inv.Seller.VATID
 	base["SellerTaxNumber"] = inv.Seller.TaxNumber
 	base["BuyerCountry"] = inv.Buyer.Address.CountryCode
