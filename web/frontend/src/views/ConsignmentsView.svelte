@@ -208,15 +208,135 @@
     carrier_order?: string;
   }
 
+  interface TrackingEventRow {
+    id: number;
+    tracking_id: string;
+    carrier: string;
+    event_time: string;
+    status_code: string;
+    description: string;
+    location: string;
+  }
+
+  type TimelineEntry =
+    | {
+        kind: 'audit';
+        sortMs: number;
+        log: ConsignmentLog;
+        act: ReturnType<typeof formatAuditAction>;
+      }
+    | {
+        kind: 'carrier';
+        sortMs: number;
+        ev: TrackingEventRow;
+      };
+
   let activeFiles = $state<StoredFile[]>([]);
   let activeWormBlobs = $state<VoucherBlob[]>([]);
   let activeCarrierInfo = $state<CarrierInfo | null>(null);
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
 
-  const formattedLogs = $derived(
-    activeLogs.map((log) => ({ log, act: formatAuditAction(log.action_type, log.info) }))
-  );
+  let showCarrierTrail = $state(false);
+  let loadingCarrierTrail = $state(false);
+  let carrierTrailLoaded = $state(false);
+  let activeTrackingEvents = $state<TrackingEventRow[]>([]);
+  let auditFilter = $state('');
+
+  function parseTimestampMs(raw: string | undefined): number {
+    if (!raw) return 0;
+    const norm = raw.includes('T') ? raw : raw.replace(' ', 'T');
+    const ms = Date.parse(norm);
+    return Number.isFinite(ms) ? ms : 0;
+  }
+
+  function carrierDotColor(code: string, desc: string): string {
+    const c = (code || '').trim().toUpperCase();
+    const d = (desc || '').toLowerCase();
+    if (c === 'DL' || c === 'OK' || d.includes('delivered')) return '#22c55e';
+    if (c === 'DE' || c === 'SE' || c === 'EX' || d.includes('exception') || d.includes('delay')) return '#ef4444';
+    if (c === 'OD' || c === 'WC' || c === 'CC' || c === 'CR') return '#f59e0b';
+    return 'var(--accent)';
+  }
+
+  async function toggleCarrierTrail(): Promise<void> {
+    showCarrierTrail = !showCarrierTrail;
+    if (!showCarrierTrail || carrierTrailLoaded) return;
+    const tids = activeCarrierInfo?.tracking_ids ?? [];
+    if (tids.length === 0) {
+      carrierTrailLoaded = true;
+      return;
+    }
+    loadingCarrierTrail = true;
+    try {
+      const results = await Promise.all(
+        tids.map((tid) =>
+          apiRequest<{ events: TrackingEventRow[] }>(
+            `/api/tracking-ids/${encodeURIComponent(tid)}/events`
+          )
+            .then((r) => r.events ?? [])
+            .catch(() => [] as TrackingEventRow[])
+        )
+      );
+      activeTrackingEvents = results.flat();
+      carrierTrailLoaded = true;
+    } finally {
+      loadingCarrierTrail = false;
+    }
+  }
+
+  const combinedAuditTimeline = $derived.by<TimelineEntry[]>(() => {
+    const entries: TimelineEntry[] = activeLogs.map((log) => ({
+      kind: 'audit',
+      sortMs: parseTimestampMs(log.date),
+      log,
+      act: formatAuditAction(log.action_type, log.info)
+    }));
+    if (showCarrierTrail) {
+      for (const ev of activeTrackingEvents) {
+        entries.push({
+          kind: 'carrier',
+          sortMs: parseTimestampMs(ev.event_time),
+          ev
+        });
+      }
+      entries.sort((a, b) => b.sortMs - a.sortMs);
+    }
+    return entries;
+  });
+
+  const filteredAuditTimeline = $derived.by<TimelineEntry[]>(() => {
+    const q = auditFilter.trim().toLowerCase();
+    if (!q) return combinedAuditTimeline;
+    return combinedAuditTimeline.filter((entry) => {
+      if (entry.kind === 'audit') {
+        const hay = [
+          entry.act.title,
+          entry.act.detail,
+          entry.log.user,
+          entry.log.date,
+          formatDateTime(entry.log.date)
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      }
+      const hay = [
+        entry.ev.carrier,
+        entry.ev.description,
+        entry.ev.location,
+        entry.ev.status_code,
+        entry.ev.tracking_id,
+        entry.ev.event_time,
+        formatDateTime(entry.ev.event_time)
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  });
 
   const stateOptions = $derived([
     { value: 'D', label: formatState('D') },
@@ -513,6 +633,11 @@
     activeWormBlobs = [];
     activeItems = [];
     activePackingCount = 0;
+    showCarrierTrail = false;
+    loadingCarrierTrail = false;
+    carrierTrailLoaded = false;
+    activeTrackingEvents = [];
+    auditFilter = '';
     try {
       const [detail, docsResp, wormBlobs] = await Promise.all([
         apiRequest<{ consignment: Consignment; logs: ConsignmentLog[] }>(`/api/consignments/${c.id}`),
@@ -1296,78 +1421,160 @@
       </div>
 
       <div>
-        <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">Audit Trail ({activeLogs.length})</h3>
-        {#if activeLogs.length === 0}
+        <div class="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+          <h3 class="text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Audit Trail ({auditFilter.trim()
+              ? `${filteredAuditTimeline.length} / ${combinedAuditTimeline.length}`
+              : combinedAuditTimeline.length})
+          </h3>
+          <div class="flex flex-wrap items-center gap-1.5">
+            {#if activeCarrierInfo?.tracking_ids && activeCarrierInfo.tracking_ids.length > 0}
+              <button
+                type="button"
+                aria-pressed={showCarrierTrail}
+                disabled={loadingCarrierTrail}
+                onclick={() => void toggleCarrierTrail()}
+                class="rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors disabled:opacity-60"
+                style={showCarrierTrail
+                  ? 'border-color: var(--accent); background: var(--accent-strong); color: #ffffff;'
+                  : 'border-color: var(--border-color); background: var(--bg-card); color: var(--text-muted);'}
+                title="Include carrier tracking milestones chronologically in the audit trail"
+              >
+                {#if loadingCarrierTrail}
+                  Loading tracking…
+                {:else if showCarrierTrail}
+                  Carrier tracking ({activeTrackingEvents.length})
+                {:else}
+                  + Carrier tracking
+                {/if}
+              </button>
+            {/if}
+            <input
+              type="search"
+              bind:value={auditFilter}
+              placeholder="Filter events…"
+              aria-label="Filter audit trail events"
+              class="w-36 rounded border px-2 py-0.5 text-[11px]"
+              style="border-color: var(--border-color); background: var(--bg-card);"
+            />
+          </div>
+        </div>
+        {#if combinedAuditTimeline.length === 0}
           <p style="color: var(--text-muted);">No log entries recorded.</p>
+        {:else if filteredAuditTimeline.length === 0}
+          <p style="color: var(--text-muted);">No audit events match "{auditFilter.trim()}".</p>
         {:else}
           <ul
             class="divide-y overflow-hidden rounded-lg border"
             style="border-color: var(--border-color); background: var(--bg-card);"
           >
-            {#each formattedLogs as { log, act }}
-              <li
-                class="flex items-center justify-between gap-2 px-2.5 py-1.5"
-                style="border-color: var(--border-color);"
-                title={[act.title, act.detail, log.user, formatDateTime(log.date)].filter(Boolean).join(' · ')}
-              >
-                <span class="flex min-w-0 items-center gap-1.5">
-                  <StatusBadge label={act.title} tone={act.tone} />
-                  {#if act.detail}
-                    {#if log.action_type === 20}
+            {#each filteredAuditTimeline as entry}
+              {#if entry.kind === 'audit'}
+                <li
+                  class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                  style="border-color: var(--border-color);"
+                  title={[entry.act.title, entry.act.detail, entry.log.user, formatDateTime(entry.log.date)].filter(Boolean).join(' · ')}
+                >
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <StatusBadge label={entry.act.title} tone={entry.act.tone} />
+                    {#if entry.act.detail}
+                      {#if entry.log.action_type === 20}
+                        <a
+                          href={`/carrier-orders/${encodeURIComponent(entry.act.detail)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('carrier-orders', entry.act.detail);
+                            }
+                          }}
+                          class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {entry.act.detail}
+                        </a>
+                      {:else if entry.log.action_type === 17 && entry.act.detail.length >= 8}
+                        <a
+                          href={`/tracking-ids/${encodeURIComponent(entry.act.detail)}`}
+                          onclick={(e) => {
+                            if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                              e.preventDefault();
+                              onNavigate?.('tracking-ids', entry.act.detail);
+                            }
+                          }}
+                          class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                          style="color: var(--accent);"
+                        >
+                          {entry.act.detail}
+                        </a>
+                      {:else}
+                        <span class="select-text truncate font-mono text-[11px]">
+                          {entry.act.detail}
+                        </span>
+                      {/if}
+                    {/if}
+                  </span>
+                  <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
+                    {#if entry.log.user}
                       <a
-                        href={`/carrier-orders/${encodeURIComponent(act.detail)}`}
+                        href={`/agents/${encodeURIComponent(entry.log.user)}`}
                         onclick={(e) => {
                           if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                             e.preventDefault();
-                            onNavigate?.('carrier-orders', act.detail);
+                            onNavigate?.('agents', entry.log.user);
                           }
                         }}
-                        class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
+                        class="select-text font-semibold underline-offset-2 hover:underline"
                         style="color: var(--accent);"
                       >
-                        {act.detail}
+                        {entry.log.user}
                       </a>
-                    {:else if log.action_type === 17 && act.detail.length >= 8}
-                      <a
-                        href={`/tracking-ids/${encodeURIComponent(act.detail)}`}
-                        onclick={(e) => {
-                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                            e.preventDefault();
-                            onNavigate?.('tracking-ids', act.detail);
-                          }
-                        }}
-                        class="select-text truncate font-mono text-[11px] font-semibold underline-offset-2 hover:underline"
-                        style="color: var(--accent);"
-                      >
-                        {act.detail}
-                      </a>
-                    {:else}
-                      <span class="select-text truncate font-mono text-[11px]">
-                        {act.detail}
+                      <span>·</span>
+                    {/if}
+                    <span class="font-mono">{formatDateTime(entry.log.date)}</span>
+                  </span>
+                </li>
+              {:else}
+                <li
+                  class="flex items-center justify-between gap-2 px-2.5 py-1.5"
+                  style="border-color: var(--border-color); background: var(--bg-main);"
+                  title={[
+                    entry.ev.carrier || 'Carrier',
+                    entry.ev.description || 'Milestone',
+                    entry.ev.status_code ? `Carrier code: ${entry.ev.status_code}` : '',
+                    entry.ev.location,
+                    formatDateTime(entry.ev.event_time)
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                >
+                  <span class="flex min-w-0 items-center gap-1.5">
+                    <span
+                      class="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={`background: ${carrierDotColor(entry.ev.status_code, entry.ev.description)};`}
+                    ></span>
+                    <span
+                      class="shrink-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase"
+                      style="background: var(--bg-hover); color: var(--text-muted);"
+                    >
+                      {entry.ev.carrier || 'Carrier'}
+                    </span>
+                    <span class="select-text truncate text-[11px] font-medium">
+                      {entry.ev.description || entry.ev.status_code || 'Milestone'}
+                    </span>
+                    {#if entry.ev.location}
+                      <span class="hidden shrink-0 truncate text-[10px] sm:inline" style="color: var(--text-muted);">
+                        · {entry.ev.location}
                       </span>
                     {/if}
-                  {/if}
-                </span>
-                <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
-                  {#if log.user}
-                    <a
-                      href={`/agents/${encodeURIComponent(log.user)}`}
-                      onclick={(e) => {
-                        if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                          e.preventDefault();
-                          onNavigate?.('agents', log.user);
-                        }
-                      }}
-                      class="select-text font-semibold underline-offset-2 hover:underline"
-                      style="color: var(--accent);"
-                    >
-                      {log.user}
-                    </a>
-                    <span>·</span>
-                  {/if}
-                  <span class="font-mono">{formatDateTime(log.date)}</span>
-                </span>
-              </li>
+                  </span>
+                  <span
+                    class="shrink-0 whitespace-nowrap font-mono text-[10px]"
+                    style="color: var(--text-muted);"
+                  >
+                    {formatDateTime(entry.ev.event_time)}
+                  </span>
+                </li>
+              {/if}
             {/each}
           </ul>
         {/if}
