@@ -755,6 +755,8 @@ func BuildCommercialInvoicePayloadFromZUGFeRD(
 	base["InvoiceDate"] = inv.IssueDate.UTC().Format(dateDisplayLayout)
 	base["BuyerReference"] = inv.BuyerReference
 	base["SellerName"] = inv.Seller.Name
+	base["SellerStreet"] = strings.TrimSpace(inv.Seller.Address.LineOne)
+	base["SellerCityLine"] = formatCityCountryLine(inv.Seller.Address.Postcode, inv.Seller.Address.City, inv.Seller.Address.CountryCode)
 	base["SellerAddress"] = formatPostalAddress(inv.Seller.Address)
 	base["SellerPhone"] = strings.TrimSpace(in.Seller.ContactPhone)
 	base["SellerFax"] = strings.TrimSpace(in.Seller.Fax)
@@ -834,6 +836,19 @@ func applyPaymentAndTotalsToPayload(base map[string]any, inv zugferd.Invoice) {
 	}
 	if grossDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.GrandTotal)); dErr == nil {
 		base["TotalAmount"] = formatAccountingMoney(grossDec)
+	}
+}
+
+func formatCityCountryLine(postcode, city, countryCode string) string {
+	cityPart := strings.TrimSpace(strings.TrimSpace(postcode) + " " + strings.TrimSpace(city))
+	cc := strings.TrimSpace(countryCode)
+	switch {
+	case cityPart != "" && cc != "":
+		return cityPart + ", " + cc
+	case cityPart != "":
+		return cityPart
+	default:
+		return cc
 	}
 }
 

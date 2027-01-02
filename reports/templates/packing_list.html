@@ -1,13 +1,14 @@
 {{define "document"}}
-{{if or .Source.SellerName .Source.SellerAddress .Source.LogoText .Source.LogoDataURI}}
+{{if or .Source.SellerName .Source.SellerStreet .Source.SellerAddress .Source.LogoText .Source.LogoBase64}}
 <div class="letterhead">
   <div class="letterhead-left">
     {{if .Source.SellerName}}<div class="letterhead-company">{{.Source.SellerName}}</div>{{end}}
-    {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
-    {{if or .Source.SellerPhone .Source.SellerFax}}
-    <div>{{if .Source.SellerPhone}}Tel {{.Source.SellerPhone}}{{end}}{{if and .Source.SellerPhone .Source.SellerFax}}, {{end}}{{if .Source.SellerFax}}Fax {{.Source.SellerFax}}{{end}}</div>
-    {{end}}
-    {{if .Source.SellerWebsite}}<div>{{.Source.SellerWebsite}}</div>{{end}}
+    {{if .Source.SellerStreet}}<div>{{.Source.SellerStreet}}</div>{{end}}
+    {{if .Source.SellerCityLine}}<div>{{.Source.SellerCityLine}}</div>{{end}}
+    {{if and (not .Source.SellerStreet) (not .Source.SellerCityLine) .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
+    {{if .Source.SellerPhone}}<div class="letterhead-meta">Tel {{.Source.SellerPhone}}</div>{{end}}
+    {{if .Source.SellerFax}}<div class="letterhead-meta">Fax {{.Source.SellerFax}}</div>{{end}}
+    {{if .Source.SellerWebsite}}<div class="letterhead-meta">{{.Source.SellerWebsite}}</div>{{end}}
   </div>
   <div class="letterhead-right">
     {{if and .Source.LogoMIME .Source.LogoBase64}}
@@ -28,10 +29,6 @@
     <tr>
       <td class="doc-meta-label">Date:</td>
       <td>{{.Source.ConsignmentDate}}</td>
-    </tr>
-    <tr>
-      <td class="doc-meta-label">Company:</td>
-      <td>{{.Source.Company}}</td>
     </tr>
   </tbody>
 </table>

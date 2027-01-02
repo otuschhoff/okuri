@@ -15,12 +15,12 @@ body {
   align-items: flex-start;
   width: 100%;
   margin-top: 0;
-  margin-bottom: 18pt;
+  margin-bottom: 16pt;
   font-size: 8.5pt;
 }
 
 .letterhead-left {
-  width: 64%;
+  width: 60%;
   line-height: 1.35;
 }
 
@@ -30,8 +30,12 @@ body {
   margin-bottom: 2pt;
 }
 
+.letterhead-meta {
+  color: #334155;
+}
+
 .letterhead-right {
-  width: 34%;
+  width: 38%;
   text-align: right;
 }
 
@@ -123,27 +127,34 @@ body {
 }
 
 .items-table th {
-  background-color: #ffffff;
-  color: #111111;
+  background-color: #f4f6f8;
+  color: #1e293b;
   font-weight: bold;
   text-align: left;
-  padding: 4pt 4pt;
+  padding: 5pt 6pt;
   border: none;
-  border-top: 0.8pt solid #111111;
-  border-bottom: 0.8pt solid #111111;
+  border-top: 0.8pt solid #334155;
+  border-bottom: 0.8pt solid #334155;
   white-space: nowrap;
 }
 
 .items-table td {
-  padding: 5pt 4pt;
+  padding: 5.5pt 6pt;
   border: none;
+  border-bottom: 0.4pt solid #e2e8f0;
   vertical-align: top;
 }
 
+.item-part {
+  font-weight: bold;
+  color: #0f172a;
+}
+
 .item-sub {
-  font-size: 8pt;
-  color: #333333;
-  margin-top: 1.5pt;
+  font-size: 7.8pt;
+  color: #475569;
+  margin-top: 2pt;
+  line-height: 1.3;
 }
 
 .num {
@@ -173,6 +184,14 @@ body {
 
 .w-xl {
   width: 34%;
+}
+
+.w-dn-item {
+  width: 48%;
+}
+
+.w-dn-serial {
+  width: 31%;
 }
 
 .subtotal-line {

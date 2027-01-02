@@ -185,18 +185,29 @@ func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, 
 	street := firstNonEmptyStr(sellerCfg.Street, strings.TrimSpace(strings.TrimSpace(sellerAddr.Street1)+" "+strings.TrimSpace(sellerAddr.HouseNumber)))
 	postcode := firstNonEmptyStr(sellerCfg.Postcode, sellerAddr.Zip)
 	city := firstNonEmptyStr(sellerCfg.City, sellerAddr.City)
+	cityLine := strings.TrimSpace(postcode + " " + city)
+	cc := strings.TrimSpace(sellerCfg.CountryCode)
+	cityCountry := cityLine
+	if cityCountry != "" && cc != "" {
+		cityCountry += ", " + cc
+	} else if cityCountry == "" {
+		cityCountry = cc
+	}
 	var addrParts []string
 	if street != "" {
 		addrParts = append(addrParts, street)
 	}
-	if cityLine := strings.TrimSpace(postcode + " " + city); cityLine != "" {
-		addrParts = append(addrParts, cityLine)
-	}
-	if cc := strings.TrimSpace(sellerCfg.CountryCode); cc != "" {
-		addrParts = append(addrParts, cc)
+	if cityCountry != "" {
+		addrParts = append(addrParts, cityCountry)
 	}
 	if name != "" {
 		payload["SellerName"] = name
+	}
+	if street != "" {
+		payload["SellerStreet"] = street
+	}
+	if cityCountry != "" {
+		payload["SellerCityLine"] = cityCountry
 	}
 	if len(addrParts) > 0 {
 		payload["SellerAddress"] = strings.Join(addrParts, ", ")

@@ -273,9 +273,10 @@ func BuildDeliveryNotePayload(
 			snCodes = append(snCodes, sn.SerialNumber)
 		}
 		rows = append(rows, map[string]any{
-			"ItemNumber":    formatCleanDecimal(it.ItemNumber),
+			"ItemNumber":    formatInvoicePos(it.ItemNumber),
 			"Part":          it.Part,
 			keyDescription:  it.Description1,
+			"Description2":  it.Description2,
 			"Quantity":      formatCleanDecimal(it.Quantity),
 			keyQuantityUnit: formatUnitEN(it.QuantityUnit),
 			"Serials":       strings.Join(snCodes, ", "),
@@ -288,6 +289,9 @@ func BuildDeliveryNotePayload(
 		keyState:              formatConsignmentState(c.State),
 		keyDestinationCountry: c.DestinationCountry,
 		"RecipientName":       recipient.Name1,
+		"RecipientName2":      recipient.Name2,
+		"RecipientStreet":     strings.TrimSpace(strings.TrimSpace(recipient.Street1) + " " + strings.TrimSpace(recipient.HouseNumber)),
+		"RecipientCityLine":   strings.TrimSpace(strings.TrimSpace(recipient.Zip) + " " + strings.TrimSpace(recipient.City)),
 		"RecipientAddress":    formatAddressLine(recipient),
 		"Items":               rows,
 	}
@@ -399,12 +403,15 @@ func splitLogoDataURI(uri string) (string, string) {
 
 func initLetterheadDefaults(m map[string]any) {
 	for _, k := range []string{
-		"SellerName", "SellerAddress", "SellerPhone", "SellerFax", "SellerWebsite",
+		"SellerName", "SellerStreet", "SellerCityLine", "SellerAddress", "SellerPhone", "SellerFax", "SellerWebsite",
 		"LogoText", "LogoTagline", "LogoDataURI", "LogoMIME", "LogoBase64",
 	} {
 		if _, exists := m[k]; !exists {
 			m[k] = ""
 		}
+	}
+	if _, exists := m["LegalFooterLines"]; !exists {
+		m["LegalFooterLines"] = []string{}
 	}
 }
 
@@ -480,6 +487,8 @@ func BuildCommercialInvoicePayload(
 		"ShippingContact":    "",
 		"ShippingPhone":      "",
 		"SellerName":         "",
+		"SellerStreet":       "",
+		"SellerCityLine":     "",
 		"SellerAddress":      "",
 		"SellerPhone":        "",
 		"SellerFax":          "",

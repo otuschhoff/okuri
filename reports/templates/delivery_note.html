@@ -1,13 +1,14 @@
 {{define "document"}}
-{{if or .Source.SellerName .Source.SellerAddress .Source.LogoText .Source.LogoDataURI}}
+{{if or .Source.SellerName .Source.SellerStreet .Source.SellerAddress .Source.LogoText .Source.LogoBase64}}
 <div class="letterhead">
   <div class="letterhead-left">
     {{if .Source.SellerName}}<div class="letterhead-company">{{.Source.SellerName}}</div>{{end}}
-    {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
-    {{if or .Source.SellerPhone .Source.SellerFax}}
-    <div>{{if .Source.SellerPhone}}Tel {{.Source.SellerPhone}}{{end}}{{if and .Source.SellerPhone .Source.SellerFax}}, {{end}}{{if .Source.SellerFax}}Fax {{.Source.SellerFax}}{{end}}</div>
-    {{end}}
-    {{if .Source.SellerWebsite}}<div>{{.Source.SellerWebsite}}</div>{{end}}
+    {{if .Source.SellerStreet}}<div>{{.Source.SellerStreet}}</div>{{end}}
+    {{if .Source.SellerCityLine}}<div>{{.Source.SellerCityLine}}</div>{{end}}
+    {{if and (not .Source.SellerStreet) (not .Source.SellerCityLine) .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
+    {{if .Source.SellerPhone}}<div class="letterhead-meta">Tel {{.Source.SellerPhone}}</div>{{end}}
+    {{if .Source.SellerFax}}<div class="letterhead-meta">Fax {{.Source.SellerFax}}</div>{{end}}
+    {{if .Source.SellerWebsite}}<div class="letterhead-meta">{{.Source.SellerWebsite}}</div>{{end}}
   </div>
   <div class="letterhead-right">
     {{if and .Source.LogoMIME .Source.LogoBase64}}
@@ -29,10 +30,6 @@
       <td class="doc-meta-label">Date:</td>
       <td>{{.Source.ConsignmentDate}}</td>
     </tr>
-    <tr>
-      <td class="doc-meta-label">Company:</td>
-      <td>{{.Source.Company}}</td>
-    </tr>
   </tbody>
 </table>
 
@@ -46,12 +43,17 @@
   <tbody>
     <tr>
       <td>
-        <div>{{.Source.RecipientName}}</div>
-        <div>{{.Source.RecipientAddress}}</div>
+        {{if .Source.RecipientName}}<div>{{.Source.RecipientName}}</div>{{end}}
+        {{if .Source.RecipientName2}}<div>{{.Source.RecipientName2}}</div>{{end}}
+        {{if .Source.RecipientStreet}}<div>{{.Source.RecipientStreet}}</div>{{end}}
+        {{if .Source.RecipientCityLine}}<div>{{.Source.RecipientCityLine}}</div>{{end}}
+        {{if and (not .Source.RecipientStreet) (not .Source.RecipientCityLine) .Source.RecipientAddress}}<div>{{.Source.RecipientAddress}}</div>{{end}}
+        {{if .Source.DestinationCountry}}<div>{{.Source.DestinationCountry}}</div>{{end}}
       </td>
       <td>
+        <div>Consignment: #{{.Source.ConsignmentNumber}}</div>
         <div>Destination: {{.Source.DestinationCountry}}</div>
-        <div>State: {{.Source.State}}</div>
+        <div>Status: {{.Source.State}}</div>
       </td>
     </tr>
   </tbody>
@@ -61,21 +63,22 @@
   <thead>
     <tr>
       <th class="w-xs">Pos.</th>
-      <th class="w-xl">Item</th>
+      <th class="w-dn-item">Item</th>
       <th class="num w-md">Quantity</th>
-      <th>Serial Numbers</th>
+      <th class="w-dn-serial">Serial Numbers</th>
     </tr>
   </thead>
   <tbody>
     {{range .Source.Items}}
     <tr>
       <td class="nowrap w-xs">{{.ItemNumber}}</td>
-      <td class="w-xl">
-        <div>{{.Part}}</div>
+      <td class="w-dn-item">
+        <div class="item-part">{{.Part}}</div>
         {{if .Description}}<div class="item-sub">{{.Description}}</div>{{end}}
+        {{if .Description2}}<div class="item-sub">{{.Description2}}</div>{{end}}
       </td>
       <td class="num w-md">{{.Quantity}}{{if .QuantityUnit}} {{.QuantityUnit}}{{end}}</td>
-      <td>{{.Serials}}</td>
+      <td class="w-dn-serial">{{.Serials}}</td>
     </tr>
     {{end}}
   </tbody>
@@ -97,6 +100,12 @@
     </tr>
   </tbody>
 </table>
+
+{{if .Source.LegalFooterLines}}
+<div class="legal-footer">
+  {{range .Source.LegalFooterLines}}<div>{{.}}</div>{{end}}
+</div>
+{{end}}
 {{end}}
 
 {{define "page-number"}}<div class="page-num">Page {{.page.pageNumber}} / {{.page.pageNumberTotal}}</div>{{end}}
