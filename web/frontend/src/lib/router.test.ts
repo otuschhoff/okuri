@@ -24,6 +24,7 @@ describe('SPA router', () => {
     expect(formatRoute('consignments', '894')).toBe('/consignments/894');
     expect(formatRoute('customers', '42')).toBe('/customers/42');
     expect(formatRoute('routing', '994')).toBe('/routing/994');
+    expect(formatRoute('packing', '11111111-1111-1111-1111-111111111101')).toBe('/packing/11111111-1111-1111-1111-111111111101');
     expect(formatRoute('masterdata', 'bPart', 'ABC-123')).toBe('/masterdata/bPart?q=ABC-123');
   });
 
@@ -32,5 +33,9 @@ describe('SPA router', () => {
     expect(parseRoute('/recipients/239')).toEqual({ tab: 'customers', objectId: '239' });
     expect(parseRoute('/purchase-orders/PO-123')).toEqual({ tab: 'customer-orders', objectId: 'PO-123' });
     expect(parseRoute('/routing/994')).toEqual({ tab: 'routing', objectId: '994' });
+    expect(parseRoute('/packing/11111111-1111-1111-1111-111111111101')).toEqual({
+      tab: 'packing',
+      objectId: '11111111-1111-1111-1111-111111111101'
+    });
   });
 });

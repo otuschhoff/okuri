@@ -213,14 +213,15 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		entityConsignment: c,
-		jsonKeyCustomer:   customer,
-		"carrier_info":    carrierInfo,
-		"generated_pdfs":  generatedPDFs,
-		"documents":       docs,
-		"files":           files,
-		"items":           items,
-		"packing":         packing,
+		entityConsignment:     c,
+		jsonKeyCustomer:       customer,
+		"carrier_info":        carrierInfo,
+		"generated_pdfs":      generatedPDFs,
+		"documents":           docs,
+		"files":               files,
+		"items":               items,
+		"packing":             packing,
+		"handling_unit_count": store.CountHandlingUnits(packing),
 	})
 }
 

@@ -280,23 +280,55 @@ func (sn DocumentItemSerialNumber) Validate() error {
 }
 
 // Packing models a node in a consignment's hierarchical packing tree mapped to dPacking.
+//
+// Legacy schema note: dPacking stores two distinct node kinds in the same table:
+//   - Physical containers / handling units (IsPart == false, nLevel == 0 for root parcels
+//     or nLevel > 0 for nested sub-containers like cartons on a pallet), carrying
+//     PackingCode (e.g. "Karton"), GrossWeight, Tare, and Length/Width/Height (mm).
+//   - Packed-item assignments (IsPart == true, nLevel > 0), linked to their enclosing
+//     container via ParentGUID and carrying Part, Quantity, QuantityUnit, and Description
+//     (with PackingCode typically empty).
+//
+// TrackingNumber and NVE are read-time enrichments joined from dPackingData.
 type Packing struct {
-	GUID         string    `json:"guid"`
-	Company      string    `json:"company"`
-	OwnerGUID    string    `json:"owner_guid"`
-	ParentGUID   string    `json:"parent_guid,omitempty"`
-	Level        int       `json:"level"`
-	PackingCode  string    `json:"packing_code"`
-	Numeration   int       `json:"numeration"`
-	IsPart       bool      `json:"is_part"`
-	Quantity     Decimal   `json:"quantity"`
-	Count        int       `json:"count"`
-	GrossWeight  Decimal   `json:"gross_weight"`
-	ContentID    int       `json:"content_id,omitempty"`
-	ContentCode  string    `json:"content_code,omitempty"`
-	QuantityUnit string    `json:"quantity_unit,omitempty"`
-	Description  string    `json:"description,omitempty"`
-	Audit        AuditMeta `json:"audit"`
+	GUID           string    `json:"guid"`
+	Company        string    `json:"company"`
+	OwnerGUID      string    `json:"owner_guid"`
+	ParentGUID     string    `json:"parent_guid,omitempty"`
+	Level          int       `json:"level"`
+	PackingCode    string    `json:"packing_code"`
+	Numeration     int       `json:"numeration"`
+	IsPart         bool      `json:"is_part"`
+	Part           string    `json:"part,omitempty"`
+	Quantity       Decimal   `json:"quantity"`
+	Count          int       `json:"count"`
+	GrossWeight    Decimal   `json:"gross_weight"`
+	Tare           Decimal   `json:"tare,omitzero"`
+	ContentWeight  Decimal   `json:"content_weight,omitzero"`
+	Length         Decimal   `json:"length,omitzero"`
+	Width          Decimal   `json:"width,omitzero"`
+	Height         Decimal   `json:"height,omitzero"`
+	ContentID      int       `json:"content_id,omitempty"`
+	ContentCode    string    `json:"content_code,omitempty"`
+	QuantityUnit   string    `json:"quantity_unit,omitempty"`
+	Description    string    `json:"description,omitempty"`
+	TrackingNumber string    `json:"tracking_number,omitempty"`
+	NVE            string    `json:"nve,omitempty"`
+	Audit          AuditMeta `json:"audit"`
+}
+
+func (p Packing) validateIdentity() error {
+	if !p.IsPart {
+		return validateRequiredLen("packing_code", p.PackingCode, MaxPackingCodeLen)
+	}
+	// Packed-item nodes in dPacking may leave sPacking empty when sPart identifies the part.
+	if strings.TrimSpace(p.PackingCode) == "" && strings.TrimSpace(p.Part) == "" {
+		return ValidationError{Field: "part", Reason: reasonRequired}
+	}
+	if err := validateMaxLen("packing_code", p.PackingCode, MaxPackingCodeLen); err != nil {
+		return err
+	}
+	return validateMaxLen("part", p.Part, MaxPartCodeLen)
 }
 
 // Validate checks domain invariants before persisting a Packing node.
@@ -310,17 +342,27 @@ func (p Packing) Validate() error {
 	if p.Level < 0 {
 		return ValidationError{Field: "level", Reason: reasonNonNegative}
 	}
-	if err := validateRequiredLen("packing_code", p.PackingCode, MaxPackingCodeLen); err != nil {
+	if err := p.validateIdentity(); err != nil {
 		return err
 	}
 	if p.Count < 0 {
 		return ValidationError{Field: "count", Reason: reasonNonNegative}
 	}
-	if p.Quantity.IsNegative() {
-		return ValidationError{Field: "quantity", Reason: reasonNonNegative}
-	}
-	if p.GrossWeight.IsNegative() {
-		return ValidationError{Field: "gross_weight", Reason: reasonNonNegative}
+	for _, decField := range []struct {
+		name string
+		val  Decimal
+	}{
+		{"quantity", p.Quantity},
+		{"gross_weight", p.GrossWeight},
+		{"tare", p.Tare},
+		{"content_weight", p.ContentWeight},
+		{"length", p.Length},
+		{"width", p.Width},
+		{"height", p.Height},
+	} {
+		if decField.val.IsNegative() {
+			return ValidationError{Field: decField.name, Reason: reasonNonNegative}
+		}
 	}
 	return nil
 }

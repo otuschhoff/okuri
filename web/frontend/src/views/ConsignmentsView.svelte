@@ -13,7 +13,9 @@
   import CarrierBadge from '../lib/components/CarrierBadge.svelte';
   import FileTypeIcon from '../lib/components/FileTypeIcon.svelte';
   import IncotermBadge from '../lib/components/IncotermBadge.svelte';
+  import PackingTree from '../lib/components/PackingTree.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
+  import { countHandlingUnits, totalGrossWeightKg, type PackingNode } from '../lib/packing';
 
   interface Props {
     isAdmin?: boolean;
@@ -245,7 +247,9 @@
   let regeneratingDocType = $state<string>('');
   let activeCarrierInfo = $state<CarrierInfo | null>(null);
   let activeItems = $state<DocumentItem[]>([]);
+  let activePacking = $state<PackingNode[]>([]);
   let activePackingCount = $state(0);
+  const activePackingTotalKg = $derived(totalGrossWeightKg(activePacking));
 
   const SELF_PRODUCED_PDFS: { key: string; label: string }[] = [
     { key: 'commercial_invoice', label: 'Commercial Invoice.pdf' },
@@ -830,6 +834,7 @@
     activeGeneratedPDFs = {};
     regeneratingDocType = '';
     activeItems = [];
+    activePacking = [];
     activePackingCount = 0;
     showCarrierTrail = false;
     loadingCarrierTrail = false;
@@ -846,7 +851,8 @@
           documents: ConsignmentDocument[];
           files?: StoredFile[];
           items: DocumentItem[];
-          packing: unknown[];
+          packing: PackingNode[];
+          handling_unit_count?: number;
         }>(`/api/consignments/${c.id}/documents`),
         apiRequest<VoucherBlob[]>(`/api/archive/blobs?consignment_id=${c.id}`).catch(() => [])
       ]);
@@ -859,7 +865,11 @@
       activeFiles = docsResp.files ?? [];
       activeWormBlobs = wormBlobs ?? [];
       activeItems = docsResp.items ?? [];
-      activePackingCount = (docsResp.packing ?? []).length;
+      activePacking = docsResp.packing ?? [];
+      activePackingCount =
+        typeof docsResp.handling_unit_count === 'number'
+          ? docsResp.handling_unit_count
+          : countHandlingUnits(activePacking);
     } catch {
       // Partial details remain visible.
     }
@@ -1673,6 +1683,22 @@
           </div>
         {/if}
       </div>
+
+      {#if activePacking.length > 0}
+        <div>
+          <div class="mb-2 flex items-center justify-between gap-2">
+            <h3 class="text-xs font-bold uppercase" style="color: var(--text-muted);">
+              Handling Units ({activePackingCount})
+            </h3>
+            {#if activePackingTotalKg > 0}
+              <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">
+                Total {formatNumber(activePackingTotalKg, 3)} kg
+              </span>
+            {/if}
+          </div>
+          <PackingTree nodes={activePacking} {onNavigate} />
+        </div>
+      {/if}
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Status Transitions</h3>

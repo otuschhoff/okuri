@@ -251,3 +251,57 @@ func TestIPPClientPrintPDF(t *testing.T) {
 		t.Fatalf("expected ErrIPPFailed for mismatched request-id, got %v", err)
 	}
 }
+
+func TestBuildPackingListPayloadCountsContainersOnly(t *testing.T) {
+	t.Parallel()
+
+	cons := domain.Consignment{
+		ID:                 3031,
+		Company:            "318",
+		ConsignmentNumber:  893,
+		ConsignmentDate:    time.Date(2026, time.December, 15, 0, 0, 0, 0, time.UTC),
+		DestinationCountry: "US",
+	}
+	nodes := []domain.Packing{
+		{
+			GUID:           "box-1",
+			Level:          0,
+			Numeration:     1,
+			IsPart:         false,
+			PackingCode:    "Karton",
+			Description:    "Karton 1",
+			Count:          1,
+			GrossWeight:    mustDec(t, "0.200"),
+			TrackingNumber: "386788142629",
+		},
+		{
+			GUID:         "part-1",
+			ParentGUID:   "box-1",
+			Level:        1,
+			Numeration:   1,
+			IsPart:       true,
+			Part:         "SW-DSX-SUITE",
+			Description:  "Developer Studio Next",
+			Quantity:     mustDec(t, "1"),
+			QuantityUnit: "ST",
+		},
+	}
+
+	payload, err := reports.BuildPackingListPayload(cons, nodes, nil)
+	if err != nil {
+		t.Fatalf("BuildPackingListPayload: %v", err)
+	}
+	if got, ok := payload["PackageCount"].(int); !ok || got != 1 {
+		t.Fatalf("PackageCount = %v, want 1 (containers only, excluding packed part rows)", payload["PackageCount"])
+	}
+	rows, ok := payload["Packages"].([]map[string]any)
+	if !ok || len(rows) != 2 {
+		t.Fatalf("Packages = %#v, want 2 rows", payload["Packages"])
+	}
+	if rows[0]["Tracking"] != "386788142629" {
+		t.Errorf("container row Tracking = %v, want '386788142629'", rows[0]["Tracking"])
+	}
+	if rows[1]["PackingCode"] != "SW-DSX-SUITE" {
+		t.Errorf("part row PackingCode = %v, want 'SW-DSX-SUITE' fallback from Part", rows[1]["PackingCode"])
+	}
+}

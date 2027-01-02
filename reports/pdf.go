@@ -45,6 +45,8 @@ const (
 	keyDestinationCountry = "DestinationCountry"
 	keyCustomerVAT        = "CustomerVAT"
 	keyDescription        = "Description"
+	keyPart               = "Part"
+	keyQuantity           = "Quantity"
 )
 
 //go:embed templates/*.html templates/*.css templates/*.json
@@ -239,7 +241,11 @@ func BuildPackingListPayload(
 ) (map[string]any, error) {
 	rows := make([]map[string]any, 0, len(nodes))
 	var totalWeight domain.Decimal
+	containerCount := 0
 	for _, n := range nodes {
+		if !n.IsPart {
+			containerCount++
+		}
 		var addErr error
 		totalWeight, addErr = totalWeight.Add(n.GrossWeight)
 		if addErr != nil {
@@ -254,10 +260,25 @@ func BuildPackingListPayload(
 				trackParts = append(trackParts, pd.NVE)
 			}
 		}
+		if len(trackParts) == 0 {
+			if n.TrackingNumber != "" {
+				trackParts = append(trackParts, n.TrackingNumber)
+			} else if n.NVE != "" {
+				trackParts = append(trackParts, n.NVE)
+			}
+		}
+		code := n.PackingCode
+		if code == "" && n.IsPart {
+			code = n.Part
+		}
 		rows = append(rows, map[string]any{
 			"Level":        n.Level,
 			"Numeration":   n.Numeration,
-			"PackingCode":  n.PackingCode,
+			"PackingCode":  code,
+			"IsPart":       n.IsPart,
+			keyPart:        n.Part,
+			keyQuantity:    formatCleanDecimal(n.Quantity),
+			"QuantityUnit": n.QuantityUnit,
 			keyDescription: n.Description,
 			"Count":        n.Count,
 			"GrossWeight":  formatCleanDecimal(n.GrossWeight),
@@ -269,7 +290,7 @@ func BuildPackingListPayload(
 		keyCompany:            c.Company,
 		keyConsignmentDate:    c.ConsignmentDate.UTC().Format(dateDisplayLayout),
 		keyDestinationCountry: c.DestinationCountry,
-		"PackageCount":        len(nodes),
+		"PackageCount":        containerCount,
 		"Packages":            rows,
 		"TotalGrossWeight":    formatCleanDecimal(totalWeight),
 	}, nil
@@ -305,10 +326,10 @@ func BuildCommercialInvoicePayload(
 		}
 		rows = append(rows, map[string]any{
 			"ItemNumber":    formatCleanDecimal(l.ItemNumber),
-			"Part":          l.Part,
+			keyPart:         l.Part,
 			keyDescription:  l.Description,
 			"CommodityCode": l.CommodityCode,
-			"Quantity":      formatCleanDecimal(l.Quantity),
+			keyQuantity:     formatCleanDecimal(l.Quantity),
 			"UnitPrice":     formatAccountingMoney(l.UnitPrice),
 			"LineTotal":     formatAccountingMoney(lt),
 		})

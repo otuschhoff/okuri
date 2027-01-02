@@ -37,11 +37,13 @@ func (s *PackingStore) CreatePacking(
 	if strings.TrimSpace(p.GUID) == "" {
 		p.GUID = uuid.NewString()
 	}
-	cols := "xidPacking, sCompany, xidOwner, xidParent, nLevel, sPacking, nNumeration, bPart, " +
-		"fQuantity, nCount, fGrossWeight, idContent, sContentId, sQuantityUnit, sDescription"
+	cols := "xidPacking, sCompany, xidOwner, xidParent, nLevel, sPacking, nNumeration, bPart, sPart, " +
+		"fQuantity, nCount, fGrossWeight, fTare, fContentWeight, fLength, fWidth, fHeight, " +
+		"idContent, sContentId, sQuantityUnit, sDescription"
 	vals := []any{
-		p.GUID, p.Company, p.OwnerGUID, p.ParentGUID, p.Level, p.PackingCode, p.Numeration, p.IsPart,
-		p.Quantity, p.Count, p.GrossWeight, p.ContentID, p.ContentCode, p.QuantityUnit, p.Description,
+		p.GUID, p.Company, p.OwnerGUID, p.ParentGUID, p.Level, p.PackingCode, p.Numeration, p.IsPart, p.Part,
+		p.Quantity, p.Count, p.GrossWeight, p.Tare, p.ContentWeight, p.Length, p.Width, p.Height,
+		p.ContentID, p.ContentCode, p.QuantityUnit, p.Description,
 	}
 	_, meta, err := execAuditedInsert(ctx, s.h, tx, "dPacking", cols, vals, s.now().UTC(), actor)
 	if err != nil {
@@ -51,29 +53,43 @@ func (s *PackingStore) CreatePacking(
 	return p, nil
 }
 
-// ListPackingByOwner returns all packing nodes for ownerGUID ordered by level and numeration.
+// ListPackingByOwner returns all packing nodes for ownerGUID ordered by level and numeration,
+// enriched with per-parcel tracking/NVE identifiers from dPackingData when present.
 func (s *PackingStore) ListPackingByOwner(ctx context.Context, ownerGUID string) ([]domain.Packing, error) {
 	d := s.h.Dialect()
 	query := `SELECT xidPacking, sCompany, xidOwner, xidParent, nLevel, sPacking, nNumeration, bPart,
-		fQuantity, nCount, fGrossWeight, idContent, sContentId, sQuantityUnit, sDescription,
+		sPart, fQuantity, nCount, fGrossWeight, fTare, fContentWeight, fLength, fWidth, fHeight,
+		idContent, sContentId, sQuantityUnit, sDescription,
 		xsInsertUser, xdInsertTime, xbChanged, xsChangeUser, xdChangeTime, xRowVersion
 		FROM dPacking WHERE xidOwner = ` + d.Placeholder(1) + ` ORDER BY nLevel ASC, nNumeration ASC`
-	return queryList(ctx, s.h.Reader(), "packing", 0, query, []any{ownerGUID}, func(rows *sql.Rows) (domain.Packing, error) {
+	nodes, err := queryList(ctx, s.h.Reader(), "packing", 0, query, []any{ownerGUID}, func(rows *sql.Rows) (domain.Packing, error) {
 		var p domain.Packing
 		var insT, chgT sqlTime
 		var rv []byte
 		if err := scanNullSafe(rows,
 			&p.GUID, &p.Company, &p.OwnerGUID, &p.ParentGUID, &p.Level, &p.PackingCode, &p.Numeration, &p.IsPart,
-			&p.Quantity, &p.Count, &p.GrossWeight, &p.ContentID, &p.ContentCode, &p.QuantityUnit, &p.Description,
+			&p.Part, &p.Quantity, &p.Count, &p.GrossWeight, &p.Tare, &p.ContentWeight, &p.Length, &p.Width, &p.Height,
+			&p.ContentID, &p.ContentCode, &p.QuantityUnit, &p.Description,
 			&p.Audit.InsertUser, &insT, &p.Audit.Changed, &p.Audit.ChangeUser, &chgT, &rv,
 		); err != nil {
 			return domain.Packing{}, fmt.Errorf("scan: %w", err)
 		}
+		p.Company = strings.TrimSpace(p.Company)
+		p.ParentGUID = NormalizeParentGUID(p.ParentGUID)
+		p.PackingCode = strings.TrimSpace(p.PackingCode)
+		p.Part = strings.TrimSpace(p.Part)
+		p.QuantityUnit = strings.TrimSpace(p.QuantityUnit)
+		p.Description = strings.TrimSpace(p.Description)
 		p.Audit.InsertTime = insT.t
 		p.Audit.ChangeTime = chgT.ptr()
 		p.Audit.RowVersion = rv
 		return p, nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	s.enrichPackingData(ctx, nodes)
+	return nodes, nil
 }
 
 // CreatePackingData inserts a carrier tracking / NVE record into dPackingData.

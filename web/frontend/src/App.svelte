@@ -214,7 +214,11 @@
           onNavigate={navigate}
         />
       {:else if activeTab === 'packing'}
-        <PackingView />
+        <PackingView
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('packing', id)}
+          onNavigate={navigate}
+        />
       {:else if activeTab === 'carrier'}
         <CarrierBridgeView />
       {:else if activeTab === 'masterdata'}
