@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/otuschhoff/okuri/audit"
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/domain"
 	"github.com/otuschhoff/okuri/reports"
@@ -29,6 +30,7 @@ func (s *Server) registerConsignmentRoutes(mux *http.ServeMux) {
 	mux.Handle("GET /api/consignments/{id}/items", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListDocumentItems)))
 	mux.Handle("POST /api/consignments/{id}/items", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleCreateDocumentItem)))
 	mux.Handle("GET /api/consignments/{id}/pdf/{docType}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleConsignmentPDF)))
+	mux.Handle("POST /api/consignments/{id}/pdf/{docType}/regenerate", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleRegenerateConsignmentPDF)))
 	mux.Handle("GET /api/items/{guid}/serials", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListSerials)))
 	mux.Handle("POST /api/items/{guid}/serials/bulk", s.guard(auth.RoleOperator, http.HandlerFunc(s.handleBulkAddSerials)))
 	mux.Handle("GET /api/packing/{ownerGUID}", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleListPacking)))
@@ -147,8 +149,8 @@ func (s *Server) handleGetConsignment(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"consignment": c,
-		"logs":        logs,
+		entityConsignment: c,
+		"logs":            logs,
 	})
 }
 
@@ -184,6 +186,7 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 	}
 	var customer *store.CustomerSummary
 	var carrierInfo *v2.ConsignmentCarrierInfo
+	var generatedPDFs map[string]v2.VoucherBlob
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
 		if cs, ok := s.deps.V2Store.GetCustomerForConsignment(r.Context(), c.ID); ok {
 			customer = &cs
@@ -191,6 +194,9 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		ci := s.deps.V2Store.GetConsignmentCarrierInfo(r.Context(), int64(c.ID))
 		if ci.Carrier != "" || len(ci.TrackingIDs) > 0 || ci.CarrierOrder != "" {
 			carrierInfo = &ci
+		}
+		if gen, gErr := s.deps.V2Store.ListGeneratedConsignmentPDFs(r.Context(), int64(c.ID)); gErr == nil {
+			generatedPDFs = gen
 		}
 	}
 	if customer == nil {
@@ -205,13 +211,14 @@ func (s *Server) handleListConsignmentDocuments(w http.ResponseWriter, r *http.R
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"consignment":   c,
-		jsonKeyCustomer: customer,
-		"carrier_info":  carrierInfo,
-		"documents":     docs,
-		"files":         files,
-		"items":         items,
-		"packing":       packing,
+		entityConsignment: c,
+		jsonKeyCustomer:   customer,
+		"carrier_info":    carrierInfo,
+		"generated_pdfs":  generatedPDFs,
+		"documents":       docs,
+		"files":           files,
+		"items":           items,
+		"packing":         packing,
 	})
 }
 
@@ -455,19 +462,108 @@ func (s *Server) exportConsignments(
 	}
 }
 
+const (
+	entityConsignment = "consignment"
+	shaPrefixLen      = 12
+)
+
+func consignmentPDFDownloadName(c domain.Consignment, docType reports.DocumentType) string {
+	var title string
+	switch docType {
+	case reports.DocDeliveryNote:
+		title = "Delivery Note"
+	case reports.DocPackingList:
+		title = "Packing List"
+	case reports.DocCommercialInvoice:
+		title = "Commercial Invoice"
+	case reports.DocConsignmentManifest:
+		title = "Shipment Manifest"
+	case reports.DocPrefCalcBOM:
+		title = "Preference BOM"
+	default:
+		title = string(docType)
+	}
+	prefix := ""
+	if !c.ConsignmentDate.IsZero() {
+		prefix = c.ConsignmentDate.Format(time.DateOnly) + " - "
+	}
+	return fmt.Sprintf("%s%s #%d.pdf", prefix, title, c.ConsignmentNumber)
+}
+
+func isFinalizedShipmentState(st domain.ConsignmentState) bool {
+	switch st {
+	case domain.StateShipped, domain.StateDispatched, domain.StateExported, domain.StateDelivered, domain.StateClosed:
+		return true
+	case domain.StateOpen, domain.StateReleased, domain.StateReady, domain.StateCancelled:
+		return false
+	default:
+		return false
+	}
+}
+
+func (s *Server) resolveConsignmentEffectiveState(ctx context.Context, c domain.Consignment) domain.ConsignmentState {
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(ctx) {
+		slice := []domain.Consignment{c}
+		s.deps.V2Store.EnrichConsignments(ctx, slice)
+		if slice[0].EffectiveState != "" {
+			return slice[0].EffectiveState
+		}
+	}
+	return c.State
+}
+
+func normalizeConsignmentDocType(raw string) reports.DocumentType {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "shipping_list" {
+		return reports.DocDeliveryNote
+	}
+	return reports.DocumentType(trimmed)
+}
+
+func (s *Server) tryServeStoredConsignmentPDF(w http.ResponseWriter, r *http.Request, c domain.Consignment, blobDocType, downloadName string) bool {
+	if s.deps.V2Store == nil || s.deps.BlobStore == nil {
+		return false
+	}
+	stored, found, err := s.deps.V2Store.GetLatestVoucherBlob(r.Context(), entityConsignment, strconv.Itoa(c.ID), blobDocType)
+	if err != nil || !found {
+		return false
+	}
+	data, err := s.deps.BlobStore.Read(stored.RelPath, stored.SHA256)
+	if err != nil {
+		return false
+	}
+	w.Header().Set("X-Document-Source", "stored")
+	w.Header().Set("X-Content-SHA256", stored.SHA256)
+	writePDF(w, downloadName, data)
+	return true
+}
+
 func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePositivePathID(w, r, "invalid consignment id")
 	if !ok {
 		return
 	}
-	rawType := strings.TrimSpace(r.PathValue("docType"))
-	if rawType == "shipping_list" {
-		rawType = string(reports.DocDeliveryNote)
-	}
-	docType := reports.DocumentType(rawType)
+	docType := normalizeConsignmentDocType(r.PathValue("docType"))
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+
+	regenerate := r.URL.Query().Get("regenerate") == "1" || strings.EqualFold(r.URL.Query().Get("regenerate"), "true")
+	if regenerate {
+		ident, _ := auth.IdentityFromContext(r.Context())
+		if ident.Role != auth.RoleAdmin {
+			writeJSONError(w, http.StatusForbidden, "only admins may regenerate stored PDFs")
+			return
+		}
+	}
+
+	downloadName := consignmentPDFDownloadName(c, docType)
+	blobDocType := "generated_" + string(docType)
+	shouldFreeze := isFinalizedShipmentState(s.resolveConsignmentEffectiveState(r.Context(), c)) || regenerate
+
+	if !regenerate && shouldFreeze && s.tryServeStoredConsignmentPDF(w, r, c, blobDocType, downloadName) {
 		return
 	}
 
@@ -481,7 +577,71 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 		writeDomainError(w, err)
 		return
 	}
-	writePDF(w, "consignment-"+strconv.Itoa(c.ConsignmentNumber)+"-"+string(docType)+".pdf", pdfBytes)
+
+	sourceLabel := "dynamic"
+	if shouldFreeze && s.deps.BlobStore != nil {
+		if stored, pErr := s.deps.BlobStore.Put(r.Context(), entityConsignment, strconv.Itoa(c.ID), blobDocType, downloadName, pdfBytes); pErr == nil {
+			w.Header().Set("X-Content-SHA256", stored.SHA256)
+			sourceLabel = "generated"
+			if regenerate {
+				sourceLabel = "regenerated"
+			}
+			s.recordPDFGenerationAudit(r, c.ID, string(docType), sourceLabel, stored.SHA256)
+		}
+	}
+	w.Header().Set("X-Document-Source", sourceLabel)
+	writePDF(w, downloadName, pdfBytes)
+}
+
+func (s *Server) handleRegenerateConsignmentPDF(w http.ResponseWriter, r *http.Request) {
+	id, ok := parsePositivePathID(w, r, "invalid consignment id")
+	if !ok {
+		return
+	}
+	if s.deps.BlobStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "document blob store not configured")
+		return
+	}
+	docType := normalizeConsignmentDocType(r.PathValue("docType"))
+	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	payload, err := s.buildConsignmentPDFPayload(r.Context(), c, docType)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	pdfBytes, err := s.deps.PDFRenderer.RenderBytes(r.Context(), docType, payload)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	downloadName := consignmentPDFDownloadName(c, docType)
+	stored, err := s.deps.BlobStore.Put(r.Context(), entityConsignment, strconv.Itoa(c.ID), "generated_"+string(docType), downloadName, pdfBytes)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	s.recordPDFGenerationAudit(r, c.ID, string(docType), "regenerated", stored.SHA256)
+	writeJSON(w, http.StatusOK, stored)
+}
+
+func (s *Server) recordPDFGenerationAudit(r *http.Request, consignmentID int, docType, actionKind, sha string) {
+	if s.deps.Audit == nil {
+		return
+	}
+	ident, _ := auth.IdentityFromContext(r.Context())
+	s.deps.Audit.Record(r.Context(), audit.Event{
+		Actor:      actorFromRequest(r),
+		Role:       ident.Role.String(),
+		Action:     "document." + actionKind,
+		Resource:   entityConsignment,
+		ResourceID: strconv.Itoa(consignmentID),
+		Outcome:    audit.OutcomeSuccess,
+		Detail:     fmt.Sprintf("%s sha256:%s", docType, sha[:min(shaPrefixLen, len(sha))]),
+	})
 }
 
 func (s *Server) buildConsignmentPDFPayload(

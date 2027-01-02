@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { FileText, Paperclip, ExternalLink, MapPin, Building2 } from '@lucide/svelte';
+  import { FileText, ExternalLink, MapPin, Building2, RefreshCw } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { formatAuditAction, formatCompany, formatCountry, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -15,12 +15,13 @@
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
 
   interface Props {
+    isAdmin?: boolean;
     selectedId?: string;
     onSelectId?: (id?: string) => void;
     onNavigate?: (tab: NavTab, objectId?: string) => void;
   }
 
-  let { selectedId, onSelectId, onNavigate }: Props = $props();
+  let { isAdmin = false, selectedId, onSelectId, onNavigate }: Props = $props();
 
   interface LinkedCustomer {
     id?: number;
@@ -234,9 +235,148 @@
 
   let activeFiles = $state<StoredFile[]>([]);
   let activeWormBlobs = $state<VoucherBlob[]>([]);
+  let activeGeneratedPDFs = $state<Record<string, VoucherBlob>>({});
+  let regeneratingDocType = $state<string>('');
   let activeCarrierInfo = $state<CarrierInfo | null>(null);
   let activeItems = $state<DocumentItem[]>([]);
   let activePackingCount = $state(0);
+
+  const SELF_PRODUCED_PDFS: { key: string; label: string }[] = [
+    { key: 'commercial_invoice', label: 'Commercial Invoice.pdf' },
+    { key: 'delivery_note', label: 'Delivery Note.pdf' },
+    { key: 'packing_list', label: 'Packing List.pdf' },
+    { key: 'consignment_manifest', label: 'Shipment Manifest.pdf' }
+  ];
+
+  const isShipmentFinalized = $derived.by(() => {
+    const st = activeConsignment ? displayState(activeConsignment).trim().toUpperCase() : '';
+    return st === 'D' || st === 'E' || st === 'V' || st === 'S' || st === 'C';
+  });
+
+  interface UnifiedDocRow {
+    key: string;
+    name: string;
+    href: string;
+    sourceLabel: string;
+    sourceTone: 'ok' | 'warn' | 'neutral' | 'carrier';
+    sizeText: string;
+    timeText: string;
+    tooltip: string;
+    regenerableDocType?: string;
+  }
+
+  const unifiedDocuments = $derived.by<UnifiedDocRow[]>(() => {
+    if (!activeConsignment) return [];
+    const cid = activeConsignment.id;
+    const rows: UnifiedDocRow[] = [];
+
+    // 1. Self-produced okuri PDFs (store-once for finalized shipments, dynamic for drafts)
+    for (const def of SELF_PRODUCED_PDFS) {
+      const stored = activeGeneratedPDFs[def.key];
+      if (stored) {
+        rows.push({
+          key: `gen-${def.key}`,
+          name: def.label,
+          href: `/api/consignments/${cid}/pdf/${def.key}`,
+          sourceLabel: 'okuri · Stored',
+          sourceTone: 'ok',
+          sizeText: formatBytes(stored.size_bytes),
+          timeText: formatDateTime(stored.created_at),
+          tooltip: `Stored PDF · ${stored.file_name} · sha256:${stored.sha256}`,
+          regenerableDocType: def.key
+        });
+      } else {
+        rows.push({
+          key: `gen-${def.key}`,
+          name: def.label,
+          href: `/api/consignments/${cid}/pdf/${def.key}`,
+          sourceLabel: isShipmentFinalized ? 'okuri · Generate' : 'okuri · Dynamic',
+          sourceTone: isShipmentFinalized ? 'neutral' : 'warn',
+          sizeText: '—',
+          timeText: isShipmentFinalized ? 'on first open' : 'live preview',
+          tooltip: isShipmentFinalized
+            ? 'Not generated yet — opening will render once and store permanently'
+            : 'Draft shipment — rendered dynamically on the fly until dispatched',
+          regenerableDocType: def.key
+        });
+      }
+    }
+
+    // 2. Legacy archive files (dFile from tEx)
+    for (const f of activeFiles) {
+      rows.push({
+        key: `file-${f.id}`,
+        name: f.file_name,
+        href: `/api/files/${f.id}`,
+        sourceLabel: f.category ? `Legacy · ${f.category}` : 'Legacy Archive',
+        sourceTone: 'neutral',
+        sizeText: formatBytes(f.size_bytes),
+        timeText: f.created_at ? formatDateTime(f.created_at) : '—',
+        tooltip: `Legacy archived attachment (${f.category || 'dFile'}) · ${f.file_name}`
+      });
+    }
+
+    // 3. Carrier documents (shipping labels, export customs declarations, handover manifests)
+    for (const b of activeWormBlobs) {
+      const display = b.display_name || b.file_name;
+      rows.push({
+        key: `blob-${b.id}`,
+        name: stripDateTimePrefix(display),
+        href: `/api/archive/blobs/${b.id}/download`,
+        sourceLabel: b.carrier ? `${b.carrier} Archive` : 'Carrier Archive',
+        sourceTone: 'carrier',
+        sizeText: formatBytes(b.size_bytes),
+        timeText: b.event_time ? formatDateTime(b.event_time) : '—',
+        tooltip: `${display} · sha256:${b.sha256} · Original: ${b.file_name}`
+      });
+    }
+
+    return rows;
+  });
+
+  function docSourceStyle(tone: UnifiedDocRow['sourceTone']): string {
+    switch (tone) {
+      case 'ok':
+        return 'background: var(--status-ok-bg); color: var(--status-ok-fg);';
+      case 'warn':
+        return 'background: var(--status-warn-bg); color: var(--status-warn-fg);';
+      case 'carrier':
+        return 'background: var(--bg-hover); color: var(--accent);';
+      default:
+        return 'background: var(--bg-hover); color: var(--text-muted);';
+    }
+  }
+
+  async function regeneratePDF(docType: string): Promise<void> {
+    if (!activeConsignment || !isAdmin || regeneratingDocType) return;
+    regeneratingDocType = docType;
+    error = '';
+    try {
+      const stored = await apiRequest<VoucherBlob>(
+        `/api/consignments/${activeConsignment.id}/pdf/${docType}/regenerate`,
+        { method: 'POST' }
+      );
+      activeGeneratedPDFs = { ...activeGeneratedPDFs, [docType]: stored };
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'PDF regeneration failed';
+    } finally {
+      regeneratingDocType = '';
+    }
+  }
+
+  async function refreshGeneratedPDFs(): Promise<void> {
+    if (!activeConsignment) return;
+    try {
+      const resp = await apiRequest<{ generated_pdfs?: Record<string, VoucherBlob> }>(
+        `/api/consignments/${activeConsignment.id}/documents`
+      );
+      if (resp?.generated_pdfs) {
+        activeGeneratedPDFs = resp.generated_pdfs;
+      }
+    } catch {
+      // Ignore refresh error.
+    }
+  }
 
   let showCarrierTrail = $state(false);
   let loadingCarrierTrail = $state(false);
@@ -658,6 +798,8 @@
     activeDocs = [];
     activeFiles = [];
     activeWormBlobs = [];
+    activeGeneratedPDFs = {};
+    regeneratingDocType = '';
     activeItems = [];
     activePackingCount = 0;
     showCarrierTrail = false;
@@ -671,6 +813,7 @@
         apiRequest<{
           customer?: LinkedCustomer | null;
           carrier_info?: CarrierInfo | null;
+          generated_pdfs?: Record<string, VoucherBlob> | null;
           documents: ConsignmentDocument[];
           files?: StoredFile[];
           items: DocumentItem[];
@@ -681,6 +824,7 @@
       activeConsignment = detail.consignment ?? c;
       activeCustomer = docsResp.customer ?? null;
       activeCarrierInfo = docsResp.carrier_info ?? null;
+      activeGeneratedPDFs = docsResp.generated_pdfs ?? {};
       activeLogs = detail.logs ?? [];
       activeDocs = docsResp.documents ?? [];
       activeFiles = docsResp.files ?? [];
@@ -1176,43 +1320,20 @@
         </div>
       {/if}
 
-      <div class="flex flex-wrap gap-2">
-        <a href={`/api/consignments/${activeConsignment.id}/pdf/delivery_note`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Delivery Note PDF</a>
-        <a href={`/api/consignments/${activeConsignment.id}/pdf/packing_list`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Packing List PDF</a>
-        <a href={`/api/consignments/${activeConsignment.id}/pdf/commercial_invoice`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Commercial Invoice PDF</a>
-        <a href={`/api/consignments/${activeConsignment.id}/pdf/consignment_manifest`} target="_blank" rel="noreferrer" class="rounded border px-2.5 py-1 font-semibold" style="border-color: var(--border-color); background: var(--bg-card);">Manifest PDF</a>
-      </div>
-
-      <div>
-        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
-          Referenced Documents ({activeDocs.length})
-        </h3>
-        {#if activeDocs.length === 0}
-          <p style="color: var(--text-muted);">No linked documents found.</p>
-        {:else}
-          <ul class="space-y-2">
+      {#if activeDocs.length > 0}
+        <div>
+          <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
+            Commercial Reference ({activeDocs.length})
+          </h3>
+          <ul class="space-y-1.5">
             {#each activeDocs as doc}
               <li class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="min-w-0">
-                    <div class="flex items-center gap-1.5 font-semibold">
-                      <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
-                      <span>{docTypeLabel(doc.document_type)}</span>
-                      <span class="font-mono">#{doc.doc_number || doc.id}</span>
-                    </div>
-                  </div>
-                  <a
-                    href={docPdfPath(activeConsignment.id, doc.document_type)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
-                    style="border-color: var(--border-color); background: var(--bg-main);"
-                  >
-                    PDF
-                    <ExternalLink class="h-2.5 w-2.5 opacity-60" />
-                  </a>
+                <div class="flex items-center gap-1.5 font-semibold">
+                  <FileText class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
+                  <span>{docTypeLabel(doc.document_type)}</span>
+                  <span class="font-mono">#{doc.doc_number || doc.id}</span>
                 </div>
-                <div class="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]" style="color: var(--text-muted);">
+                <div class="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]" style="color: var(--text-muted);">
                   {#if doc.doc_date}
                     <div>Date: <strong style="color: var(--text-main);">{doc.doc_date}</strong></div>
                   {/if}
@@ -1239,7 +1360,7 @@
                   {/if}
                   {#if doc.customer_order_nr}
                     <div>
-                      Customer PO:
+                      Purchase Order:
                       <a
                         href={`/customer-orders/${encodeURIComponent(doc.customer_order_nr)}`}
                         onclick={(e) => {
@@ -1277,103 +1398,94 @@
               </li>
             {/each}
           </ul>
-        {/if}
-      </div>
-
-      {#if activeFiles.length > 0}
-        <div>
-          <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">
-            Archived Files ({activeFiles.length})
-          </h3>
-          <ul class="space-y-1.5">
-            {#each activeFiles as f}
-              <li class="flex items-center justify-between gap-2 rounded-md border p-2" style="border-color: var(--border-color); background: var(--bg-card);">
-                <div class="min-w-0">
-                  <div class="flex items-center gap-1.5 truncate font-semibold">
-                    <Paperclip class="h-3.5 w-3.5 shrink-0" style="color: var(--accent);" />
-                    <span class="truncate" title={f.file_name}>{f.file_name}</span>
-                  </div>
-                  <div class="mt-0.5 text-[11px]" style="color: var(--text-muted);">
-                    {[f.category, formatBytes(f.size_bytes), f.created_at].filter(Boolean).join(' · ')}
-                  </div>
-                </div>
-                <a
-                  href={`/api/files/${f.id}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="inline-flex shrink-0 items-center gap-1 rounded border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:opacity-85"
-                  style="border-color: var(--border-color); background: var(--bg-main);"
-                >
-                  Open
-                  <ExternalLink class="h-2.5 w-2.5 opacity-60" />
-                </a>
-              </li>
-            {/each}
-          </ul>
         </div>
       {/if}
 
-      {#if activeWormBlobs.length > 0}
-        <div>
-          <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
-            Carrier Documents ({activeWormBlobs.length})
-          </h3>
-          <div
-            class="overflow-x-auto rounded-lg border"
-            style="border-color: var(--border-color); background: var(--bg-card);"
-          >
-            <table class="w-full border-collapse text-[11px]">
-              <tbody class="divide-y" style="border-color: var(--border-color);">
-                {#each activeWormBlobs as b}
-                  <tr
-                    class="transition-colors hover:opacity-85"
-                    style="border-color: var(--border-color);"
-                    title={`${b.display_name || b.file_name} · sha256:${b.sha256} · Original: ${b.file_name}`}
+      <div>
+        <h3 class="mb-1.5 text-xs font-bold uppercase" style="color: var(--text-muted);">
+          Documents ({unifiedDocuments.length})
+        </h3>
+        <div
+          class="overflow-x-auto rounded-lg border"
+          style="border-color: var(--border-color); background: var(--bg-card);"
+        >
+          <table class="w-full border-collapse text-[11px]">
+            <tbody class="divide-y" style="border-color: var(--border-color);">
+              {#each unifiedDocuments as docRow (docRow.key)}
+                <tr
+                  class="transition-colors hover:opacity-90"
+                  style="border-color: var(--border-color);"
+                  title={docRow.tooltip}
+                >
+                  <td class="w-full max-w-0 py-1.5 pl-2.5 pr-2">
+                    <a
+                      href={docRow.href}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onclick={() => {
+                        if (docRow.regenerableDocType && !activeGeneratedPDFs[docRow.regenerableDocType] && isShipmentFinalized) {
+                          setTimeout(() => void refreshGeneratedPDFs(), 900);
+                        }
+                      }}
+                      class="flex min-w-0 items-center gap-2 font-medium"
+                      style="color: inherit; text-decoration: none;"
+                    >
+                      <FileTypeIcon filename={docRow.name} size={18} />
+                      <span class="truncate">{docRow.name}</span>
+                    </a>
+                  </td>
+                  <td class="whitespace-nowrap px-1.5 py-1.5">
+                    <span
+                      class="inline-block rounded px-1.5 py-0.5 text-[9.5px] font-semibold"
+                      style={docSourceStyle(docRow.sourceTone)}
+                    >
+                      {docRow.sourceLabel}
+                    </span>
+                  </td>
+                  <td
+                    class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
+                    style="color: var(--text-muted);"
                   >
-                    <td class="w-full max-w-0 py-1.5 pl-2.5 pr-2">
+                    {docRow.sizeText}
+                  </td>
+                  <td
+                    class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
+                    style="color: var(--text-muted);"
+                  >
+                    {docRow.timeText}
+                  </td>
+                  <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
+                    <span class="inline-flex items-center gap-1.5">
+                      {#if isAdmin && docRow.regenerableDocType}
+                        <button
+                          type="button"
+                          disabled={regeneratingDocType !== ''}
+                          onclick={() => docRow.regenerableDocType && void regeneratePDF(docRow.regenerableDocType)}
+                          title="Admin: regenerate and store a fresh PDF with current template styling"
+                          aria-label={`Regenerate ${docRow.name}`}
+                          class="rounded p-0.5 opacity-70 transition-opacity hover:opacity-100 disabled:opacity-40"
+                          style="color: var(--accent);"
+                        >
+                          <RefreshCw class="h-3 w-3 {regeneratingDocType === docRow.regenerableDocType ? 'animate-spin' : ''}" />
+                        </button>
+                      {/if}
                       <a
-                        href={`/api/archive/blobs/${b.id}/download`}
+                        href={docRow.href}
                         target="_blank"
                         rel="noopener noreferrer"
-                        class="flex min-w-0 items-center gap-2 font-medium"
-                        style="color: inherit; text-decoration: none;"
-                      >
-                        <FileTypeIcon filename={b.display_name || b.file_name} size={18} />
-                        <span class="truncate">
-                          {stripDateTimePrefix(b.display_name || b.file_name)}
-                        </span>
-                      </a>
-                    </td>
-                    <td
-                      class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
-                      style="color: var(--text-muted);"
-                    >
-                      {formatBytes(b.size_bytes)}
-                    </td>
-                    <td
-                      class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums"
-                      style="color: var(--text-muted);"
-                    >
-                      {b.event_time ? formatDateTime(b.event_time) : '—'}
-                    </td>
-                    <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
-                      <a
-                        href={`/api/archive/blobs/${b.id}/download`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={`Open ${b.display_name || b.file_name}`}
+                        aria-label={`Open ${docRow.name}`}
                         style="color: var(--text-muted);"
                       >
                         <ExternalLink class="inline h-3 w-3 opacity-65" />
                       </a>
-                    </td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-          </div>
+                    </span>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         </div>
-      {/if}
+      </div>
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Document Line Items ({activeItems.length})</h3>

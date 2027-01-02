@@ -174,8 +174,8 @@ func (s *Store) ListVoucherBlobs(ctx context.Context, entityType, entityID strin
 	return s.scanVoucherBlobs(ctx, q, args...)
 }
 
-// ListConsignmentVoucherBlobs finds all immutable WORM blobs associated with a consignment
-// via direct consignment links, packing_labels tracking numbers, or archived_shipments links.
+// ListConsignmentVoucherBlobs finds all carrier and closing WORM blobs associated with a consignment
+// (excluding self-produced generated_* PDFs, which are returned via [Store.ListGeneratedConsignmentPDFs]).
 func (s *Store) ListConsignmentVoucherBlobs(ctx context.Context, consignmentID int64) ([]VoucherBlob, error) {
 	if consignmentID <= 0 {
 		return []VoucherBlob{}, nil
@@ -184,7 +184,7 @@ func (s *Store) ListConsignmentVoucherBlobs(ctx context.Context, consignmentID i
 		SELECT DISTINCT vb.id, vb.sha256, vb.entity_type, vb.entity_id, vb.doc_type,
 		       vb.file_name, vb.rel_path, vb.size_bytes, vb.created_at
 		FROM voucher_blobs vb
-		WHERE (vb.entity_type = 'consignment' AND vb.entity_id = ?1)
+		WHERE (vb.entity_type = 'consignment' AND vb.entity_id = ?1 AND vb.doc_type NOT LIKE 'generated_%')
 		   OR (vb.entity_type = 'tracking' AND LOWER(vb.entity_id) IN (
 				SELECT LOWER(pl.tracking_number)
 				FROM packing_labels pl
@@ -210,6 +210,51 @@ func (s *Store) ListConsignmentVoucherBlobs(ctx context.Context, consignmentID i
 		ORDER BY vb.entity_type DESC, vb.id DESC
 		LIMIT 100`
 	return s.scanVoucherBlobs(ctx, q, strconv.FormatInt(consignmentID, 10), consignmentID)
+}
+
+// GetLatestVoucherBlob returns the newest immutable voucher_blobs row matching (entityType, entityID, docType).
+func (s *Store) GetLatestVoucherBlob(ctx context.Context, entityType, entityID, docType string) (VoucherBlob, bool, error) {
+	var b VoucherBlob
+	err := s.h.Reader().QueryRowContext(ctx, `
+		SELECT id, sha256, entity_type, entity_id, doc_type, file_name, rel_path, size_bytes, created_at
+		FROM voucher_blobs
+		WHERE entity_type = ?1 AND LOWER(entity_id) = LOWER(?2) AND doc_type = ?3
+		ORDER BY id DESC LIMIT 1`,
+		strings.TrimSpace(entityType), strings.TrimSpace(entityID), strings.TrimSpace(docType),
+	).Scan(&b.ID, &b.SHA256, &b.EntityType, &b.EntityID, &b.DocType, &b.FileName, &b.RelPath, &b.SizeBytes, &b.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return VoucherBlob{}, false, nil
+	}
+	if err != nil {
+		return VoucherBlob{}, false, fmt.Errorf("get latest voucher blob: %w", err)
+	}
+	return b, true, nil
+}
+
+// ListGeneratedConsignmentPDFs returns the latest stored self-produced PDF blob per docType
+// (keyed by "delivery_note", "packing_list", "commercial_invoice", "consignment_manifest").
+func (s *Store) ListGeneratedConsignmentPDFs(ctx context.Context, consignmentID int64) (map[string]VoucherBlob, error) {
+	out := make(map[string]VoucherBlob)
+	if consignmentID <= 0 {
+		return out, nil
+	}
+	blobs, err := s.scanVoucherBlobs(ctx, `
+		SELECT id, sha256, entity_type, entity_id, doc_type, file_name, rel_path, size_bytes, created_at
+		FROM voucher_blobs
+		WHERE entity_type = 'consignment' AND entity_id = ?1 AND doc_type LIKE 'generated_%'
+		ORDER BY id DESC`,
+		strconv.FormatInt(consignmentID, 10),
+	)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range blobs {
+		key := strings.TrimPrefix(b.DocType, "generated_")
+		if _, exists := out[key]; !exists {
+			out[key] = b
+		}
+	}
+	return out, nil
 }
 
 func (s *Store) scanVoucherBlobs(ctx context.Context, query string, args ...any) ([]VoucherBlob, error) {

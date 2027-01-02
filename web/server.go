@@ -298,6 +298,9 @@ func isMetadataSyncPath(path string) bool {
 	if strings.HasPrefix(path, "/api/tracking-ids/") && strings.HasSuffix(path, "/sync") {
 		return true
 	}
+	if strings.HasPrefix(path, "/api/consignments/") && strings.HasSuffix(path, "/regenerate") {
+		return true
+	}
 	if path == "/api/agents/sync-directory" ||
 		path == "/api/customers/merge" ||
 		path == "/api/customers/auto-merge" ||

@@ -171,6 +171,7 @@
         <DashboardView />
       {:else if activeTab === 'consignments'}
         <ConsignmentsView
+          isAdmin={identity.role === 'admin'}
           selectedId={routeObjectId}
           onSelectId={(id) => navigate('consignments', id)}
           onNavigate={navigate}
