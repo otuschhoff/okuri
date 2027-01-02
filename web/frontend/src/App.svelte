@@ -220,7 +220,7 @@
           onNavigate={navigate}
         />
       {:else if activeTab === 'carrier'}
-        <CarrierBridgeView />
+        <CarrierBridgeView onNavigate={navigate} />
       {:else if activeTab === 'masterdata'}
         <MasterDataView
           selectedId={routeObjectId}
@@ -238,7 +238,7 @@
       {:else if activeTab === 'migration'}
         <MigrationView />
       {:else if activeTab === 'audit'}
-        <AuditView />
+        <AuditView onNavigate={navigate} />
       {:else if activeTab === 'settings'}
         <SettingsView
           {identity}

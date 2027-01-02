@@ -505,6 +505,14 @@
           : '—',
       String(c.record_count)
     ]),
+    cellLinks: customers.map((c) => [
+      c.name ? `/customers/${encodeURIComponent(c.id ? String(c.id) : c.name)}` : '',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ]),
     stats: { totalRows: customers.length }
   });
 
@@ -605,6 +613,7 @@
       const c = customers[rowIdx];
       if (c) void selectCustomer(c);
     }}
+    {onNavigate}
   />
 </div>
 

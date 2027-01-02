@@ -175,7 +175,7 @@
       formatDateTime(o.last_order_date)
     ]),
     cellLinks: orders.map((o) => [
-      '',
+      o.order_number ? `/purchase-orders/${encodeURIComponent(o.order_number)}` : '',
       o.customer_name
         ? `/customers/${encodeURIComponent(o.customer_id ? String(o.customer_id) : o.customer_name)}`
         : '',
@@ -226,7 +226,10 @@
     }}
     onCellLinkClick={(_href, rowIdx, colKey) => {
       const o = orders[rowIdx];
-      if (o && colKey === 'customer' && o.customer_name) {
+      if (!o) return;
+      if (colKey === 'order_number' && o.order_number) {
+        void selectOrder(o);
+      } else if (colKey === 'customer' && o.customer_name) {
         onNavigate?.('customers', o.customer_id ? String(o.customer_id) : o.customer_name);
       }
     }}

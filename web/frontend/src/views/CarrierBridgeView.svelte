@@ -2,7 +2,14 @@
   import { onMount } from 'svelte';
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import type { GUITablePayload, GUITone } from '../lib/tblx';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
+
+  interface Props {
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
+  }
+
+  let { onNavigate }: Props = $props();
 
   let carrier = $state('DHL');
   let consignmentId = $state('1');
@@ -29,6 +36,13 @@
     ],
     rows: events.map((ev) => [ev.job_id, ev.carrier, ev.command, ev.tracking_number ?? '—', ev.status]),
     cellTones: events.map((ev) => ['', '', '', '', statusTone(ev.status)]),
+    cellLinks: events.map((ev) => [
+      '',
+      '',
+      '',
+      ev.tracking_number ? `/tracking-ids/${encodeURIComponent(ev.tracking_number)}` : '',
+      ''
+    ]),
     stats: { totalRows: events.length }
   });
 
@@ -111,5 +125,5 @@
     </div>
   {/if}
 
-  <TblxTable payload={eventsTable} emptyMessage="No carrier events recorded." />
+  <TblxTable payload={eventsTable} emptyMessage="No carrier events recorded." {onNavigate} />
 </div>

@@ -3,8 +3,15 @@
   import { apiRequest } from '../lib/api';
   import { formatDateTime } from '../lib/labels';
   import type { GUITablePayload } from '../lib/tblx';
+  import type { NavTab } from '../lib/components/Sidebar.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
+
+  interface Props {
+    onNavigate?: (tab: NavTab, objectId?: string) => void;
+  }
+
+  let { onNavigate }: Props = $props();
 
   interface AuditChainReport {
     valid: boolean;
@@ -104,6 +111,39 @@
     }
   }
 
+  function auditResourceHref(resource: string, resourceID: string): string {
+    const id = (resourceID ?? '').trim();
+    if (!id) return '';
+    const r = (resource ?? '').trim().toLowerCase();
+    if (r === 'consignment' || r === 'dconsignment' || r === 'shipment') {
+      return `/shipments/${encodeURIComponent(id)}`;
+    }
+    if (r === 'customer' || r === 'recipient' || r === 'baddress') {
+      return `/customers/${encodeURIComponent(id)}`;
+    }
+    if (r === 'tracking' || r === 'tracking_id') {
+      return `/tracking-ids/${encodeURIComponent(id)}`;
+    }
+    if (r === 'agent') {
+      return `/agents/${encodeURIComponent(id)}`;
+    }
+    if (r === 'forwarder' || r === 'bforwarder') {
+      return `/routing/${encodeURIComponent(id)}`;
+    }
+    if (r === 'packing' || r === 'dpacking') {
+      return `/packing/${encodeURIComponent(id)}`;
+    }
+    return '';
+  }
+
+  function auditActorHref(actor: string): string {
+    const a = (actor ?? '').trim();
+    if (!a || a === '—') return '';
+    const lower = a.toLowerCase();
+    if (lower === 'system' || lower === 'anonymous' || lower === 'scheduler') return '';
+    return `/agents/${encodeURIComponent(a)}`;
+  }
+
   const ledgerTable = $derived<GUITablePayload>({
     version: 1,
     title: 'GoBD Hash-Chained Audit Ledger (Append-Only)',
@@ -126,6 +166,16 @@
       e.outcome,
       e.detail || '—',
       e.entry_hash.slice(0, 12)
+    ]),
+    cellLinks: ledgerEvents.map((e) => [
+      '',
+      '',
+      auditActorHref(e.actor),
+      '',
+      auditResourceHref(e.resource, e.resource_id),
+      '',
+      '',
+      ''
     ]),
     stats: { totalRows: ledgerEvents.length }
   });
@@ -248,7 +298,7 @@
   </div>
 
   {#if ledgerEvents.length > 0}
-    <TblxTable payload={ledgerTable} emptyMessage="No audit ledger events recorded yet." />
+    <TblxTable payload={ledgerTable} emptyMessage="No audit ledger events recorded yet." {onNavigate} />
   {/if}
 
   {#if jobsTable}

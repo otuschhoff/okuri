@@ -127,12 +127,16 @@
     cellLinks: units.map((u: HandlingUnitRow) => [
       `/shipments/${u.consignment_id}`,
       '',
-      '',
+      u.owner_guid ? `/packing/${encodeURIComponent(u.owner_guid)}` : '',
       '',
       '',
       '',
       u.tracking_number ? `/tracking-ids/${encodeURIComponent(u.tracking_number)}` : '',
-      u.recipient_id ? `/customers/${u.recipient_id}` : ''
+      u.recipient_id
+        ? `/customers/${u.recipient_id}`
+        : u.recipient_name
+          ? `/customers/${encodeURIComponent(u.recipient_name)}`
+          : ''
     ]),
     stats: { totalRows: totalUnits }
   }));
@@ -372,10 +376,17 @@
         }}
         onCellLinkClick={(_href, rowIdx, colKey) => {
           const hit = units[rowIdx];
-          if (!hit || !onNavigate) return;
+          if (!hit) return;
+          if (colKey === 'package') {
+            void inspectOwner(hit.owner_guid, hit);
+            return;
+          }
+          if (!onNavigate) return;
           if (colKey === 'shipment') onNavigate('consignments', String(hit.consignment_id));
           else if (colKey === 'tracking' && hit.tracking_number) onNavigate('tracking-ids', hit.tracking_number);
-          else if (colKey === 'recipient' && hit.recipient_id) onNavigate('customers', String(hit.recipient_id));
+          else if (colKey === 'recipient' && (hit.recipient_id || hit.recipient_name)) {
+            onNavigate('customers', hit.recipient_id ? String(hit.recipient_id) : hit.recipient_name);
+          }
         }}
       />
       <div class="flex items-center justify-between text-xs" style="color: var(--text-muted);">

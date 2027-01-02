@@ -182,6 +182,15 @@
         String(p.consignment_count)
       ];
     }),
+    cellLinks: products.map((p) => [
+      p.part_code ? `/products/${encodeURIComponent(p.part_code)}` : '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ]),
     stats: { totalRows: products.length }
   });
 
@@ -257,6 +266,7 @@
       const p = products[rowIdx];
       if (p) void selectProduct(p);
     }}
+    {onNavigate}
   />
 </div>
 

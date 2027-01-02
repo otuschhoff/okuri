@@ -1146,7 +1146,20 @@
                 {#if col.key === 'state'}
                   <StatusBadge label={formatState(displayState(c))} tone={stateTone(displayState(c))} />
                 {:else if col.key === 'number'}
-                  <span class="font-semibold">{c.consignment_number}</span>
+                  <a
+                    href={`/shipments/${c.id}`}
+                    onclick={(e) => {
+                      e.stopPropagation();
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        e.preventDefault();
+                        void inspect(c);
+                      }
+                    }}
+                    class="select-text font-semibold underline-offset-2 hover:underline"
+                    style="color: var(--accent);"
+                  >
+                    {c.consignment_number}
+                  </a>
                 {:else if col.key === 'recipient' && c.recipient_name}
                   <a
                     href={`/customers/${encodeURIComponent(c.recipient_id ? String(c.recipient_id) : c.recipient_name)}`}

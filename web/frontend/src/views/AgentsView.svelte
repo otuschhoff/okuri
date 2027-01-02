@@ -328,6 +328,16 @@
       String(a.consignment_count),
       formatDateTime(a.last_action_at)
     ]),
+    cellLinks: agents.map((a) => [
+      a.username ? `/agents/${encodeURIComponent(a.username)}` : '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ]),
     stats: { totalRows: agents.length }
   });
 
@@ -386,6 +396,7 @@
       const a = agents[rowIdx];
       if (a) void selectAgent(a);
     }}
+    {onNavigate}
   />
 </div>
 

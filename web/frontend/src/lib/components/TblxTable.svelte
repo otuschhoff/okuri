@@ -4,6 +4,8 @@
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
   import { formatTableCell } from '../labels';
   import { downloadCSV, downloadJSON } from '../export';
+  import { navigateByHref } from '../router';
+  import type { NavTab } from './Sidebar.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import PackageTypeIcon from './PackageTypeIcon.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
@@ -22,6 +24,7 @@
     onLoadMore?: () => void;
     onRowClick?: (rowIndex: number, row: string[]) => void;
     onCellLinkClick?: (href: string, rowIndex: number, colKey: string) => void;
+    onNavigate?: (tab: NavTab, objectId?: string, query?: string) => void;
   }
 
   let {
@@ -37,7 +40,8 @@
     loadingMore = false,
     onLoadMore,
     onRowClick,
-    onCellLinkClick
+    onCellLinkClick,
+    onNavigate
   }: Props = $props();
 
   const ROW_HEIGHT = 32;
@@ -475,16 +479,43 @@
                 {:else if item.col.kind === 'package'}
                   <span class="inline-flex items-center gap-2">
                     <PackageTypeIcon packageType={cellPackageType(rowIdx, item.origIdx)} size={18} />
-                    <span class="font-medium">{payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}</span>
+                    {#if cellLink(rowIdx, item.origIdx)}
+                      <a
+                        href={cellLink(rowIdx, item.origIdx)}
+                        onclick={(e) => {
+                          e.stopPropagation();
+                          if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                            const href = cellLink(rowIdx, item.origIdx);
+                            if (onCellLinkClick) {
+                              e.preventDefault();
+                              onCellLinkClick(href, rowIdx, item.col.key);
+                            } else if (navigateByHref(href, onNavigate)) {
+                              e.preventDefault();
+                            }
+                          }
+                        }}
+                        class="select-text font-medium underline-offset-2 hover:underline"
+                        style="color: var(--accent);"
+                      >
+                        {payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
+                      </a>
+                    {:else}
+                      <span class="font-medium">{payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}</span>
+                    {/if}
                   </span>
                 {:else if cellLink(rowIdx, item.origIdx)}
                   <a
                     href={cellLink(rowIdx, item.origIdx)}
                     onclick={(e) => {
                       e.stopPropagation();
-                      if (onCellLinkClick && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                        e.preventDefault();
-                        onCellLinkClick(cellLink(rowIdx, item.origIdx), rowIdx, item.col.key);
+                      if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+                        const href = cellLink(rowIdx, item.origIdx);
+                        if (onCellLinkClick) {
+                          e.preventDefault();
+                          onCellLinkClick(href, rowIdx, item.col.key);
+                        } else if (navigateByHref(href, onNavigate)) {
+                          e.preventDefault();
+                        }
                       }
                     }}
                     class="select-text font-semibold underline-offset-2 hover:underline"

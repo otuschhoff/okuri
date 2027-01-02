@@ -125,7 +125,7 @@
     title: t('carrierOrders.title'),
     columns: [
       { key: 'order_code', header: t('carrierOrders.col.order'), align: 'left', kind: 'text' },
-      { key: 'consignment', header: 'Consignment', align: 'right', kind: 'number' },
+      { key: 'consignment', header: 'Shipment', align: 'right', kind: 'number' },
       { key: 'customer', header: t('customers.col.company'), align: 'left', kind: 'text' },
       { key: 'destination', header: t('customers.col.country'), align: 'left', kind: 'text' },
       { key: 'tracking', header: t('trackingIds.col.tracking'), align: 'left', kind: 'text' },
@@ -140,6 +140,17 @@
       x.tracking_id || '—',
       x.agent || '—',
       formatDateTime(x.booked_at)
+    ]),
+    cellLinks: items.map((x) => [
+      x.order_code ? `/carrier-orders/${encodeURIComponent(x.order_code)}` : '',
+      x.consignment_id ? `/shipments/${x.consignment_id}` : '',
+      x.customer_name
+        ? `/customers/${encodeURIComponent(x.customer_id ? String(x.customer_id) : x.customer_name)}`
+        : '',
+      '',
+      x.tracking_id ? `/tracking-ids/${encodeURIComponent(x.tracking_id)}` : '',
+      x.agent ? `/agents/${encodeURIComponent(x.agent)}` : '',
+      ''
     ]),
     stats: { totalRows: items.length }
   });
@@ -184,6 +195,7 @@
         onSelectId?.(hit.order_code);
       }
     }}
+    {onNavigate}
   />
 </div>
 

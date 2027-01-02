@@ -79,3 +79,23 @@ export function syncBrowserURL(tab: NavTab, objectId?: string, query?: string, r
     window.history.pushState({ tab, objectId, query }, '', next);
   }
 }
+
+/**
+ * Parses an internal SPA href (e.g. `/shipments/3031`, `/customers/239`, `/routing/994`)
+ * and dispatches it to `onNavigate`. Returns true when handled as an internal route.
+ */
+export function navigateByHref(
+  href: string,
+  onNavigate?: (tab: NavTab, objectId?: string, query?: string) => void
+): boolean {
+  const trimmed = (href ?? '').trim();
+  if (!onNavigate || !trimmed.startsWith('/') || trimmed.startsWith('/api/') || trimmed.startsWith('//')) {
+    return false;
+  }
+  const qIdx = trimmed.indexOf('?');
+  const pathname = qIdx >= 0 ? trimmed.slice(0, qIdx) : trimmed;
+  const search = qIdx >= 0 ? trimmed.slice(qIdx) : '';
+  const parsed = parseRoute(pathname, search);
+  onNavigate(parsed.tab, parsed.objectId, parsed.query);
+  return true;
+}

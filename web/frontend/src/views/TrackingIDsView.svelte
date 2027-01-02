@@ -257,6 +257,18 @@
       formatCountry(x.destination_country),
       formatDateTime(x.logged_at)
     ]),
+    cellLinks: items.map((x) => [
+      x.tracking_id ? `/tracking-ids/${encodeURIComponent(x.tracking_id)}` : '',
+      '',
+      '',
+      '',
+      x.consignment_id ? `/shipments/${x.consignment_id}` : '',
+      x.customer_name
+        ? `/customers/${encodeURIComponent(x.customer_id ? String(x.customer_id) : x.customer_name)}`
+        : '',
+      '',
+      ''
+    ]),
     stats: { totalRows: items.length }
   });
 
@@ -300,6 +312,7 @@
         onSelectId?.(hit.tracking_id);
       }
     }}
+    {onNavigate}
   />
 </div>
 

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { formatRoute, parseRoute } from './router';
+import { describe, expect, it, vi } from 'vitest';
+import { formatRoute, navigateByHref, parseRoute } from './router';
 
 describe('SPA router', () => {
   it('parses root and tab paths', () => {
@@ -37,5 +37,18 @@ describe('SPA router', () => {
       tab: 'packing',
       objectId: '11111111-1111-1111-1111-111111111101'
     });
+  });
+
+  it('dispatches internal SPA links via navigateByHref and ignores external/API links', () => {
+    const spy = vi.fn();
+    expect(navigateByHref('/shipments/3031', spy)).toBe(true);
+    expect(spy).toHaveBeenLastCalledWith('consignments', '3031', undefined);
+
+    expect(navigateByHref('/masterdata/bPart?q=SC1721', spy)).toBe(true);
+    expect(spy).toHaveBeenLastCalledWith('masterdata', 'bPart', 'SC1721');
+
+    expect(navigateByHref('/api/consignments/3031/pdf/delivery_note', spy)).toBe(false);
+    expect(navigateByHref('https://example.com', spy)).toBe(false);
+    expect(navigateByHref('//evil.test', spy)).toBe(false);
   });
 });

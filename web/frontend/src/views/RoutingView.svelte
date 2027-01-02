@@ -146,6 +146,16 @@
       String(f.zone_count),
       String(f.shipment_count)
     ]),
+    cellLinks: forwarders.map((f) => [
+      f.code ? `/routing/${encodeURIComponent(f.code)}` : '',
+      f.code ? `/routing/${encodeURIComponent(f.code)}` : '',
+      '',
+      '',
+      '',
+      '',
+      '',
+      ''
+    ]),
     stats: { totalRows: forwarders.length }
   });
 
@@ -198,6 +208,7 @@
       const hit = forwarders[rowIdx];
       if (hit) void inspectForwarder(hit.code);
     }}
+    {onNavigate}
   />
 
   <details class="okuri-surface rounded-xl p-4 text-xs" open={anyStaticZones}>
