@@ -3,6 +3,8 @@
   import { FileText, ExternalLink, MapPin, Building2, RefreshCw, Plus, X } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { computeBarPct, parseCellMagnitude } from '../lib/bars';
+  import { computeDecimalColumnLayout } from '../lib/decimalAlign';
+  import DecimalNumber from '../lib/components/DecimalNumber.svelte';
   import { formatAuditAction, formatCompany, formatCountry, formatDate, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
@@ -253,6 +255,14 @@
   let activePacking = $state<PackingNode[]>([]);
   let activePackingCount = $state(0);
   const activePackingTotalKg = $derived(totalGrossWeightKg(activePacking));
+  const activeItemsQtyLayout = $derived(
+    computeDecimalColumnLayout(
+      activeItems.map(
+        (it) => `${formatNumber(it.quantity) || '—'}${formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}`
+      )
+    )
+  );
+
   const activeItemsMaxQty = $derived.by(() => {
     let maxQty = 0;
     let positiveCount = 0;
@@ -1895,7 +1905,10 @@
                       {#if activeItemsMaxQty > 0 && parseCellMagnitude(it.quantity) !== null}
                         <div class="ml-auto inline-flex min-w-[68px] flex-col items-end">
                           <span class="leading-tight">
-                            {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
+                            <DecimalNumber
+                              value={`${formatNumber(it.quantity) || '—'}${formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}`}
+                              layout={activeItemsQtyLayout}
+                            />
                           </span>
                           <div
                             class="mt-0.5 h-[2px] w-full overflow-hidden rounded-full"
@@ -1909,7 +1922,10 @@
                           </div>
                         </div>
                       {:else}
-                        {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
+                        <DecimalNumber
+                          value={`${formatNumber(it.quantity) || '—'}${formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}`}
+                          layout={activeItemsQtyLayout}
+                        />
                       {/if}
                     </td>
                   </tr>

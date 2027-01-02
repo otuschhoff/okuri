@@ -4,12 +4,14 @@
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
   import { formatTableCell } from '../labels';
   import { computeBarPct, isGraphableColumn, parseCellMagnitude } from '../bars';
+  import { computeDecimalColumnLayout, type DecimalColumnLayout } from '../decimalAlign';
   import { downloadCSV, downloadJSON } from '../export';
   import { navigateByHref } from '../router';
   import type { NavTab } from './Sidebar.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import PackageTypeIcon from './PackageTypeIcon.svelte';
   import CarrierBadge from './CarrierBadge.svelte';
+  import DecimalNumber from './DecimalNumber.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
   interface Props {
@@ -303,6 +305,23 @@
     return maxMap;
   });
 
+  const colDecimalByOrigIdx = $derived.by(() => {
+    const rows = payload.rows ?? [];
+    const map: Record<number, DecimalColumnLayout> = {};
+    for (const { col, origIdx } of visibleColumns) {
+      if (!isGraphableColumn(col.key, col.header, col.kind)) continue;
+      const formatted: string[] = [];
+      for (const rowIdx of visibleRowIndices) {
+        formatted.push(formatTableCell(rows[rowIdx]?.[origIdx] ?? '', col.kind, col.key, col.header));
+      }
+      const layout = computeDecimalColumnLayout(formatted);
+      if (layout.aligned) {
+        map[origIdx] = layout;
+      }
+    }
+    return map;
+  });
+
   function cellBarPct(rowIdx: number, origIdx: number): number | null {
     const maxVal = colMaxByOrigIdx[origIdx];
     if (!maxVal) return null;
@@ -468,7 +487,7 @@
               ondragstart={() => (dragKey = item.col.key)}
               ondragover={(e) => e.preventDefault()}
               ondrop={() => dropColumn(item.col.key)}
-              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase tracking-wider {alignClass(item.col.align, item.col.kind)}"
+              class="cursor-pointer select-none px-3 py-2 font-semibold uppercase tracking-wider {colDecimalByOrigIdx[item.origIdx]?.aligned ? 'text-right' : alignClass(item.col.align, item.col.kind)}"
               style="color: var(--text-muted);"
               onclick={() => toggleSort(item.col.key)}
               title="Click to sort; drag to reorder"
@@ -503,7 +522,7 @@
           >
             {#each visibleColumns as item}
               <td
-                class="px-3 py-1.5 whitespace-nowrap {alignClass(item.col.align, item.col.kind)} {item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono tabular-nums' : ''}"
+                class="px-3 py-1.5 whitespace-nowrap {colDecimalByOrigIdx[item.origIdx]?.aligned ? 'text-right font-mono tabular-nums' : `${alignClass(item.col.align, item.col.kind)} ${item.col.kind === 'number' || item.col.kind === 'percent' || item.col.kind === 'date' ? 'font-mono tabular-nums' : ''}`}"
                 style={cellTone(rowIdx, item.origIdx) === 'muted' ? 'color: var(--text-muted);' : ''}
               >
                 {#if item.col.kind === 'status' && cellTone(rowIdx, item.origIdx)}
@@ -562,9 +581,16 @@
                     {payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
                   </a>
                 {:else if cellBarPct(rowIdx, item.origIdx) !== null}
-                  <div class="{alignClass(item.col.align, item.col.kind) === 'text-right' ? 'ml-auto items-end' : 'items-start'} inline-flex min-w-[68px] flex-col">
+                  <div class="{colDecimalByOrigIdx[item.origIdx]?.aligned || alignClass(item.col.align, item.col.kind) === 'text-right' ? 'ml-auto items-end' : 'items-start'} inline-flex min-w-[68px] flex-col">
                     <span class="leading-tight">
-                      {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
+                      {#if colDecimalByOrigIdx[item.origIdx]?.aligned}
+                        <DecimalNumber
+                          value={formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
+                          layout={colDecimalByOrigIdx[item.origIdx]}
+                        />
+                      {:else}
+                        {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
+                      {/if}
                     </span>
                     <div
                       class="mt-0.5 h-[2px] w-full overflow-hidden rounded-full"
@@ -577,6 +603,11 @@
                       ></div>
                     </div>
                   </div>
+                {:else if colDecimalByOrigIdx[item.origIdx]?.aligned}
+                  <DecimalNumber
+                    value={formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
+                    layout={colDecimalByOrigIdx[item.origIdx]}
+                  />
                 {:else}
                   {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
                 {/if}

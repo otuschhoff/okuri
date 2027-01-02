@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Package } from '@lucide/svelte';
+  import { computeDecimalColumnLayout } from '../decimalAlign';
   import { formatNumber } from '../labels';
   import {
     buildPackingTree,
@@ -8,6 +9,7 @@
     type PackingNode,
     type PackingTreeNode
   } from '../packing';
+  import DecimalNumber from './DecimalNumber.svelte';
   import PackageTypeIcon from './PackageTypeIcon.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
@@ -19,6 +21,13 @@
   let { nodes, onNavigate }: Props = $props();
 
   const tree = $derived(buildPackingTree(nodes));
+  const itemQtyLayout = $derived(
+    computeDecimalColumnLayout(
+      nodes
+        .filter((n) => n.is_part)
+        .map((n) => `${formatNumber(n.quantity)} ${formatUnitLabel(n.quantity_unit)}`.trim())
+    )
+  );
 
   function containerTitle(n: PackingNode): string {
     const desc = (n.description ?? '').trim();
@@ -147,7 +156,10 @@
                   {item.description || ''}
                 </td>
                 <td class="whitespace-nowrap py-1 text-right font-mono font-semibold tabular-nums" style="color: var(--text-main);">
-                  {formatNumber(item.quantity)} {formatUnitLabel(item.quantity_unit)}
+                  <DecimalNumber
+                    value={`${formatNumber(item.quantity)} ${formatUnitLabel(item.quantity_unit)}`.trim()}
+                    layout={itemQtyLayout}
+                  />
                 </td>
               </tr>
             {/each}

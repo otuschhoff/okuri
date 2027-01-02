@@ -2,9 +2,11 @@
   import { AlertCircle, ChevronDown, ChevronRight, CircleHelp, Filter, Scale, Send, ShieldCheck, Sparkles } from '@lucide/svelte';
   import { apiRequest } from '../api';
   import { classifyCostRatio, computeBarPct, costToneColors } from '../bars';
+  import { computeDecimalColumnLayout } from '../decimalAlign';
   import { formatMoney, formatNumber } from '../labels';
   import { appendVisibilityParam } from '../visibility.svelte';
   import CarrierBadge from './CarrierBadge.svelte';
+  import DecimalNumber from './DecimalNumber.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
   interface RateQuote {
@@ -104,6 +106,17 @@
   const pricedQuotes = $derived((rates?.quotes ?? []).filter((q) => typeof q.estimated_cost === 'number' && Number.isFinite(q.estimated_cost)));
   const historicalQuotes = $derived((rates?.quotes ?? []).filter((q) => typeof q.estimated_cost !== 'number' || !Number.isFinite(q.estimated_cost)));
   const hasHiddenHistorical = $derived((rates?.hidden_quotes ?? []).some((h) => h.estimated_cost === undefined && !!h.historical_count));
+
+  const pricedCostLayout = $derived(
+    computeDecimalColumnLayout(pricedQuotes.map((q) => formatMoney(q.estimated_cost!, q.currency || 'EUR')))
+  );
+  const hiddenCostLayout = $derived(
+    computeDecimalColumnLayout(
+      (rates?.hidden_quotes ?? [])
+        .filter((h) => typeof h.estimated_cost === 'number' && Number.isFinite(h.estimated_cost))
+        .map((h) => formatMoney(h.estimated_cost!, h.currency || 'EUR'))
+    )
+  );
 
   const quoteCostStats = $derived.by(() => {
     const qs = pricedQuotes;
@@ -558,7 +571,7 @@
                               ? `${(q.estimated_cost! / quoteCostStats.minCost).toFixed(1)}× cheapest option (${formatMoney(quoteCostStats.minCost, q.currency || 'EUR')})`
                               : 'Cheapest eligible option'}
                           >
-                            {formatMoney(q.estimated_cost!, q.currency || 'EUR')}
+                            <DecimalNumber value={formatMoney(q.estimated_cost!, q.currency || 'EUR')} layout={pricedCostLayout} />
                           </div>
                           {#if quoteCostStats.maxCost > 0}
                             <div
@@ -754,7 +767,7 @@
                                 class="leading-tight"
                                 style={`color: ${quoteCostStats.minCost > 0 ? costToneColors(classifyCostRatio(h.estimated_cost, quoteCostStats.minCost)).text : 'var(--text-muted)'};`}
                               >
-                                {formatMoney(h.estimated_cost, h.currency || 'EUR')}
+                                <DecimalNumber value={formatMoney(h.estimated_cost, h.currency || 'EUR')} layout={hiddenCostLayout} />
                               </div>
                               {#if quoteCostStats.maxHiddenCost > 0}
                                 <div
