@@ -1,6 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { apiRequest, setCSRFToken, type Identity } from './lib/api';
+  import { AlertTriangle, CheckCircle2, RefreshCw, X } from '@lucide/svelte';
+  import {
+    apiRequest,
+    attemptAutoRelogin,
+    configureAuthRecovery,
+    setAuthSessionActive,
+    setCSRFToken,
+    type AuthRecoveryFailure,
+    type Identity
+  } from './lib/api';
   import {
     applyTheme,
     loadThemePreference,
@@ -43,6 +52,51 @@
   let paletteOpen = $state(false);
   let readOnly = $state(false);
   let themePref = $state<ThemePreference>(loadThemePreference());
+  let authWarning = $state<AuthRecoveryFailure | null>(null);
+  let retryingSSO = $state(false);
+  let sessionRestoredMsg = $state('');
+  let loginErrorMessage = $state('');
+  let restoredTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const oidcReloginHref = $derived.by(() => {
+    if (typeof window === 'undefined') return '/auth/login';
+    const path = `${window.location.pathname || '/'}${window.location.search || ''}`;
+    if (!path || path === '/' || path.startsWith('/auth/')) {
+      return '/auth/login';
+    }
+    return `/auth/login?next=${encodeURIComponent(path)}`;
+  });
+
+  function showRestoredNotice(msg: string): void {
+    sessionRestoredMsg = msg;
+    if (restoredTimer) clearTimeout(restoredTimer);
+    restoredTimer = setTimeout(() => {
+      sessionRestoredMsg = '';
+    }, 5000);
+  }
+
+  async function retrySSORecovery(): Promise<void> {
+    if (retryingSSO) return;
+    retryingSSO = true;
+    try {
+      const recovered = await attemptAutoRelogin();
+      if (recovered) {
+        authWarning = null;
+        identity = recovered;
+        showRestoredNotice(`Session restored as ${recovered.display_name || recovered.username}.`);
+      }
+    } finally {
+      retryingSSO = false;
+    }
+  }
+
+  function openLoginScreen(): void {
+    loginErrorMessage = authWarning?.reason ?? '';
+    authWarning = null;
+    setAuthSessionActive(false);
+    setCSRFToken('');
+    identity = null;
+  }
 
   function navigate(tab: NavTab, objectId?: string, query?: string, replace = false): void {
     activeTab = tab;
@@ -59,9 +113,12 @@
   async function loadMe(): Promise<void> {
     checkingAuth = true;
     try {
-      const me = await apiRequest<Identity>('/api/me');
+      const me = await apiRequest<Identity>('/api/me', { skipAuthRecovery: true });
       identity = me;
+      authWarning = null;
+      loginErrorMessage = '';
       setCSRFToken(me.csrf_token);
+      setAuthSessionActive(true, me.provider);
       try {
         const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
         readOnly = Boolean(settings.read_only);
@@ -72,6 +129,7 @@
     } catch {
       identity = null;
       setCSRFToken('');
+      setAuthSessionActive(false);
     } finally {
       checkingAuth = false;
     }
@@ -85,7 +143,10 @@
       routeQuery = parsed.query;
     }
     identity = me;
+    authWarning = null;
+    loginErrorMessage = '';
     setCSRFToken(me.csrf_token);
+    setAuthSessionActive(true, me.provider);
     try {
       const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
       readOnly = Boolean(settings.read_only);
@@ -96,8 +157,11 @@
   }
 
   async function logout(): Promise<void> {
+    setAuthSessionActive(false);
+    authWarning = null;
+    loginErrorMessage = '';
     try {
-      await apiRequest('/auth/logout', { method: 'POST' });
+      await apiRequest('/auth/logout', { method: 'POST', skipAuthRecovery: true });
     } catch {
       // Ignore errors on sign-out and clear local identity.
     }
@@ -107,6 +171,16 @@
 
   onMount(() => {
     applyTheme(themePref);
+    configureAuthRecovery({
+      onRecovered: (me) => {
+        identity = me;
+        authWarning = null;
+        showRestoredNotice(`Session renewed automatically for ${me.display_name || me.username}.`);
+      },
+      onFailed: (failure) => {
+        authWarning = failure;
+      }
+    });
     // Normalize bare "/" to "/dashboard" via replaceState without adding history noise.
     if (window.location.pathname === '/') {
       syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
@@ -128,6 +202,8 @@
     window.addEventListener('popstate', onPopState);
     window.addEventListener('keydown', onKey);
     return () => {
+      configureAuthRecovery({});
+      if (restoredTimer) clearTimeout(restoredTimer);
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('keydown', onKey);
     };
@@ -139,7 +215,12 @@
     {t('app.loading')}
   </main>
 {:else if !identity}
-  <LoginView {themePref} onToggleTheme={toggleTheme} onAuthenticated={(id) => void handleAuthenticated(id)} />
+  <LoginView
+    {themePref}
+    errorMessage={loginErrorMessage}
+    onToggleTheme={toggleTheme}
+    onAuthenticated={(id) => void handleAuthenticated(id)}
+  />
 {:else}
   <div class="flex h-screen overflow-hidden" style="background: var(--bg-canvas);">
     <Sidebar
@@ -152,6 +233,85 @@
       onLogout={logout}
     />
     <main class="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 pt-4 pb-3">
+      {#if authWarning}
+        <div
+          role="alert"
+          class="mb-4 rounded-lg border px-3.5 py-3 text-xs shadow-sm"
+          style="background: var(--status-warn-bg); color: var(--status-warn-fg); border-color: var(--status-warn-fg);"
+        >
+          <div class="flex items-start justify-between gap-3">
+            <div class="flex min-w-0 items-start gap-2.5">
+              <AlertTriangle class="mt-0.5 h-4 w-4 shrink-0" />
+              <div class="space-y-1.5">
+                <div class="font-bold">Session expired — automatic re-login failed</div>
+                <p class="leading-relaxed opacity-90">{authWarning.reason}</p>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <a
+                    href={oidcReloginHref}
+                    class="rounded-md px-2.5 py-1 text-[11px] font-semibold text-white transition-opacity hover:opacity-90"
+                    style="background: var(--accent-strong); text-decoration: none;"
+                  >
+                    Sign in with Microsoft Entra ID
+                  </a>
+                  <button
+                    type="button"
+                    disabled={retryingSSO}
+                    onclick={() => void retrySSORecovery()}
+                    class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold disabled:opacity-50"
+                    style="border-color: currentColor; background: var(--bg-main); color: var(--text-main);"
+                  >
+                    <RefreshCw class="h-3 w-3 {retryingSSO ? 'animate-spin' : ''}" />
+                    <span>{retryingSSO ? 'Retrying SSO…' : 'Retry Windows / Kerberos SSO'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => window.location.reload()}
+                    class="rounded-md border px-2.5 py-1 text-[11px] font-semibold"
+                    style="border-color: currentColor; background: transparent;"
+                  >
+                    Reload Page
+                  </button>
+                  <button
+                    type="button"
+                    onclick={openLoginScreen}
+                    class="px-1.5 py-1 text-[11px] font-semibold underline underline-offset-2"
+                  >
+                    Open Sign-In Screen
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onclick={() => (authWarning = null)}
+              class="shrink-0 rounded p-1 opacity-75 hover:opacity-100"
+              aria-label="Dismiss session warning"
+              title="Dismiss"
+            >
+              <X class="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      {:else if sessionRestoredMsg}
+        <div
+          role="status"
+          class="mb-4 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs font-medium"
+          style="background: var(--status-ok-bg); color: var(--status-ok-fg); border-color: var(--status-ok-fg);"
+        >
+          <span class="inline-flex items-center gap-2">
+            <CheckCircle2 class="h-3.5 w-3.5 shrink-0" />
+            <span>{sessionRestoredMsg}</span>
+          </span>
+          <button
+            type="button"
+            onclick={() => (sessionRestoredMsg = '')}
+            class="rounded p-0.5 opacity-75 hover:opacity-100"
+            aria-label="Dismiss notice"
+          >
+            <X class="h-3.5 w-3.5" />
+          </button>
+        </div>
+      {/if}
       {#if readOnly}
         <div
           class="mb-4 flex items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium"
