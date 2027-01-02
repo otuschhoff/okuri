@@ -94,6 +94,15 @@ export function formatRoute(tab: NavTab, objectId?: string, query?: string): str
   return q ? `${path}?q=${encodeURIComponent(q)}` : path;
 }
 
+export function sanitizeReturnTo(raw: string | null | undefined): string | null {
+  const s = (raw ?? '').trim();
+  if (!s || s.length > 512 || !s.startsWith('/')) return null;
+  if (s.length > 1 && (s[1] === '/' || s[1] === '\\')) return null;
+  if (/[\r\n\0\\]/.test(s)) return null;
+  if (s === '/' || s.startsWith('/auth/')) return null;
+  return s;
+}
+
 export function syncBrowserURL(tab: NavTab, objectId?: string, query?: string, replace = false): void {
   if (typeof window === 'undefined' || !window.history) return;
   const next = formatRoute(tab, objectId, query);

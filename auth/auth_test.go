@@ -152,3 +152,110 @@ func TestRequireRoleMiddlewareAndCSRF(t *testing.T) {
 		t.Fatalf("insufficient role code=%d, want 403", rec.Code)
 	}
 }
+
+func TestRequireRoleRedirectsBrowserNavigationToLogin(t *testing.T) {
+	t.Parallel()
+
+	store := auth.NewSessionStore(auth.SessionStoreOptions{SecureCookie: false})
+	guarded := auth.RequireRole(store, auth.RoleViewer, true)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+
+	cases := []struct {
+		name         string
+		method       string
+		target       string
+		secFetchMode string
+		accept       string
+		wantCode     int
+		wantLocation string
+	}{
+		{
+			name:         "browser Sec-Fetch-Mode navigate redirects to login with next",
+			method:       http.MethodGet,
+			target:       "/api/consignments/3014/pdf/delivery_note",
+			secFetchMode: "navigate",
+			accept:       "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+			wantCode:     http.StatusFound,
+			wantLocation: "/?next=%2Fapi%2Fconsignments%2F3014%2Fpdf%2Fdelivery_note",
+		},
+		{
+			name:         "browser navigate preserves query parameters",
+			method:       http.MethodGet,
+			target:       "/api/consignments/3014/pdf/delivery_note?profile=preview",
+			secFetchMode: "navigate",
+			accept:       "application/pdf,*/*",
+			wantCode:     http.StatusFound,
+			wantLocation: "/?next=%2Fapi%2Fconsignments%2F3014%2Fpdf%2Fdelivery_note%3Fprofile%3Dpreview",
+		},
+		{
+			name:         "legacy browser Accept text/html without Sec-Fetch-Mode redirects",
+			method:       http.MethodGet,
+			target:       "/api/consignments/3014/pdf/delivery_note",
+			accept:       "text/html,application/xhtml+xml,*/*;q=0.8",
+			wantCode:     http.StatusFound,
+			wantLocation: "/?next=%2Fapi%2Fconsignments%2F3014%2Fpdf%2Fdelivery_note",
+		},
+		{
+			name:         "SPA fetch cors returns 401 JSON-compatible status",
+			method:       http.MethodGet,
+			target:       "/api/consignments/3014/pdf/delivery_note",
+			secFetchMode: "cors",
+			accept:       "application/json",
+			wantCode:     http.StatusUnauthorized,
+		},
+		{
+			name:     "curl wildcard Accept returns 401",
+			method:   http.MethodGet,
+			target:   "/api/consignments/3014/pdf/delivery_note",
+			accept:   "*/*",
+			wantCode: http.StatusUnauthorized,
+		},
+		{
+			name:         "/api/me probe never redirects even with navigate header",
+			method:       http.MethodGet,
+			target:       "/api/me",
+			secFetchMode: "navigate",
+			accept:       "text/html",
+			wantCode:     http.StatusUnauthorized,
+		},
+		{
+			name:         "POST request never redirects",
+			method:       http.MethodPost,
+			target:       "/api/consignments/3014/pdf/commercial_invoice/regenerate",
+			secFetchMode: "navigate",
+			accept:       "text/html",
+			wantCode:     http.StatusUnauthorized,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(context.Background(), tc.method, tc.target, nil)
+			if tc.secFetchMode != "" {
+				req.Header.Set("Sec-Fetch-Mode", tc.secFetchMode)
+			}
+			if tc.accept != "" {
+				req.Header.Set("Accept", tc.accept)
+			}
+			rec := httptest.NewRecorder()
+			guarded.ServeHTTP(rec, req)
+			assertAuthNavigationResponse(t, rec, tc.wantCode, tc.wantLocation)
+		})
+	}
+}
+
+func assertAuthNavigationResponse(t *testing.T, rec *httptest.ResponseRecorder, wantCode int, wantLocation string) {
+	t.Helper()
+	if rec.Code != wantCode {
+		t.Fatalf("status=%d, want %d (location=%q)", rec.Code, wantCode, rec.Header().Get("Location"))
+	}
+	gotLoc := rec.Header().Get("Location")
+	if gotLoc != wantLocation {
+		t.Fatalf("Location=%q, want %q", gotLoc, wantLocation)
+	}
+	if wantLocation != "" && rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("Cache-Control=%q, want no-store", rec.Header().Get("Cache-Control"))
+	}
+}

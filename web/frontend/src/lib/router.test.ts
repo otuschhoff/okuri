@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CANONICAL_TAB_PATH, formatRoute, navigateByHref, parseRoute } from './router';
+import { CANONICAL_TAB_PATH, formatRoute, navigateByHref, parseRoute, sanitizeReturnTo } from './router';
 
 describe('SPA router', () => {
   it('parses root and canonical GUI tab paths', () => {
@@ -74,5 +74,15 @@ describe('SPA router', () => {
     expect(navigateByHref('/api/consignments/3031/pdf/delivery_note', spy)).toBe(false);
     expect(navigateByHref('https://example.com', spy)).toBe(false);
     expect(navigateByHref('//evil.test', spy)).toBe(false);
+  });
+
+  it('sanitizes same-origin post-login returnTo targets and rejects open redirects', () => {
+    expect(sanitizeReturnTo('/api/consignments/3014/pdf/delivery_note')).toBe('/api/consignments/3014/pdf/delivery_note');
+    expect(sanitizeReturnTo('/shipments/3014')).toBe('/shipments/3014');
+    expect(sanitizeReturnTo('https://evil.example/phish')).toBeNull();
+    expect(sanitizeReturnTo('//evil.example/phish')).toBeNull();
+    expect(sanitizeReturnTo('/\\evil.example')).toBeNull();
+    expect(sanitizeReturnTo('/auth/login')).toBeNull();
+    expect(sanitizeReturnTo('/')).toBeNull();
   });
 });

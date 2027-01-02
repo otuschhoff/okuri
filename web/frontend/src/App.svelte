@@ -17,7 +17,7 @@
     type ThemePreference
   } from './lib/theme.svelte';
   import { t } from './lib/i18n.svelte';
-  import { parseRoute, syncBrowserURL } from './lib/router';
+  import { parseRoute, sanitizeReturnTo, syncBrowserURL } from './lib/router';
   import { setGlobalDateFormat } from './lib/dateformat.svelte';
   import { setCompanyOrigins } from './lib/companyOrigins.svelte';
   import { setHiddenCompanies } from './lib/visibility.svelte';
@@ -51,6 +51,11 @@
   let activeTab = $state<NavTab>(initialRoute.tab);
   let routeObjectId = $state<string | undefined>(initialRoute.objectId);
   let routeQuery = $state<string | undefined>(initialRoute.query);
+  let pendingReturnTo = $state<string | null>(
+    typeof window !== 'undefined'
+      ? sanitizeReturnTo(new URLSearchParams(window.location.search).get('next'))
+      : null
+  );
   let paletteOpen = $state(false);
   let helpOpen = $state(false);
   let readOnly = $state(false);
@@ -113,6 +118,23 @@
     applyTheme(themePref);
   }
 
+  function consumePendingReturnTo(): boolean {
+    const target = pendingReturnTo;
+    if (!target || typeof window === 'undefined') return false;
+    pendingReturnTo = null;
+    if (target.startsWith('/api/')) {
+      window.location.replace(target);
+      return true;
+    }
+    const [pathname, searchPart] = target.split('?');
+    const parsed = parseRoute(pathname, searchPart ? `?${searchPart}` : '');
+    activeTab = parsed.tab;
+    routeObjectId = parsed.objectId;
+    routeQuery = parsed.query;
+    syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
+    return false;
+  }
+
   async function loadMe(): Promise<void> {
     checkingAuth = true;
     try {
@@ -122,6 +144,7 @@
       loginErrorMessage = '';
       setCSRFToken(me.csrf_token);
       setAuthSessionActive(true, me.provider);
+      if (consumePendingReturnTo()) return;
       try {
         const settings = await apiRequest<{
           read_only: boolean;
@@ -146,17 +169,19 @@
   }
 
   async function handleAuthenticated(me: Identity): Promise<void> {
-    if (typeof window !== 'undefined') {
-      const parsed = parseRoute(window.location.pathname, window.location.search);
-      activeTab = parsed.tab;
-      routeObjectId = parsed.objectId;
-      routeQuery = parsed.query;
-    }
     identity = me;
     authWarning = null;
     loginErrorMessage = '';
     setCSRFToken(me.csrf_token);
     setAuthSessionActive(true, me.provider);
+    if (consumePendingReturnTo()) return;
+    if (typeof window !== 'undefined') {
+      const parsed = parseRoute(window.location.pathname, window.location.search);
+      activeTab = parsed.tab;
+      routeObjectId = parsed.objectId;
+      routeQuery = parsed.query;
+      syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
+    }
     try {
       const settings = await apiRequest<{
         read_only: boolean;
@@ -199,8 +224,10 @@
       }
     });
     // Normalize bare "/" and legacy URL aliases (e.g. /consignments -> /shipments)
-    // to their canonical GUI path via replaceState without adding history noise.
-    syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
+    // to their canonical GUI path via replaceState without clobbering ?next=... post-login targets.
+    if (!pendingReturnTo) {
+      syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
+    }
     void loadMe();
 
     const onPopState = () => {

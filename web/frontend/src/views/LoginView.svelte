@@ -2,6 +2,7 @@
   import { LoaderCircle } from '@lucide/svelte';
   import OkuriLogo from '../lib/components/OkuriLogo.svelte';
   import type { Identity } from '../lib/api';
+  import { sanitizeReturnTo } from '../lib/router';
   import type { ThemePreference } from '../lib/theme.svelte';
   import { getLocale, setLocale, t, type Locale } from '../lib/i18n.svelte';
 
@@ -22,6 +23,10 @@
 
   const oidcLoginHref = $derived.by(() => {
     if (typeof window === 'undefined') return '/auth/login';
+    const explicitNext = sanitizeReturnTo(new URLSearchParams(window.location.search).get('next'));
+    if (explicitNext) {
+      return `/auth/login?next=${encodeURIComponent(explicitNext)}`;
+    }
     const path = `${window.location.pathname || '/'}${window.location.search || ''}`;
     if (!path || path === '/' || path.startsWith('/auth/')) {
       return '/auth/login';

@@ -167,11 +167,7 @@ func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(htt
 			tok := store.TokenFromRequest(r)
 			id, ok := store.Lookup(tok)
 			if !ok {
-				setNoStoreHeaders(w)
-				if spnegoEnabled {
-					w.Header().Set("WWW-Authenticate", "Negotiate")
-				}
-				http.Error(w, ErrUnauthenticated.Error(), http.StatusUnauthorized)
+				writeUnauthenticatedResponse(w, r, spnegoEnabled)
 				return
 			}
 			if !id.Role.Satisfies(minRole) {
@@ -187,6 +183,37 @@ func RequireRole(store *SessionStore, minRole Role, spnegoEnabled bool) func(htt
 			next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 		})
 	}
+}
+
+func writeUnauthenticatedResponse(w http.ResponseWriter, r *http.Request, spnegoEnabled bool) {
+	setNoStoreHeaders(w)
+	if isBrowserNavigation(r) {
+		target := "/"
+		if next := sanitizeReturnTo(r.URL.RequestURI()); next != "/" {
+			target = "/?next=" + url.QueryEscape(next)
+		}
+		http.Redirect(w, r, target, http.StatusFound)
+		return
+	}
+	if spnegoEnabled {
+		w.Header().Set("WWW-Authenticate", "Negotiate")
+	}
+	http.Error(w, ErrUnauthenticated.Error(), http.StatusUnauthorized)
+}
+
+func isBrowserNavigation(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if r.URL.Path == "/api/me" {
+		return false
+	}
+	mode := strings.TrimSpace(r.Header.Get("Sec-Fetch-Mode"))
+	if mode != "" {
+		return strings.EqualFold(mode, "navigate")
+	}
+	accept := strings.ToLower(r.Header.Get("Accept"))
+	return strings.Contains(accept, "text/html") && !strings.Contains(accept, "application/json")
 }
 
 func checkMutationCSRF(expectedToken string, r *http.Request) bool {
