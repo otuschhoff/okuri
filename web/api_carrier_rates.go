@@ -206,9 +206,9 @@ func (s *Server) collectRateQuotes(
 	customsRequired bool,
 	criteria carrierbridge.RateFilterCriteria,
 	parcels []carrierbridge.ParcelDimensions,
-	_ float64,
+	billableKg float64,
 ) ([]carrierbridge.RateQuote, []string) {
-	quotes := make([]carrierbridge.RateQuote, 0, rateBenchmarksLimit+4)
+	quotes := make([]carrierbridge.RateQuote, 0, rateBenchmarksLimit+8)
 	var liveNotes []string
 
 	// Tier 1: Live contracted carrier REST API rates (DHL Express, FedEx, UPS).
@@ -234,7 +234,18 @@ func (s *Server) collectRateQuotes(
 		liveNotes = append(liveNotes, notes...)
 	}
 
+	// Tier 2: Static forwarder routing matrix (for contracted LTL/freight rate cards).
 	quotes = append(quotes, s.collectStaticZoneQuotes(r, c, destCountry, destZip)...)
+
+	// Tier 2.5: Official published carrier list rates stored statically in okuri.db
+	// (fallback for carriers without live API pricing yet; automatically superseded once live quotes exist).
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) && origin.CountryCode != "" && destCountry != "" && billableKg > 0 {
+		if listQuotes, lErr := s.deps.V2Store.LookupCarrierListRates(r.Context(), origin.CountryCode, destCountry, billableKg, len(parcels)); lErr == nil {
+			quotes = append(quotes, listQuotes...)
+		}
+	}
+
+	// Tier 3: Historical dispatch benchmarks.
 	quotes = append(quotes, s.collectHistoricalQuotes(r, destCountry)...)
 	return quotes, liveNotes
 }

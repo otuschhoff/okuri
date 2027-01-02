@@ -18,6 +18,9 @@ const (
 	QuoteSourceLiveAPI = "live_api"
 	// QuoteSourceStaticZone indicates a price resolved from a static forwarder zone/weight tariff.
 	QuoteSourceStaticZone = "static_zone"
+	// QuoteSourcePublishedList indicates an official published carrier list rate stored statically
+	// in okuri.db as a fallback until live carrier API rates are active for that carrier.
+	QuoteSourcePublishedList = "published_list"
 	// QuoteSourceHistorical indicates a data-driven carrier/service recommendation from past shipments.
 	QuoteSourceHistorical = "historical_benchmark"
 )
@@ -140,10 +143,11 @@ func IsEUCountry(iso2 string) bool {
 }
 
 const (
-	rankLiveAPI    = 0
-	rankStaticZone = 1
-	rankHistorical = 2
-	rankFallback   = 3
+	rankLiveAPI       = 0
+	rankStaticZone    = 1
+	rankPublishedList = 2
+	rankHistorical    = 3
+	rankFallback      = 4
 )
 
 func sourceRank(src string) int {
@@ -152,6 +156,8 @@ func sourceRank(src string) int {
 		return rankLiveAPI
 	case QuoteSourceStaticZone:
 		return rankStaticZone
+	case QuoteSourcePublishedList:
+		return rankPublishedList
 	case QuoteSourceHistorical:
 		return rankHistorical
 	default:
@@ -319,8 +325,11 @@ func checkQuoteCriteria(q RateQuote, customsRequired bool, criteria RateFilterCr
 	return "", false
 }
 
-func isStrictlyDominatedLive(candidate, other RateQuote) bool {
-	if candidate.Source != QuoteSourceLiveAPI || other.Source != QuoteSourceLiveAPI {
+func isStrictlyDominatedPriced(candidate, other RateQuote) bool {
+	if candidate.Source != other.Source {
+		return false
+	}
+	if candidate.Source != QuoteSourceLiveAPI && candidate.Source != QuoteSourcePublishedList {
 		return false
 	}
 	if !strings.EqualFold(candidate.Carrier, other.Carrier) {
@@ -355,21 +364,31 @@ func isStrictlyDominatedLive(candidate, other RateQuote) bool {
 	return true
 }
 
-func collectLiveCarrierSet(quotes []RateQuote) map[string]struct{} {
+func collectCarrierSourceSets(quotes []RateQuote) (map[string]struct{}, map[string]struct{}) {
 	liveCarriers := make(map[string]struct{})
+	listCarriers := make(map[string]struct{})
 	for _, q := range quotes {
-		if q.Source == QuoteSourceLiveAPI && q.EstimatedCost != nil {
-			if _, isSpec := isSpecialtyPrunedService(q); !isSpec {
-				liveCarriers[strings.ToUpper(strings.TrimSpace(q.Carrier))] = struct{}{}
-			}
+		if q.EstimatedCost == nil {
+			continue
+		}
+		if _, isSpec := isSpecialtyPrunedService(q); isSpec {
+			continue
+		}
+		key := strings.ToUpper(strings.TrimSpace(q.Carrier))
+		switch q.Source {
+		case QuoteSourceLiveAPI:
+			liveCarriers[key] = struct{}{}
+		case QuoteSourcePublishedList:
+			listCarriers[key] = struct{}{}
 		}
 	}
-	return liveCarriers
+	return liveCarriers, listCarriers
 }
 
 func pruneSingleQuoteReason(
 	q RateQuote,
 	liveCarriers map[string]struct{},
+	listCarriers map[string]struct{},
 	originCountry string,
 	destCountry string,
 	customsRequired bool,
@@ -378,10 +397,12 @@ func pruneSingleQuoteReason(
 	if reason, pruned := isSpecialtyPrunedService(q); pruned {
 		return reason
 	}
-	if q.Source == QuoteSourceHistorical {
-		if _, hasLive := liveCarriers[strings.ToUpper(strings.TrimSpace(q.Carrier))]; hasLive {
-			return "Superseded by live carrier rates"
-		}
+	ck := strings.ToUpper(strings.TrimSpace(q.Carrier))
+	if _, hasLive := liveCarriers[ck]; hasLive && (q.Source == QuoteSourcePublishedList || q.Source == QuoteSourceHistorical) {
+		return "Superseded by live carrier rates"
+	}
+	if _, hasList := listCarriers[ck]; hasList && q.Source == QuoteSourceHistorical {
+		return "Superseded by published list rates"
 	}
 	if reason, pruned := isLaneInappropriateHistorical(q, originCountry, destCountry); pruned {
 		return reason
@@ -395,14 +416,14 @@ func pruneSingleQuoteReason(
 func findDominatedBy(candidates []RateQuote, idx int) string {
 	cand := candidates[idx]
 	for j, other := range candidates {
-		if j != idx && isStrictlyDominatedLive(cand, other) {
+		if j != idx && isStrictlyDominatedPriced(cand, other) {
 			return other.ServiceName
 		}
 	}
 	return ""
 }
 
-// FilterAndPruneQuotes applies specialty-service exclusion, live-supersedes-historical
+// FilterAndPruneQuotes applies specialty-service exclusion, live-supersedes-list/historical
 // deduplication, lane sanity checks, operator criteria filters, and same-carrier Pareto
 // dominance pruning. Pruned options are returned in hidden with explicit PrunedReason
 // strings so operators can optionally inspect them.
@@ -416,11 +437,11 @@ func FilterAndPruneQuotes(
 	if len(quotes) == 0 {
 		return []RateQuote{}, nil
 	}
-	liveCarriers := collectLiveCarrierSet(quotes)
+	liveCarriers, listCarriers := collectCarrierSourceSets(quotes)
 	candidates := make([]RateQuote, 0, len(quotes))
 	hidden := make([]RateQuote, 0)
 	for _, q := range quotes {
-		if reason := pruneSingleQuoteReason(q, liveCarriers, originCountry, destCountry, customsRequired, criteria); reason != "" {
+		if reason := pruneSingleQuoteReason(q, liveCarriers, listCarriers, originCountry, destCountry, customsRequired, criteria); reason != "" {
 			q.PrunedReason = reason
 			hidden = append(hidden, q)
 			continue

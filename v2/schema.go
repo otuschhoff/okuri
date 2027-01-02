@@ -285,6 +285,44 @@ func InitSchema(ctx context.Context, h *db.Handle) error {
 		) STRICT`,
 		`CREATE INDEX IF NOT EXISTS idx_zone_costs_lookup ON zone_costs(forwarder_zone_id, service_type, value_from)`,
 
+		`CREATE TABLE IF NOT EXISTS carrier_list_zones (
+			carrier TEXT NOT NULL,
+			origin_country TEXT NOT NULL,
+			dest_country TEXT NOT NULL,
+			service_group TEXT NOT NULL,
+			zone TEXT NOT NULL,
+			source_label TEXT NOT NULL DEFAULT '',
+			effective_date TEXT NOT NULL DEFAULT '',
+			PRIMARY KEY (carrier, origin_country, dest_country, service_group)
+		) STRICT, WITHOUT ROWID`,
+		`CREATE INDEX IF NOT EXISTS idx_carrier_list_zones_lane ON carrier_list_zones(origin_country, dest_country, carrier)`,
+
+		`CREATE TABLE IF NOT EXISTS carrier_list_rates (
+			id INTEGER PRIMARY KEY,
+			carrier TEXT NOT NULL,
+			origin_country TEXT NOT NULL,
+			service_code TEXT NOT NULL,
+			service_name TEXT NOT NULL,
+			service_group TEXT NOT NULL,
+			zone TEXT NOT NULL,
+			min_weight_kg REAL NOT NULL DEFAULT 0,
+			max_weight_kg REAL NOT NULL DEFAULT 0,
+			min_parcels INTEGER NOT NULL DEFAULT 0,
+			max_parcels INTEGER NOT NULL DEFAULT 0,
+			price REAL NOT NULL,
+			per_kg INTEGER NOT NULL DEFAULT 0,
+			min_price REAL NOT NULL DEFAULT 0,
+			currency TEXT NOT NULL DEFAULT 'EUR',
+			transit_days INTEGER NOT NULL DEFAULT 0,
+			time_definite TEXT NOT NULL DEFAULT '',
+			customs_included INTEGER NOT NULL DEFAULT 1,
+			tracking_level TEXT NOT NULL DEFAULT 'full',
+			source_label TEXT NOT NULL DEFAULT '',
+			effective_date TEXT NOT NULL DEFAULT '',
+			UNIQUE(carrier, origin_country, service_code, zone, min_weight_kg, max_weight_kg, min_parcels, max_parcels, per_kg)
+		) STRICT`,
+		`CREATE INDEX IF NOT EXISTS idx_carrier_list_rates_lookup ON carrier_list_rates(carrier, origin_country, service_group, zone, per_kg, max_weight_kg)`,
+
 		`CREATE TABLE IF NOT EXISTS audit_events (
 			id INTEGER PRIMARY KEY,
 			timestamp_utc TEXT NOT NULL,

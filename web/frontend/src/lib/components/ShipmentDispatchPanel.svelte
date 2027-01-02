@@ -181,12 +181,14 @@
   function sourceLabel(src: string): string {
     if (src === 'live_api') return 'Live Rate';
     if (src === 'static_zone') return 'Rate Card';
+    if (src === 'published_list') return 'List Rate';
     return 'Historical';
   }
 
   function sourceStyle(src: string): string {
     if (src === 'live_api') return 'background: var(--status-ok-bg); color: var(--status-ok-fg);';
     if (src === 'static_zone') return 'background: var(--bg-subtle); color: var(--accent);';
+    if (src === 'published_list') return 'background: var(--status-warn-bg); color: var(--status-warn-fg);';
     return 'background: var(--bg-subtle); color: var(--text-muted);';
   }
 
