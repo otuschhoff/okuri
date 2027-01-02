@@ -273,6 +273,14 @@ func (s *Server) handleTransitionConsignment(w http.ResponseWriter, r *http.Requ
 		}
 		expectedRV = rv
 	}
+	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
+		probe := []domain.Consignment{{ID: id}}
+		s.deps.V2Store.EnrichConsignments(r.Context(), probe)
+		if eff := probe[0].EffectiveState; eff != "" && !eff.CanTransitionTo(req.NextState) {
+			writeDomainError(w, fmt.Errorf("%w: effective status %s cannot transition to %s", domain.ErrInvalidStateTransition, eff, req.NextState))
+			return
+		}
+	}
 	updated, err := s.deps.Dispatch.TransitionState(r.Context(), id, expectedRV, req.NextState, req.Reason, actorFromRequest(r))
 	if err != nil {
 		writeDomainError(w, err)

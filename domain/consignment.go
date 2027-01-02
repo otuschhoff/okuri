@@ -32,6 +32,8 @@ type ConsignmentState string
 const (
 	// StateOpen indicates a consignment is being prepared and edited.
 	StateOpen ConsignmentState = "O"
+	// StateReleased indicates a consignment was released for packing/dispatch (Freigegeben).
+	StateReleased ConsignmentState = "F"
 	// StateReady indicates a consignment is packed and ready for carrier label creation.
 	StateReady ConsignmentState = "R"
 	// StateShipped indicates carrier labels have been issued and goods dispatched.
@@ -51,7 +53,7 @@ const (
 // Valid reports whether s is a recognized ConsignmentState.
 func (s ConsignmentState) Valid() bool {
 	switch s {
-	case StateOpen, StateReady, StateShipped, StateDispatched, StateExported, StateDelivered, StateClosed, StateCancelled:
+	case StateOpen, StateReleased, StateReady, StateShipped, StateDispatched, StateExported, StateDelivered, StateClosed, StateCancelled:
 		return true
 	default:
 		return false
@@ -59,6 +61,8 @@ func (s ConsignmentState) Valid() bool {
 }
 
 // CanTransitionTo reports whether a consignment in state s may legally move to next.
+// Once physically dispatched (S/V), exported (E), or delivered (D), cancellation and
+// backwards transitions are disallowed.
 func (s ConsignmentState) CanTransitionTo(next ConsignmentState) bool {
 	if s == next {
 		return s.Valid()
@@ -66,10 +70,12 @@ func (s ConsignmentState) CanTransitionTo(next ConsignmentState) bool {
 	switch s {
 	case StateOpen:
 		return next == StateReady || next == StateCancelled
+	case StateReleased:
+		return next == StateReady || next == StateShipped || next == StateCancelled
 	case StateReady:
 		return next == StateOpen || next == StateShipped || next == StateCancelled
 	case StateShipped, StateDispatched:
-		return next == StateDelivered || next == StateExported || next == StateClosed || next == StateCancelled
+		return next == StateDelivered || next == StateExported || next == StateClosed
 	case StateExported:
 		return next == StateDelivered || next == StateClosed
 	case StateDelivered, StateClosed, StateCancelled:

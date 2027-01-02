@@ -92,6 +92,7 @@
       case 'R':
         return `${opacity} background: var(--status-warn-bg); color: var(--status-warn-fg); border-color: var(--status-warn-fg);`;
       case 'S':
+      case 'D':
         return `${opacity} background: var(--status-ok-bg); color: var(--status-ok-fg); border-color: var(--status-ok-fg);`;
       case 'C':
         return `${opacity} background: var(--bg-card); color: var(--accent); border-color: var(--accent);`;
@@ -353,6 +354,32 @@
   function displayState(c: Consignment): string {
     return c.effective_state || c.state;
   }
+
+  function allowedNextStates(current: string | undefined): string[] {
+    const s = (current ?? '').trim().toUpperCase();
+    switch (s) {
+      case 'O':
+      case '':
+        return ['R', 'X'];
+      case 'F':
+        return ['R', 'S', 'X'];
+      case 'R':
+        return ['O', 'S', 'X'];
+      case 'S':
+      case 'V':
+      case 'E':
+        return ['D', 'C'];
+      case 'D':
+      case 'C':
+      case 'X':
+      default:
+        return [];
+    }
+  }
+
+  const activeAllowedTransitions = $derived(
+    activeConsignment ? allowedNextStates(displayState(activeConsignment)) : []
+  );
 
   function cellText(c: Consignment, key: ColKey): string {
     switch (key) {
@@ -1403,21 +1430,26 @@
       </div>
 
       <div>
-        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">State Transitions</h3>
-        <div class="grid grid-cols-4 gap-1.5">
-          {#each ['R', 'S', 'C', 'X'] as nextState}
-            <button
-              type="button"
-              disabled={(activeConsignment.state ?? '').trim().toUpperCase() === nextState}
-              onclick={() => activeConsignment && transition(activeConsignment.id, nextState)}
-              title={`Transition to ${formatState(nextState)}`}
-              class="truncate rounded border px-2 py-1 text-center text-[11px] font-semibold transition-opacity hover:opacity-85 disabled:cursor-default"
-              style={transitionButtonStyle(nextState, (activeConsignment.state ?? '').trim().toUpperCase() === nextState)}
-            >
-              {formatState(nextState)}
-            </button>
-          {/each}
-        </div>
+        <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Status Transitions</h3>
+        {#if activeAllowedTransitions.length === 0}
+          <p class="text-[11px]" style="color: var(--text-muted);">
+            <strong>{formatState(displayState(activeConsignment))}</strong> is a final status — no further transitions available.
+          </p>
+        {:else}
+          <div class="flex flex-wrap gap-1.5">
+            {#each activeAllowedTransitions as nextState}
+              <button
+                type="button"
+                onclick={() => activeConsignment && transition(activeConsignment.id, nextState)}
+                title={`Transition to ${formatState(nextState)}`}
+                class="min-w-[84px] rounded border px-2.5 py-1 text-center text-[11px] font-semibold transition-opacity hover:opacity-85"
+                style={transitionButtonStyle(nextState, false)}
+              >
+                {formatState(nextState)}
+              </button>
+            {/each}
+          </div>
+        {/if}
       </div>
 
       <div>
