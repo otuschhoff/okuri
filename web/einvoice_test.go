@@ -154,3 +154,68 @@ func TestConsignmentZUGFeRDEInvoiceEndpoints(t *testing.T) {
 		t.Fatalf("GET /api/settings missing einvoice summary: (%d, %s)", setRR.Code, setRR.Body.String())
 	}
 }
+
+func TestLegacyInvoicePreservedVerbatimAndImmutable(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	env, cid, viewerTok := setupEInvoiceTestEnv(ctx, t)
+	adminTok, adminCSRF := env.mintUser(t, "admin", auth.RoleAdmin)
+
+	// Look up the consignment GUID and seed an archived legacy InvoiceDoc in dFile.
+	c, err := store.NewConsignmentStore(env.dbHandle).GetConsignment(ctx, cid)
+	if err != nil {
+		t.Fatalf("GetConsignment: %v", err)
+	}
+	legacyBytes := []byte("%PDF-1.4\n%LEGACY-ORIGINAL-INVOICE-DO-NOT-MODIFY\n%%EOF\n")
+	if _, execErr := env.dbHandle.Writer().ExecContext(ctx,
+		`CREATE TABLE IF NOT EXISTS dFile (
+			idFile INTEGER PRIMARY KEY AUTOINCREMENT,
+			xidOwner TEXT,
+			sOriginalFileName TEXT,
+			sCategory TEXT,
+			iData BLOB,
+			xdInsertTime DATETIME
+		)`,
+	); execErr != nil {
+		t.Fatalf("ensure dFile: %v", execErr)
+	}
+	if _, insErr := env.dbHandle.Writer().ExecContext(ctx,
+		`INSERT INTO dFile (xidOwner, sOriginalFileName, sCategory, iData, xdInsertTime) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+		c.GUID, "318-7001-LegacyInvoice.pdf", "InvoiceDoc", legacyBytes,
+	); insErr != nil {
+		t.Fatalf("insert legacy dFile: %v", insErr)
+	}
+
+	base := "/api/consignments/" + strconv.Itoa(cid)
+
+	// 1. Commercial Invoice PDF must return the exact verbatim legacy PDF bytes.
+	pdfRR := env.doReq(ctx, t, http.MethodGet, base+"/pdf/commercial_invoice", viewerTok, "", nil)
+	if pdfRR.Code != http.StatusOK ||
+		pdfRR.Header().Get("X-Document-Source") != "legacy" ||
+		!bytes.Equal(pdfRR.Body.Bytes(), legacyBytes) {
+		t.Fatalf("legacy invoice not preserved verbatim: status=%d source=%q body=%q",
+			pdfRR.Code, pdfRR.Header().Get("X-Document-Source"), pdfRR.Body.String())
+	}
+
+	// 2. Even ?regenerate=1 as admin must still serve the verbatim legacy PDF unmodified.
+	regenGetRR := env.doReq(ctx, t, http.MethodGet, base+"/pdf/commercial_invoice?regenerate=1", adminTok, "", nil)
+	if regenGetRR.Code != http.StatusOK ||
+		regenGetRR.Header().Get("X-Document-Source") != "legacy" ||
+		!bytes.Equal(regenGetRR.Body.Bytes(), legacyBytes) {
+		t.Fatalf("?regenerate=1 bypassed legacy preservation: status=%d source=%q",
+			regenGetRR.Code, regenGetRR.Header().Get("X-Document-Source"))
+	}
+
+	// 3. POST /pdf/commercial_invoice/regenerate must refuse with 409 Conflict.
+	regenPostRR := env.doReq(ctx, t, http.MethodPost, base+"/pdf/commercial_invoice/regenerate", adminTok, adminCSRF, nil)
+	if regenPostRR.Code != http.StatusConflict {
+		t.Fatalf("POST regenerate for legacy invoice = %d, want 409 Conflict", regenPostRR.Code)
+	}
+
+	// 4. Standalone einvoice.xml must refuse with 409 Conflict to avoid duplicate parallel invoices.
+	xmlRR := env.doReq(ctx, t, http.MethodGet, base+"/einvoice.xml", viewerTok, "", nil)
+	if xmlRR.Code != http.StatusConflict {
+		t.Fatalf("GET einvoice.xml for legacy invoice = %d, want 409 Conflict", xmlRR.Code)
+	}
+}

@@ -9,6 +9,65 @@ body {
   color: #111111;
 }
 
+.letterhead {
+  width: 100%;
+  margin-top: 0;
+  margin-bottom: 22pt;
+  font-size: 8.5pt;
+}
+
+.letterhead td {
+  border: none;
+  padding: 0;
+  vertical-align: top;
+}
+
+.letterhead-left {
+  width: 60%;
+  line-height: 1.35;
+}
+
+.letterhead-company {
+  font-size: 10.5pt;
+  font-weight: bold;
+  margin-bottom: 2pt;
+}
+
+.letterhead-right {
+  width: 40%;
+  text-align: right;
+}
+
+.letterhead-logo-text {
+  font-size: 18pt;
+  font-weight: normal;
+  color: #555555;
+  letter-spacing: 2pt;
+}
+
+.letterhead-logo-tagline {
+  font-size: 7.5pt;
+  color: #777777;
+  margin-top: 2pt;
+}
+
+.ref-band {
+  width: 100%;
+  margin-top: 4pt;
+  margin-bottom: 2pt;
+  font-size: 8.5pt;
+}
+
+.ref-band td {
+  border: none;
+  padding: 2pt 4pt 2pt 0;
+  width: 50%;
+}
+
+.ref-label {
+  font-weight: bold;
+}
+
 .doc-meta {
   width: 60%;
   margin-top: 0;
@@ -119,13 +178,26 @@ body {
   width: 34%;
 }
 
+.subtotal-line {
+  margin-top: 10pt;
+  margin-bottom: 4pt;
+  text-align: center;
+  font-size: 8pt;
+  color: #333333;
+}
+
 .total-line {
-  margin-top: 14pt;
+  margin-top: 10pt;
   margin-bottom: 14pt;
   padding-bottom: 2pt;
   font-weight: bold;
   text-align: center;
   font-size: 9pt;
+}
+
+.total-underline {
+  border-bottom: 0.9pt solid #111111;
+  padding-bottom: 1.5pt;
 }
 
 .details-band {
@@ -147,5 +219,35 @@ body {
   font-weight: bold;
   width: 24%;
   white-space: nowrap;
+}
+
+.details-extra {
+  width: 30%;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.terms-block {
+  margin-top: 8pt;
+  margin-bottom: 18pt;
+  font-size: 8pt;
+  color: #222222;
+  line-height: 1.35;
+}
+
+.signature-block {
+  margin-top: 24pt;
+  margin-bottom: 16pt;
+  font-size: 8.5pt;
+  line-height: 1.35;
+}
+
+.legal-footer {
+  margin-top: 14pt;
+  padding-top: 6pt;
+  border-top: 0.5pt solid #cccccc;
+  font-size: 7.5pt;
+  color: #444444;
+  line-height: 1.35;
 }
 

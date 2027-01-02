@@ -402,8 +402,23 @@
     const cid = activeConsignment.id;
     const rows: UnifiedDocRow[] = [];
 
-    // 1. Self-produced okuri PDFs (store-once for finalized shipments, dynamic for drafts)
+    const legacyInvoice = activeFiles.find((f) => f.category?.trim().toLowerCase() === 'invoicedoc');
+
+    // 1. Self-produced okuri PDFs (preserving legacy invoices verbatim; ZUGFeRD PDF/A-3 only for new invoices)
     for (const def of SELF_PRODUCED_PDFS) {
+      if (def.key === 'commercial_invoice' && legacyInvoice) {
+        rows.push({
+          key: `legacy-invoice-${legacyInvoice.id}`,
+          name: legacyInvoice.file_name || def.label,
+          href: `/api/consignments/${cid}/pdf/commercial_invoice`,
+          sourceLabel: 'Legacy Archive · Immutable',
+          sourceTone: 'ok',
+          sizeText: formatBytes(legacyInvoice.size_bytes),
+          timeText: legacyInvoice.created_at ? formatDateTime(legacyInvoice.created_at) : '—',
+          tooltip: `Preserved original legacy invoice (${legacyInvoice.file_name}) — served verbatim and immutable under GoBD`
+        });
+        continue;
+      }
       const stored = activeGeneratedPDFs[def.key];
       if (stored) {
         rows.push({
@@ -438,30 +453,9 @@
       }
     }
 
-    // 1b. Standalone structured ZUGFeRD / Factur-X & XRechnung CII XML e-invoices
-    rows.push({
-      key: 'einvoice-xml',
-      name: 'E-Invoice (factur-x.xml)',
-      href: `/api/consignments/${cid}/einvoice.xml`,
-      sourceLabel: 'ZUGFeRD · EN 16931',
-      sourceTone: 'ok',
-      sizeText: 'XML',
-      timeText: 'on demand',
-      tooltip: 'Download structured Factur-X / ZUGFeRD EN 16931 CrossIndustryInvoice XML'
-    });
-    rows.push({
-      key: 'einvoice-xrechnung',
-      name: 'E-Invoice (xrechnung.xml)',
-      href: `/api/consignments/${cid}/einvoice.xml?profile=XRECHNUNG`,
-      sourceLabel: 'XRechnung · 3.0',
-      sourceTone: 'neutral',
-      sizeText: 'XML',
-      timeText: 'on demand',
-      tooltip: 'Download structured XRechnung 3.0 CrossIndustryInvoice XML'
-    });
-
-    // 2. Legacy archive files (dFile from tEx)
+    // 2. Legacy archive files (dFile from tEx; legacy InvoiceDoc already surfaced as immutable primary invoice above)
     for (const f of activeFiles) {
+      if (legacyInvoice && f.id === legacyInvoice.id) continue;
       rows.push({
         key: `file-${f.id}`,
         name: f.file_name,

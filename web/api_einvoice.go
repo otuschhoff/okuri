@@ -45,6 +45,7 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 		recipient, _ = s.deps.MasterData.ResolveConsignmentRecipient(ctx, c)
 		sellerAddr, _ = s.deps.MasterData.ResolveCompanyAddress(ctx, c.Company)
 		docs, _ = s.deps.MasterData.ListConsignmentDocuments(ctx, c.ID, c.MainDocumentID)
+		s.enrichDocumentForwarderNames(ctx, docs, nil)
 	}
 
 	docMeta := selectInvoiceDocumentMeta(docs)
@@ -61,12 +62,15 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 			ItemNumber:    it.ItemNumber,
 			Part:          it.Part,
 			Description:   it.Description1,
+			Description2:  it.Description2,
 			CommodityCode: commodity,
 			Quantity:      it.Quantity,
 			QuantityUnit:  it.QuantityUnit,
 			UnitCode:      reports.MapUNECERec20Unit(it.QuantityUnit),
 		})
 	}
+
+	pack := s.summarizeConsignmentPacking(ctx, c.GUID)
 
 	sellerCfg := invCfg.SellerForCompany(c.Company)
 	seller := reports.SellerInfo{
@@ -87,6 +91,13 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 		ContactName:             sellerCfg.ContactName,
 		ContactPhone:            sellerCfg.ContactPhone,
 		ContactEmail:            sellerCfg.ContactEmail,
+		Fax:                     sellerCfg.Fax,
+		Website:                 sellerCfg.Website,
+		LogoText:                sellerCfg.LogoText,
+		LogoTagline:             sellerCfg.LogoTagline,
+		Signatory:               sellerCfg.Signatory,
+		TermsText:               sellerCfg.TermsText,
+		LegalFooterLines:        sellerCfg.LegalFooterLines,
 		IBAN:                    sellerCfg.IBAN,
 		AccountName:             sellerCfg.AccountName,
 		BIC:                     sellerCfg.BIC,
@@ -97,12 +108,22 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 		currency = strings.TrimSpace(docMeta.Currency)
 	}
 
+	signatory := strings.TrimSpace(sellerCfg.Signatory)
+	if signatory == "" && docMeta != nil && strings.TrimSpace(docMeta.SalesExecutive) != "" {
+		signatory = strings.TrimSpace(docMeta.SalesExecutive)
+	}
+
 	in := reports.ZUGFeRDInvoiceInput{
 		Consignment:      c,
 		Document:         docMeta,
 		Seller:           seller,
 		Buyer:            recipient,
 		BuyerCountry:     c.DestinationCountry,
+		PackingSummary:   pack.summary,
+		PackingDims:      pack.dims,
+		GrossWeight:      pack.grossWt,
+		NetWeight:        pack.netWt,
+		Signatory:        signatory,
 		Lines:            lines,
 		Profile:          profile,
 		Currency:         currency,
@@ -111,6 +132,103 @@ func (s *Server) buildZUGFeRDInvoiceInput(
 		PaymentTermsText: invCfg.PaymentTermsText,
 	}
 	return in, profile, nil
+}
+
+const mmPerCM = 10.0
+
+func packingNodeLabel(n domain.Packing) string {
+	if lbl := strings.TrimSpace(n.PackingCode); lbl != "" {
+		return lbl
+	}
+	if lbl := strings.TrimSpace(n.Description); lbl != "" {
+		return lbl
+	}
+	return "Parcel"
+}
+
+func packingNodeNetWeight(n domain.Packing) float64 {
+	if cWt, ok := parseDecimalFloat(n.ContentWeight); ok && cWt > 0 {
+		return cWt
+	}
+	g, gOk := parseDecimalFloat(n.GrossWeight)
+	tWt, tOk := parseDecimalFloat(n.Tare)
+	if gOk && tOk && g > 0 && tWt >= 0 && g > tWt {
+		return g - tWt
+	}
+	return 0
+}
+
+func packingNodeDimsCM(n domain.Packing) string {
+	l, lOk := parseDecimalFloat(n.Length)
+	w, wOk := parseDecimalFloat(n.Width)
+	h, hOk := parseDecimalFloat(n.Height)
+	if !lOk || !wOk || !hOk || l <= 0 || w <= 0 || h <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.0f × %.0f × %.0f cm", l/mmPerCM, w/mmPerCM, h/mmPerCM)
+}
+
+type packingSummaryInfo struct {
+	summary string
+	dims    string
+	grossWt string
+	netWt   string
+}
+
+func (s *Server) summarizeConsignmentPacking(ctx context.Context, ownerGUID string) packingSummaryInfo {
+	if s.deps.Packing == nil || strings.TrimSpace(ownerGUID) == "" {
+		return packingSummaryInfo{}
+	}
+	nodes, err := s.deps.Packing.ListPackingByOwner(ctx, ownerGUID)
+	if err != nil || len(nodes) == 0 {
+		return packingSummaryInfo{}
+	}
+	var out packingSummaryInfo
+	counts := make(map[string]int)
+	var order []string
+	var totalGross, totalNet float64
+	for _, n := range nodes {
+		if n.IsPart {
+			continue
+		}
+		label := packingNodeLabel(n)
+		if counts[label] == 0 {
+			order = append(order, label)
+		}
+		counts[label]++
+		if g, ok := parseDecimalFloat(n.GrossWeight); ok && g > 0 {
+			totalGross += g
+		}
+		totalNet += packingNodeNetWeight(n)
+		if out.dims == "" {
+			out.dims = packingNodeDimsCM(n)
+		}
+	}
+	if len(order) > 0 {
+		parts := make([]string, 0, len(order))
+		for _, k := range order {
+			parts = append(parts, fmt.Sprintf("%d %s", counts[k], k))
+		}
+		out.summary = strings.Join(parts, ", ")
+	}
+	if totalGross > 0 {
+		out.grossWt = fmt.Sprintf("%.2f kg", totalGross)
+	}
+	if totalNet > 0 {
+		out.netWt = fmt.Sprintf("%.2f kg", totalNet)
+	}
+	return out
+}
+
+func parseDecimalFloat(d domain.Decimal) (float64, bool) {
+	if d.IsZero() {
+		return 0, false
+	}
+	var f float64
+	if _, err := fmt.Sscanf(d.String(), "%f", &f); err != nil {
+		return 0, false
+	}
+	return f, true
 }
 
 func selectInvoiceDocumentMeta(docs []store.ConsignmentDocument) *reports.ConsignmentDocumentMeta {
@@ -138,6 +256,9 @@ func selectInvoiceDocumentMeta(docs []store.ConsignmentDocument) *reports.Consig
 		InvoiceNumber:   chosen.InvoiceNumber,
 		ReferenceNumber: chosen.ReferenceNumber,
 		Incoterm:        chosen.Incoterm,
+		ForwarderName:   firstNonEmptyStr(chosen.ForwarderName, chosen.Forwarder),
+		SalesExecutive:  chosen.SalesExecutive,
+		GrossWeight:     chosen.GrossWeight,
 		Currency:        chosen.Currency,
 		TotalSum:        chosen.TotalSum,
 	}
@@ -188,6 +309,10 @@ func (s *Server) handleConsignmentEInvoiceXML(w http.ResponseWriter, r *http.Req
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	if _, hasLegacy := s.findLegacyInvoiceFile(r.Context(), c); hasLegacy {
+		writeJSONError(w, http.StatusConflict, "legacy commercial invoice already exists; parallel e-invoice XML generation is disabled to prevent duplicate invoicing")
 		return
 	}
 	in, profile, err := s.buildZUGFeRDInvoiceInput(r.Context(), c, r.URL.Query().Get("profile"))

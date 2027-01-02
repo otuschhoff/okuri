@@ -1,8 +1,29 @@
 {{define "document"}}
+{{if or .Source.SellerName .Source.SellerAddress .Source.LogoText .Source.LogoDataURI}}
+<table class="letterhead">
+  <tbody>
+    <tr>
+      <td class="letterhead-left">
+        {{if .Source.SellerName}}<div class="letterhead-company">{{.Source.SellerName}}</div>{{end}}
+        {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
+        {{if or .Source.SellerPhone .Source.SellerFax}}
+        <div>{{if .Source.SellerPhone}}Tel {{.Source.SellerPhone}}{{end}}{{if and .Source.SellerPhone .Source.SellerFax}}, {{end}}{{if .Source.SellerFax}}Fax {{.Source.SellerFax}}{{end}}</div>
+        {{end}}
+        {{if .Source.SellerWebsite}}<div>{{.Source.SellerWebsite}}</div>{{end}}
+      </td>
+      <td class="letterhead-right">
+        {{if .Source.LogoText}}<div class="letterhead-logo-text">{{.Source.LogoText}}</div>{{end}}
+        {{if .Source.LogoTagline}}<div class="letterhead-logo-tagline">{{.Source.LogoTagline}}</div>{{end}}
+      </td>
+    </tr>
+  </tbody>
+</table>
+{{end}}
+
 <table class="doc-meta">
   <tbody>
     <tr>
-      <td class="doc-meta-title">COMMERCIAL INVOICE:</td>
+      <td class="doc-meta-title">{{if .Source.InvoiceTitle}}{{.Source.InvoiceTitle}}{{else}}COMMERCIAL INVOICE:{{end}}</td>
       <td>{{if .Source.InvoiceNumber}}{{.Source.InvoiceNumber}}{{else}}{{.Source.ConsignmentNumber}}{{end}}</td>
     </tr>
     <tr>
@@ -19,24 +40,43 @@
 <table class="addr-grid">
   <thead>
     <tr>
-      <th>Billing / Customer</th>
-      <th>Seller &amp; Shipment Details</th>
+      <th>Billing Address</th>
+      <th>Shipping Address</th>
     </tr>
   </thead>
   <tbody>
     <tr>
       <td>
-        <div>{{.Source.RecipientName}}</div>
-        <div>{{.Source.RecipientAddress}}</div>
-        {{if .Source.BuyerCountry}}<div>Country: {{.Source.BuyerCountry}}</div>{{end}}
-        {{if .Source.CustomerVAT}}<div>Buyer VAT ID: {{.Source.CustomerVAT}}</div>{{end}}
+        {{if .Source.RecipientName}}<div>{{.Source.RecipientName}}</div>{{end}}
+        {{if .Source.RecipientName2}}<div>{{.Source.RecipientName2}}</div>{{end}}
+        {{if .Source.RecipientStreet}}<div>{{.Source.RecipientStreet}}</div>{{end}}
+        {{if .Source.RecipientCityLine}}<div>{{.Source.RecipientCityLine}}</div>{{end}}
+        {{if and (not .Source.RecipientStreet) (not .Source.RecipientCityLine) .Source.RecipientAddress}}<div>{{.Source.RecipientAddress}}</div>{{end}}
+        {{if .Source.BuyerCountry}}<div>{{.Source.BuyerCountry}}</div>{{end}}
+        {{if .Source.CustomerVAT}}<div>VAT ID: {{.Source.CustomerVAT}}</div>{{end}}
       </td>
       <td>
-        {{if .Source.SellerName}}<div>{{.Source.SellerName}}</div>{{end}}
-        {{if .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
-        {{if .Source.SellerVAT}}<div>Seller VAT ID: {{.Source.SellerVAT}}</div>{{end}}
-        {{if .Source.Incoterm}}<div>Incoterm: {{.Source.Incoterm}}</div>{{end}}
-        <div>Trade Country: {{.Source.TradeCountry}} · Currency: {{.Source.Currency}}</div>
+        {{if .Source.ShippingName}}<div>{{.Source.ShippingName}}</div>{{end}}
+        {{if .Source.ShippingName2}}<div>{{.Source.ShippingName2}}</div>{{end}}
+        {{if .Source.ShippingStreet}}<div>{{.Source.ShippingStreet}}</div>{{end}}
+        {{if .Source.ShippingCityLine}}<div>{{.Source.ShippingCityLine}}</div>{{end}}
+        {{if and (not .Source.ShippingStreet) (not .Source.ShippingCityLine) .Source.RecipientAddress}}<div>{{.Source.RecipientAddress}}</div>{{end}}
+        {{if .Source.ShippingCountry}}<div>{{.Source.ShippingCountry}}</div>{{end}}
+        {{if .Source.ShippingContact}}<div>Contact Person: {{.Source.ShippingContact}}</div>{{end}}
+        {{if .Source.ShippingPhone}}<div>Phone: {{.Source.ShippingPhone}}</div>{{end}}
+      </td>
+    </tr>
+  </tbody>
+</table>
+
+<table class="ref-band">
+  <tbody>
+    <tr>
+      <td class="ref-col">
+        <span class="ref-label">Deliverynote Number</span>{{if .Source.DeliveryNoteNo}}&nbsp;&nbsp;{{.Source.DeliveryNoteNo}}{{end}}
+      </td>
+      <td class="ref-col">
+        <span class="ref-label">Order Number</span>{{if .Source.OrderNumber}}&nbsp;&nbsp;{{.Source.OrderNumber}}{{end}}
       </td>
     </tr>
   </tbody>
@@ -58,8 +98,10 @@
     <tr>
       <td class="nowrap w-xs">{{.ItemNumber}}</td>
       <td class="w-xl">
-        <div>{{.Part}}{{if .Description}} - {{.Description}}{{end}}</div>
+        <div>{{.Part}}{{if .Description}} {{.Description}}{{end}}</div>
+        {{if .Description2}}<div class="item-sub">{{.Description2}}</div>{{end}}
         {{if .CommodityCode}}<div class="item-sub">HS-CODE: {{.CommodityCode}}</div>{{end}}
+        {{if .CountryOfOrigin}}<div class="item-sub">COUNTRY OF ORIGIN: {{.CountryOfOrigin}}</div>{{end}}
       </td>
       <td class="num w-sm">{{.Quantity}}{{if .QuantityUnit}} {{.QuantityUnit}}{{end}}</td>
       <td class="num w-md">{{.UnitPrice}}</td>
@@ -70,41 +112,106 @@
   </tbody>
 </table>
 
-{{if .Source.NetAmount}}
-<div class="total-line">NET {{.Source.Currency}} {{.Source.NetAmount}} · VAT ({{.Source.VATCategory}} {{.Source.VATRatePercent}}%) {{.Source.Currency}} {{.Source.TaxAmount}}</div>
+{{if and .Source.NetAmount .Source.TaxAmount (ne .Source.TaxAmount "0.00")}}
+<div class="subtotal-line">NET {{.Source.Currency}} {{.Source.NetAmount}} · VAT ({{.Source.VATCategory}} {{.Source.VATRatePercent}}%) {{.Source.Currency}} {{.Source.TaxAmount}}</div>
 {{end}}
-<div class="total-line">TOTAL {{.Source.Currency}} {{.Source.TotalAmount}}</div>
+<div class="total-line"><span class="total-underline">TOTAL {{.Source.Currency}} {{.Source.TotalAmount}}</span></div>
 
 <table class="details-band">
   <tbody>
+    {{if .Source.ShippingDelivery}}
     <tr>
-      <td class="details-label">Consignment:</td>
-      <td>#{{.Source.ConsignmentNumber}} (Company {{.Source.Company}})</td>
+      <td class="details-label">Shipping Delivery:</td>
+      <td>{{.Source.ShippingDelivery}}</td>
+      <td class="details-extra"></td>
     </tr>
+    {{end}}
+    {{if .Source.Incoterm}}
+    <tr>
+      <td class="details-label">Terms of Delivery:</td>
+      <td>{{.Source.Incoterm}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
+    {{if .Source.ForwarderName}}
+    <tr>
+      <td class="details-label">Forwarder:</td>
+      <td>{{.Source.ForwarderName}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
+    {{if or .Source.PackingSummary .Source.PackingDims}}
+    <tr>
+      <td class="details-label">Packing Type:</td>
+      <td>{{.Source.PackingSummary}}</td>
+      <td class="details-extra">{{.Source.PackingDims}}</td>
+    </tr>
+    {{end}}
+    {{if .Source.GrossWeight}}
+    <tr>
+      <td class="details-label">Gross Weight:</td>
+      <td>{{.Source.GrossWeight}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
+    {{if .Source.NetWeight}}
+    <tr>
+      <td class="details-label">Net Weight:</td>
+      <td>{{.Source.NetWeight}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
     {{if .Source.PaymentTerms}}
     <tr>
       <td class="details-label">Payment Terms:</td>
       <td>{{.Source.PaymentTerms}}</td>
-    </tr>
-    {{end}}
-    {{if .Source.SellerIBAN}}
-    <tr>
-      <td class="details-label">Bank Details:</td>
-      <td>IBAN {{.Source.SellerIBAN}}{{if .Source.SellerBIC}} · BIC {{.Source.SellerBIC}}{{end}}</td>
+      <td class="details-extra"></td>
     </tr>
     {{end}}
     {{if .Source.VATExemptionReason}}
     <tr>
       <td class="details-label">VAT Note:</td>
       <td>{{.Source.VATExemptionReason}}</td>
+      <td class="details-extra"></td>
+    </tr>
+    {{end}}
+    {{if .Source.SellerIBAN}}
+    <tr>
+      <td class="details-label">Bank Details:</td>
+      <td>IBAN {{.Source.SellerIBAN}}{{if .Source.SellerBIC}} · BIC {{.Source.SellerBIC}}{{end}}</td>
+      <td class="details-extra"></td>
     </tr>
     {{end}}
     {{if .Source.ZUGFeRDProfile}}
     <tr>
       <td class="details-label">E-Invoice:</td>
       <td>ZUGFeRD / Factur-X ({{.Source.ZUGFeRDProfile}} · {{.Source.ZUGFeRDAttachment}})</td>
+      <td class="details-extra"></td>
     </tr>
     {{end}}
+    <tr>
+      <td class="details-label">Consignment:</td>
+      <td>#{{.Source.ConsignmentNumber}} (Company {{.Source.Company}})</td>
+      <td class="details-extra"></td>
+    </tr>
   </tbody>
 </table>
+
+{{if .Source.TermsText}}
+<div class="terms-block">{{.Source.TermsText}}</div>
+{{end}}
+
+{{if or .Source.Signatory .Source.SellerName}}
+<div class="signature-block">
+  {{if .Source.Signatory}}<div>i.A. {{.Source.Signatory}}</div>{{end}}
+  {{if .Source.SellerName}}<div>{{.Source.SellerName}}</div>{{end}}
+</div>
+{{end}}
+
+{{if or .Source.LegalFooterLines .Source.SellerVAT}}
+<div class="legal-footer">
+  {{range .Source.LegalFooterLines}}<div>{{.}}</div>{{end}}
+  {{if and (not .Source.LegalFooterLines) .Source.SellerVAT}}<div>VAT ID No. {{.Source.SellerVAT}}{{if .Source.SellerIBAN}} · IBAN: {{.Source.SellerIBAN}}{{end}}{{if .Source.SellerBIC}} · BIC: {{.Source.SellerBIC}}{{end}}</div>{{end}}
+</div>
+{{end}}
 {{end}}

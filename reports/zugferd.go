@@ -64,6 +64,14 @@ type SellerInfo struct {
 	ContactName             string
 	ContactPhone            string
 	ContactEmail            string
+	Fax                     string
+	Website                 string
+	LogoText                string
+	LogoTagline             string
+	LogoDataURI             string
+	Signatory               string
+	TermsText               string
+	LegalFooterLines        []string
 	IBAN                    string
 	AccountName             string
 	BIC                     string
@@ -80,6 +88,9 @@ type ConsignmentDocumentMeta struct {
 	InvoiceNumber   string
 	ReferenceNumber string
 	Incoterm        string
+	ForwarderName   string
+	SalesExecutive  string
+	GrossWeight     string
 	Currency        string
 	TotalSum        string
 }
@@ -93,6 +104,12 @@ type ZUGFeRDInvoiceInput struct {
 	Buyer            domain.Address
 	BuyerCountry     string
 	BuyerEmail       string
+	ShippingDelivery string
+	PackingSummary   string
+	PackingDims      string
+	GrossWeight      string
+	NetWeight        string
+	Signatory        string
 	Lines            []InvoiceLine
 	Profile          zugferd.ConformanceLevel
 	Currency         string
@@ -729,16 +746,70 @@ func BuildCommercialInvoicePayloadFromZUGFeRD(
 	if err != nil {
 		return nil, err
 	}
+	invoiceTitle := "COMMERCIAL INVOICE:"
+	if in.Document != nil && strings.EqualFold(strings.TrimSpace(in.Document.DocumentType), "RF") {
+		invoiceTitle = "CUSTOMS INVOICE:"
+	}
+	base["InvoiceTitle"] = invoiceTitle
 	base["InvoiceNumber"] = inv.ID
 	base["InvoiceDate"] = inv.IssueDate.UTC().Format(dateDisplayLayout)
 	base["BuyerReference"] = inv.BuyerReference
 	base["SellerName"] = inv.Seller.Name
 	base["SellerAddress"] = formatPostalAddress(inv.Seller.Address)
+	base["SellerPhone"] = strings.TrimSpace(in.Seller.ContactPhone)
+	base["SellerFax"] = strings.TrimSpace(in.Seller.Fax)
+	base["SellerWebsite"] = strings.TrimSpace(in.Seller.Website)
+	base["LogoText"] = strings.TrimSpace(in.Seller.LogoText)
+	base["LogoTagline"] = strings.TrimSpace(in.Seller.LogoTagline)
+	base["LogoDataURI"] = strings.TrimSpace(in.Seller.LogoDataURI)
 	base["SellerVAT"] = inv.Seller.VATID
 	base["SellerTaxNumber"] = inv.Seller.TaxNumber
 	base["BuyerCountry"] = inv.Buyer.Address.CountryCode
+	base["ShippingCountry"] = inv.Buyer.Address.CountryCode
 	base["ZUGFeRDProfile"] = string(meta.profile)
 	base["ZUGFeRDAttachment"] = zugferd.DefaultAttachmentFileName(meta.profile)
+	base["ShippingDelivery"] = strings.TrimSpace(in.ShippingDelivery)
+	base["PackingSummary"] = strings.TrimSpace(in.PackingSummary)
+	base["PackingDims"] = strings.TrimSpace(in.PackingDims)
+	base["GrossWeight"] = strings.TrimSpace(in.GrossWeight)
+	base["NetWeight"] = strings.TrimSpace(in.NetWeight)
+	base["TermsText"] = strings.TrimSpace(in.Seller.TermsText)
+	signatory := strings.TrimSpace(in.Signatory)
+	if signatory == "" {
+		signatory = strings.TrimSpace(in.Seller.Signatory)
+	}
+	base["Signatory"] = signatory
+	base["LegalFooterLines"] = in.Seller.LegalFooterLines
+	applyDocumentMetaToPayload(base, in.Document)
+	applyPaymentAndTotalsToPayload(base, inv)
+	base["VATCategory"] = meta.vatClass.categoryCode
+	base["VATRatePercent"] = fmt.Sprintf("%.2f", meta.vatClass.ratePercent)
+	base["VATExemptionReason"] = meta.vatClass.exemptText
+	return base, nil
+}
+
+func applyDocumentMetaToPayload(base map[string]any, doc *ConsignmentDocumentMeta) {
+	if doc == nil {
+		return
+	}
+	base["DeliveryNoteNo"] = strings.TrimSpace(doc.DeliveryNoteNo)
+	orderNr := strings.TrimSpace(doc.CustomerOrderNr)
+	if orderNr == "" {
+		orderNr = strings.TrimSpace(doc.OrderNumber)
+	}
+	base["OrderNumber"] = orderNr
+	if fwd := strings.TrimSpace(doc.ForwarderName); fwd != "" {
+		base["ForwarderName"] = fwd
+	}
+	if inc := strings.TrimSpace(doc.Incoterm); inc != "" {
+		base["Incoterm"] = inc
+	}
+	if base["GrossWeight"] == "" && strings.TrimSpace(doc.GrossWeight) != "" {
+		base["GrossWeight"] = strings.TrimSpace(doc.GrossWeight)
+	}
+}
+
+func applyPaymentAndTotalsToPayload(base map[string]any, inv zugferd.Invoice) {
 	if inv.PaymentTerms != nil {
 		base["PaymentTerms"] = inv.PaymentTerms.Description
 		if !inv.PaymentTerms.DueDate.IsZero() {
@@ -749,24 +820,18 @@ func BuildCommercialInvoicePayloadFromZUGFeRD(
 		base["SellerIBAN"] = inv.PaymentMeans.IBAN
 		base["SellerBIC"] = inv.PaymentMeans.BIC
 	}
-	if in.Document != nil && strings.TrimSpace(in.Document.Incoterm) != "" {
-		base["Incoterm"] = strings.TrimSpace(in.Document.Incoterm)
+	if inv.Totals == nil {
+		return
 	}
-	if inv.Totals != nil {
-		if netDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.TaxBasisTotal)); dErr == nil {
-			base["NetAmount"] = formatAccountingMoney(netDec)
-		}
-		if taxDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.TaxTotal)); dErr == nil {
-			base["TaxAmount"] = formatAccountingMoney(taxDec)
-		}
-		if grossDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.GrandTotal)); dErr == nil {
-			base["TotalAmount"] = formatAccountingMoney(grossDec)
-		}
+	if netDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.TaxBasisTotal)); dErr == nil {
+		base["NetAmount"] = formatAccountingMoney(netDec)
 	}
-	base["VATCategory"] = meta.vatClass.categoryCode
-	base["VATRatePercent"] = fmt.Sprintf("%.2f", meta.vatClass.ratePercent)
-	base["VATExemptionReason"] = meta.vatClass.exemptText
-	return base, nil
+	if taxDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.TaxTotal)); dErr == nil {
+		base["TaxAmount"] = formatAccountingMoney(taxDec)
+	}
+	if grossDec, dErr := domain.ParseDecimal(fmt.Sprintf("%.2f", inv.Totals.GrandTotal)); dErr == nil {
+		base["TotalAmount"] = formatAccountingMoney(grossDec)
+	}
 }
 
 func formatPostalAddress(a zugferd.PostalAddress) string {

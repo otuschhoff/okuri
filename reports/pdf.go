@@ -361,12 +361,22 @@ type InvoiceLine struct {
 	ItemNumber        domain.Decimal
 	Part              string
 	Description       string
+	Description2      string
 	CommodityCode     string
+	CountryOfOrigin   string
 	Quantity          domain.Decimal
 	QuantityUnit      string
 	UnitCode          string
 	UnitPrice         domain.Decimal
 	ExplicitLineTotal *domain.Decimal
+}
+
+func formatInvoicePos(d domain.Decimal) string {
+	s := formatCleanDecimal(d)
+	if len(s) == 1 && s[0] >= '0' && s[0] <= '9' {
+		return "0" + s
+	}
+	return s
 }
 
 // BuildCommercialInvoicePayload converts consignment & priced lines into template source data for [DocCommercialInvoice].
@@ -396,36 +406,66 @@ func BuildCommercialInvoicePayload(
 			return nil, fmt.Errorf("invoice grand total: %w", err)
 		}
 		rows = append(rows, map[string]any{
-			"ItemNumber":    formatCleanDecimal(l.ItemNumber),
-			keyPart:         l.Part,
-			keyDescription:  l.Description,
-			"CommodityCode": l.CommodityCode,
-			keyQuantity:     formatCleanDecimal(l.Quantity),
-			keyQuantityUnit: formatUnitEN(l.QuantityUnit),
-			"UnitPrice":     formatAccountingMoney(l.UnitPrice),
-			"LineTotal":     formatAccountingMoney(lt),
+			"ItemNumber":      formatInvoicePos(l.ItemNumber),
+			keyPart:           l.Part,
+			keyDescription:    l.Description,
+			"Description2":    l.Description2,
+			"CommodityCode":   l.CommodityCode,
+			"CountryOfOrigin": l.CountryOfOrigin,
+			keyQuantity:       formatCleanDecimal(l.Quantity),
+			keyQuantityUnit:   formatUnitEN(l.QuantityUnit),
+			"UnitPrice":       formatAccountingMoney(l.UnitPrice),
+			"LineTotal":       formatAccountingMoney(lt),
 		})
 	}
 	return map[string]any{
 		keyConsignmentNumber: c.ConsignmentNumber,
 		keyCompany:           c.Company,
 		keyConsignmentDate:   c.ConsignmentDate.UTC().Format(dateDisplayLayout),
+		"InvoiceTitle":       "COMMERCIAL INVOICE:",
 		"InvoiceNumber":      "",
 		"InvoiceDate":        "",
+		"DeliveryNoteNo":     "",
+		"OrderNumber":        "",
 		"BuyerReference":     "",
 		"RecipientName":      recipient.Name1,
+		"RecipientName2":     recipient.Name2,
+		"RecipientStreet":    strings.TrimSpace(strings.TrimSpace(recipient.Street1) + " " + strings.TrimSpace(recipient.HouseNumber)),
+		"RecipientCityLine":  strings.TrimSpace(strings.TrimSpace(recipient.Zip) + " " + strings.TrimSpace(recipient.City)),
 		"RecipientAddress":   formatAddressLine(recipient),
 		"BuyerCountry":       c.DestinationCountry,
 		keyCustomerVAT:       c.CustomerVATNumber,
+		"ShippingName":       recipient.Name1,
+		"ShippingName2":      recipient.Name2,
+		"ShippingStreet":     strings.TrimSpace(strings.TrimSpace(recipient.Street1) + " " + strings.TrimSpace(recipient.HouseNumber)),
+		"ShippingCityLine":   strings.TrimSpace(strings.TrimSpace(recipient.Zip) + " " + strings.TrimSpace(recipient.City)),
+		"ShippingCountry":    c.DestinationCountry,
+		"ShippingContact":    "",
+		"ShippingPhone":      "",
 		"SellerName":         "",
 		"SellerAddress":      "",
+		"SellerPhone":        "",
+		"SellerFax":          "",
+		"SellerWebsite":      "",
+		"LogoText":           "",
+		"LogoTagline":        "",
+		"LogoDataURI":        "",
 		"SellerVAT":          "",
 		"SellerTaxNumber":    "",
 		"SellerIBAN":         "",
 		"SellerBIC":          "",
+		"ShippingDelivery":   "",
 		"Incoterm":           "",
+		"ForwarderName":      "",
+		"PackingSummary":     "",
+		"PackingDims":        "",
+		"GrossWeight":        "",
+		"NetWeight":          "",
 		"PaymentTerms":       "",
 		"DueDate":            "",
+		"TermsText":          "",
+		"Signatory":          "",
+		"LegalFooterLines":   []string{},
 		"TradeCountry":       c.TradeCountry,
 		"Currency":           currency,
 		"Lines":              rows,

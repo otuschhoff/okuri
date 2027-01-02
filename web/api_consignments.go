@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -593,6 +594,43 @@ func (s *Server) tryServeStoredConsignmentPDF(w http.ResponseWriter, r *http.Req
 	return true
 }
 
+func (s *Server) findLegacyInvoiceFile(ctx context.Context, c domain.Consignment) (store.StoredFile, bool) {
+	if s.deps.MasterData == nil || strings.TrimSpace(c.GUID) == "" {
+		return store.StoredFile{}, false
+	}
+	files, err := s.deps.MasterData.ListFilesByOwner(ctx, c.GUID)
+	if err != nil {
+		return store.StoredFile{}, false
+	}
+	for _, f := range files {
+		if strings.EqualFold(strings.TrimSpace(f.Category), "InvoiceDoc") && f.SizeBytes > 0 {
+			return f, true
+		}
+	}
+	return store.StoredFile{}, false
+}
+
+// tryServeLegacyInvoicePDF serves an archived legacy InvoiceDoc from dFile verbatim
+// without modification so GoBD immutability of already-issued legacy invoices is guaranteed.
+func (s *Server) tryServeLegacyInvoicePDF(w http.ResponseWriter, r *http.Request, c domain.Consignment) bool {
+	f, found := s.findLegacyInvoiceFile(r.Context(), c)
+	if !found {
+		return false
+	}
+	name, data, err := s.deps.MasterData.GetFileContent(r.Context(), f.ID)
+	if err != nil || len(data) == 0 {
+		return false
+	}
+	if strings.TrimSpace(name) == "" {
+		name = consignmentPDFDownloadName(c, reports.DocCommercialInvoice)
+	}
+	sum := sha256.Sum256(data)
+	w.Header().Set("X-Document-Source", "legacy")
+	w.Header().Set("X-Content-SHA256", hex.EncodeToString(sum[:]))
+	writePDF(w, name, data)
+	return true
+}
+
 func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 	id, ok := parsePositivePathID(w, r, "invalid consignment id")
 	if !ok {
@@ -602,6 +640,11 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+
+	// Preserve already-created legacy invoices verbatim; never regenerate or overwrite them.
+	if docType == reports.DocCommercialInvoice && s.tryServeLegacyInvoicePDF(w, r, c) {
 		return
 	}
 
@@ -634,19 +677,36 @@ func (s *Server) handleConsignmentPDF(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-EInvoice-XML", zugferd.DefaultAttachmentFileName(einvoiceProfile))
 	}
 
-	sourceLabel := "dynamic"
-	if shouldFreeze && s.deps.BlobStore != nil {
-		if stored, pErr := s.deps.BlobStore.Put(r.Context(), entityConsignment, strconv.Itoa(c.ID), blobDocType, downloadName, pdfBytes); pErr == nil {
-			w.Header().Set("X-Content-SHA256", stored.SHA256)
-			sourceLabel = "generated"
-			if regenerate {
-				sourceLabel = "regenerated"
-			}
-			s.recordPDFGenerationAudit(r, c.ID, string(docType), sourceLabel, stored.SHA256)
-		}
-	}
+	sourceLabel := s.maybeStoreConsignmentPDF(r, c.ID, docType, blobDocType, downloadName, pdfBytes, shouldFreeze, regenerate, w)
 	w.Header().Set("X-Document-Source", sourceLabel)
 	writePDF(w, downloadName, pdfBytes)
+}
+
+func (s *Server) maybeStoreConsignmentPDF(
+	r *http.Request,
+	consignmentID int,
+	docType reports.DocumentType,
+	blobDocType string,
+	downloadName string,
+	pdfBytes []byte,
+	shouldFreeze bool,
+	regenerate bool,
+	w http.ResponseWriter,
+) string {
+	if !shouldFreeze || s.deps.BlobStore == nil {
+		return "dynamic"
+	}
+	stored, err := s.deps.BlobStore.Put(r.Context(), entityConsignment, strconv.Itoa(consignmentID), blobDocType, downloadName, pdfBytes)
+	if err != nil {
+		return "dynamic"
+	}
+	w.Header().Set("X-Content-SHA256", stored.SHA256)
+	sourceLabel := "generated"
+	if regenerate {
+		sourceLabel = "regenerated"
+	}
+	s.recordPDFGenerationAudit(r, consignmentID, string(docType), sourceLabel, stored.SHA256)
+	return sourceLabel
 }
 
 func (s *Server) handleRegenerateConsignmentPDF(w http.ResponseWriter, r *http.Request) {
@@ -654,14 +714,20 @@ func (s *Server) handleRegenerateConsignmentPDF(w http.ResponseWriter, r *http.R
 	if !ok {
 		return
 	}
-	if s.deps.BlobStore == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "document blob store not configured")
-		return
-	}
 	docType := normalizeConsignmentDocType(r.PathValue("docType"))
 	c, err := s.deps.Consignments.GetConsignment(r.Context(), id)
 	if err != nil {
 		writeDomainError(w, err)
+		return
+	}
+	if docType == reports.DocCommercialInvoice {
+		if _, hasLegacy := s.findLegacyInvoiceFile(r.Context(), c); hasLegacy {
+			writeJSONError(w, http.StatusConflict, "legacy commercial invoice is preserved verbatim and cannot be modified or regenerated")
+			return
+		}
+	}
+	if s.deps.BlobStore == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "document blob store not configured")
 		return
 	}
 	pdfBytes, _, err := s.renderConsignmentDocumentPDF(r.Context(), c, docType, "")

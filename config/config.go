@@ -118,26 +118,34 @@ type InvoicingConfig struct {
 
 // InvoiceSellerConfig supplies SellerTradeParty (BG-4) and bank details for ZUGFeRD e-invoices.
 type InvoiceSellerConfig struct {
-	ID                      string `yaml:"id"`
-	Name                    string `yaml:"name"`
-	Description             string `yaml:"description"`
-	LegalRegistrationID     string `yaml:"legal_registration_id"`
-	LegalRegistrationScheme string `yaml:"legal_registration_scheme"`
-	Street                  string `yaml:"street"`
-	Postcode                string `yaml:"postcode"`
-	City                    string `yaml:"city"`
-	CountryCode             string `yaml:"country_code"`
-	SubDivision             string `yaml:"subdivision"`
-	VATID                   string `yaml:"vat_id"`
-	TaxNumber               string `yaml:"tax_number"`
-	ElectronicAddress       string `yaml:"electronic_address"`
-	ElectronicAddressScheme string `yaml:"electronic_address_scheme"`
-	ContactName             string `yaml:"contact_name"`
-	ContactPhone            string `yaml:"contact_phone"`
-	ContactEmail            string `yaml:"contact_email"`
-	IBAN                    string `yaml:"iban"`
-	AccountName             string `yaml:"account_name"`
-	BIC                     string `yaml:"bic"`
+	ID                      string   `yaml:"id"`
+	Name                    string   `yaml:"name"`
+	Description             string   `yaml:"description"`
+	LegalRegistrationID     string   `yaml:"legal_registration_id"`
+	LegalRegistrationScheme string   `yaml:"legal_registration_scheme"`
+	Street                  string   `yaml:"street"`
+	Postcode                string   `yaml:"postcode"`
+	City                    string   `yaml:"city"`
+	CountryCode             string   `yaml:"country_code"`
+	SubDivision             string   `yaml:"subdivision"`
+	VATID                   string   `yaml:"vat_id"`
+	TaxNumber               string   `yaml:"tax_number"`
+	ElectronicAddress       string   `yaml:"electronic_address"`
+	ElectronicAddressScheme string   `yaml:"electronic_address_scheme"`
+	ContactName             string   `yaml:"contact_name"`
+	ContactPhone            string   `yaml:"contact_phone"`
+	ContactEmail            string   `yaml:"contact_email"`
+	Fax                     string   `yaml:"fax"`
+	Website                 string   `yaml:"website"`
+	LogoPath                string   `yaml:"logo_path"`
+	LogoText                string   `yaml:"logo_text"`
+	LogoTagline             string   `yaml:"logo_tagline"`
+	Signatory               string   `yaml:"signatory"`
+	TermsText               string   `yaml:"terms_text"`
+	LegalFooterLines        []string `yaml:"legal_footer_lines"`
+	IBAN                    string   `yaml:"iban"`
+	AccountName             string   `yaml:"account_name"`
+	BIC                     string   `yaml:"bic"`
 }
 
 const (
@@ -232,6 +240,16 @@ func (i InvoicingConfig) SellerForCompany(companyCode string) InvoiceSellerConfi
 	overlay(&out.ContactName, ov.ContactName)
 	overlay(&out.ContactPhone, ov.ContactPhone)
 	overlay(&out.ContactEmail, ov.ContactEmail)
+	overlay(&out.Fax, ov.Fax)
+	overlay(&out.Website, ov.Website)
+	overlay(&out.LogoPath, ov.LogoPath)
+	overlay(&out.LogoText, ov.LogoText)
+	overlay(&out.LogoTagline, ov.LogoTagline)
+	overlay(&out.Signatory, ov.Signatory)
+	overlay(&out.TermsText, ov.TermsText)
+	if len(ov.LegalFooterLines) > 0 {
+		out.LegalFooterLines = append([]string(nil), ov.LegalFooterLines...)
+	}
 	overlay(&out.IBAN, ov.IBAN)
 	overlay(&out.AccountName, ov.AccountName)
 	overlay(&out.BIC, ov.BIC)
