@@ -20,7 +20,7 @@ body {
 }
 
 .letterhead-left {
-  width: 58%;
+  width: 64%;
   line-height: 1.35;
 }
 
@@ -31,7 +31,7 @@ body {
 }
 
 .letterhead-right {
-  width: 40%;
+  width: 34%;
   text-align: right;
 }
 

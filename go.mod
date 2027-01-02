@@ -6,7 +6,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/microsoft/go-mssqldb v1.12.0
 	github.com/otuschhoff/adkit v0.10.3
-	github.com/otuschhoff/csspdf v0.4.2-0.20270102155551-6419db5ed6ca
+	github.com/otuschhoff/csspdf v0.4.2-0.20270102160109-cc7b633e845d
 	github.com/otuschhoff/tblx v0.7.0
 	github.com/otuschhoff/zugferd-go v0.2.1
 	github.com/pdfcpu/pdfcpu v0.16.4
