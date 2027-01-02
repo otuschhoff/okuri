@@ -11,6 +11,7 @@
   import StatusBadge from './StatusBadge.svelte';
   import PackageTypeIcon from './PackageTypeIcon.svelte';
   import CarrierBadge from './CarrierBadge.svelte';
+  import CountryFlag from './CountryFlag.svelte';
   import DecimalNumber from './DecimalNumber.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
@@ -330,6 +331,24 @@
     return computeBarPct(mag, maxVal);
   }
 
+  const companyColOrigIdx = $derived(
+    (payload.columns ?? []).findIndex((c) => {
+      const k = c.key.toLowerCase();
+      return k === 'company' || k === 'sender' || k === 'company_code';
+    })
+  );
+
+  function isCountryColumn(col: { key: string; kind: string }): boolean {
+    if (col.kind === 'country') return true;
+    const k = col.key.toLowerCase();
+    return k === 'country' || k === 'dest' || k === 'destination' || k === 'destination_country';
+  }
+
+  function rowSenderCompany(rowIdx: number): string | undefined {
+    if (companyColOrigIdx < 0) return undefined;
+    return payload.rows?.[rowIdx]?.[companyColOrigIdx] || undefined;
+  }
+
   function cellLink(rowIdx: number, colIdx: number): string {
     return payload.cellLinks?.[rowIdx]?.[colIdx] ?? '';
   }
@@ -533,6 +552,15 @@
                   {:else}
                     <span style="color: var(--text-muted);">—</span>
                   {/if}
+                {:else if isCountryColumn(item.col)}
+                  <span class="inline-flex items-center gap-1.5">
+                    <CountryFlag
+                      country={payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
+                      senderCompany={rowSenderCompany(rowIdx)}
+                      width={16}
+                    />
+                    <span>{formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}</span>
+                  </span>
                 {:else if item.col.kind === 'package'}
                   <span class="inline-flex items-center gap-2">
                     <PackageTypeIcon packageType={cellPackageType(rowIdx, item.origIdx)} size={18} />

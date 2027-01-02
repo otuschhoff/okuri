@@ -7,6 +7,7 @@
   import type { GUITablePayload, GUITone } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import ShipmentDispatchPanel from '../lib/components/ShipmentDispatchPanel.svelte';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
@@ -554,12 +555,13 @@
                 </div>
                 <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-muted);">
                   <span class="truncate">{c.recipient_name || 'No recipient recorded'}</span>
-                  <span class="shrink-0 font-mono text-[10px]">
+                  <span class="inline-flex shrink-0 items-center gap-1 font-mono text-[10px]">
                     {#if c.company}
                       <span class="opacity-75">{c.company}</span>
-                      <span class="mx-1 opacity-45">→</span>
+                      <span class="opacity-45">→</span>
                     {/if}
-                    {formatCountry(c.destination_country)}
+                    <CountryFlag country={c.destination_country} senderCompany={c.company} width={15} />
+                    <span>{formatCountry(c.destination_country)}</span>
                   </span>
                 </div>
               </button>
@@ -605,7 +607,14 @@
                     </a>
                     <span>·</span>
                   {/if}
-                  <span>{formatCountry(selectedShipment.destination_country)}</span>
+                  <span class="inline-flex items-center gap-1.5">
+                    <CountryFlag
+                      country={selectedShipment.destination_country}
+                      senderCompany={selectedShipment.company}
+                      width={16}
+                    />
+                    <span>{formatCountry(selectedShipment.destination_country)}</span>
+                  </span>
                   <span>·</span>
                   <span class="font-mono tabular-nums">{formatDate(selectedShipment.consignment_date)}</span>
                 </div>

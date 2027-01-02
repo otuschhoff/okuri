@@ -362,6 +362,34 @@ func (s *MasterDataStore) ResolveCompanyOrigin(ctx context.Context, companyCode 
 	return out
 }
 
+// ListCompanyOrigins returns a map of company code -> uppercase ISO2 origin country from bCompany.
+func (s *MasterDataStore) ListCompanyOrigins(ctx context.Context) (map[string]string, error) {
+	rows, err := s.h.Reader().QueryContext(ctx,
+		`SELECT COALESCE(sCompany, ''), COALESCE(sCountry, '') FROM bCompany`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list company origins: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+
+	out := make(map[string]string)
+	for rows.Next() {
+		var code, country string
+		if scanErr := rows.Scan(&code, &country); scanErr != nil {
+			return nil, fmt.Errorf("scan company origin: %w", scanErr)
+		}
+		code = strings.TrimSpace(code)
+		country = strings.ToUpper(strings.TrimSpace(country))
+		if code != "" && country != "" {
+			out[code] = country
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate company origins: %w", err)
+	}
+	return out, nil
+}
+
 // CreateAddress inserts an address into bAddress.
 func (s *MasterDataStore) CreateAddress(
 	ctx context.Context,

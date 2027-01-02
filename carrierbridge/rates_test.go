@@ -153,3 +153,48 @@ func TestFilterAndPruneQuotes_ParetoSpecialtyCriteriaAndLaneSanity(t *testing.T)
 		t.Fatalf("75 kg piece pruning: vis=%+v hid=%+v, want only FedEx IPF Freight visible", hVis, hHid)
 	}
 }
+
+func TestIsEUCustomsTerritory(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		iso2 string
+		zip  string
+		want bool
+	}{
+		// Standard EU member states
+		{"DE", "82061", true},
+		{"FR", "75001", true},
+		{"IT", "20121", true},
+		{"ES", "28001", true},
+		// Non-EU territories INSIDE EU customs territory (UCC Art. 4 / Windsor Framework)
+		{"MC", "98000", true},
+		{"GP", "97100", true},
+		{"XI", "BT1 5GS", true},
+		{"GB", "BT1 5GS", true},
+		// EU member state territories EXCLUDED from EU customs territory (UCC Art. 4)
+		{"DE", "27498", false},    // Heligoland
+		{"DE", "DE-78266", false}, // Büsingen am Hochrhein
+		{"IT", "23041", false},    // Livigno
+		{"IT", "22060", false},    // Campione d'Italia
+		{"ES", "51001", false},    // Ceuta
+		{"ES", "52002", false},    // Melilla
+		{"FO", "", false},         // Faroe Islands (DK)
+		{"GL", "", false},         // Greenland (DK)
+		{"AW", "", false},         // Aruba (NL)
+		{"PF", "", false},         // French Polynesia (FR)
+		// Non-EU countries outside EU customs territory
+		{"GB", "SW1A 1AA", false},
+		{"CH", "8001", false},
+		{"NO", "0150", false},
+		{"TR", "34000", false},
+		{"US", "10001", false},
+		{"JP", "100-0001", false},
+	}
+
+	for _, tc := range cases {
+		if got := carrierbridge.IsEUCustomsTerritory(tc.iso2, tc.zip); got != tc.want {
+			t.Errorf("IsEUCustomsTerritory(%q, %q) = %v, want %v", tc.iso2, tc.zip, got, tc.want)
+		}
+	}
+}

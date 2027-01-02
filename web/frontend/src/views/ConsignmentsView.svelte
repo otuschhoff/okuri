@@ -4,6 +4,7 @@
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
   import { computeBarPct, parseCellMagnitude } from '../lib/bars';
   import { computeDecimalColumnLayout } from '../lib/decimalAlign';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import DecimalNumber from '../lib/components/DecimalNumber.svelte';
   import { formatAuditAction, formatCompany, formatCountry, formatDate, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
@@ -1390,6 +1391,11 @@
                   >
                     {c.recipient_name}
                   </a>
+                {:else if col.key === 'dest'}
+                  <span class="inline-flex items-center gap-1.5">
+                    <CountryFlag country={c.destination_country} senderCompany={c.company} width={16} />
+                    <span>{cellText(c, col.key)}</span>
+                  </span>
                 {:else}
                   {cellText(c, col.key)}
                 {/if}
@@ -1462,7 +1468,16 @@
     <div class="space-y-5 text-xs">
       <div class="grid grid-cols-2 gap-2 rounded-lg p-3" style="background: var(--bg-card);">
         <div><span style="color: var(--text-muted);">Sender:</span> <strong>{formatCompany(activeConsignment.company, companyNames)}</strong></div>
-        <div><span style="color: var(--text-muted);">Destination:</span> <strong>{formatCountry(activeConsignment.destination_country)}</strong></div>
+        <div class="flex items-center gap-1.5">
+          <span style="color: var(--text-muted);">Destination:</span>
+          <CountryFlag
+            country={activeConsignment.destination_country}
+            senderCompany={activeConsignment.company}
+            postalCode={activeCustomer?.zip}
+            width={16}
+          />
+          <strong>{formatCountry(activeConsignment.destination_country)}</strong>
+        </div>
         <div class="flex flex-wrap items-center gap-1.5">
           <span style="color: var(--text-muted);">Status:</span>
           <StatusBadge label={formatState(displayState(activeConsignment))} tone={stateTone(displayState(activeConsignment))} />

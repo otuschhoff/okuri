@@ -15,6 +15,7 @@
   import type { GUITablePayload } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
@@ -368,13 +369,15 @@
                             {o.recipient_name}
                           </a>
                           {#if o.destination_country}
-                            <span class="shrink-0 font-mono text-[10px]" style="color: var(--text-muted);">
-                              ({o.destination_country})
+                            <span class="inline-flex shrink-0 items-center gap-1 font-mono text-[10px]" style="color: var(--text-muted);">
+                              <CountryFlag country={o.destination_country} senderCompany={o.company} width={14} />
+                              <span>({o.destination_country})</span>
                             </span>
                           {/if}
                         {:else}
-                          <span class="truncate" style="color: var(--text-muted);">
-                            {formatCountry(o.destination_country)}
+                          <span class="inline-flex min-w-0 items-center gap-1.5 truncate" style="color: var(--text-muted);">
+                            <CountryFlag country={o.destination_country} senderCompany={o.company} width={14} />
+                            <span class="truncate">{formatCountry(o.destination_country)}</span>
                           </span>
                         {/if}
                       </div>

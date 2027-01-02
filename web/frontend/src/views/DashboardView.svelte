@@ -3,6 +3,7 @@
   import { AlertTriangle, CheckCircle2 } from '@lucide/svelte';
   import { apiRequest, type CarrierEvent } from '../lib/api';
   import { formatCountry, formatState } from '../lib/labels';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
@@ -391,7 +392,10 @@
             {#each stats.by_country.slice(0, 8) as b}
               <div>
                 <div class="mb-0.5 flex justify-between gap-2">
-                  <span class="truncate">{formatCountry(b.code)}</span>
+                  <span class="inline-flex min-w-0 items-center gap-1.5">
+                    <CountryFlag country={b.code} width={15} />
+                    <span class="truncate">{formatCountry(b.code)}</span>
+                  </span>
                   <span class="font-mono font-semibold">{b.count.toLocaleString()}</span>
                 </div>
                 <div class="h-2 w-full overflow-hidden rounded-full" style="background: var(--bg-card);">

@@ -1,5 +1,16 @@
 export type GUIAlign = 'left' | 'right' | 'center';
-export type GUIKind = 'text' | 'number' | 'bytes' | 'percent' | 'duration' | 'date' | 'status' | 'graph' | 'package' | 'carrier';
+export type GUIKind =
+  | 'text'
+  | 'number'
+  | 'bytes'
+  | 'percent'
+  | 'duration'
+  | 'date'
+  | 'status'
+  | 'graph'
+  | 'package'
+  | 'carrier'
+  | 'country';
 export type GUITone = '' | 'muted' | 'emphasis' | 'info' | 'success' | 'warning' | 'critical';
 
 export interface GUIColumn {

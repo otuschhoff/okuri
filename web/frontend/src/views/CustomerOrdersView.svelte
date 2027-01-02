@@ -13,6 +13,7 @@
   import type { GUITablePayload } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
   import DetailPane from '../lib/components/DetailPane.svelte';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
 
@@ -308,8 +309,10 @@
                     </a>
                     <StatusBadge label={formatState(c.effective_state || c.state)} tone={stateTone(c.effective_state || c.state)} />
                   </div>
-                  <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">
-                    {formatDateTime(c.consignment_date)} · {formatCompany(c.company, companyNames)} · {formatCountry(c.destination_country)}
+                  <div class="mt-0.5 flex items-center gap-1.5 truncate text-[11px]" style="color: var(--text-muted);">
+                    <span class="truncate">{formatDateTime(c.consignment_date)} · {formatCompany(c.company, companyNames)} ·</span>
+                    <CountryFlag country={c.destination_country} senderCompany={c.company} width={14} />
+                    <span class="shrink-0">{formatCountry(c.destination_country)}</span>
                   </div>
                 </div>
                 <a

@@ -7,6 +7,7 @@
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
   import DetailPane from '../lib/components/DetailPane.svelte';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
   import TblxTable from '../lib/components/TblxTable.svelte';
   import AddressAutocompleteForm, { type CustomerAddressFormValue } from '../lib/components/AddressAutocompleteForm.svelte';
@@ -915,8 +916,10 @@
                     #{o.consignment_number}
                   </a>
                   <StatusBadge label={formatState(o.effective_state || o.state)} tone={stateTone(o.effective_state || o.state)} />
-                  <span class="truncate text-[11px]" style="color: var(--text-muted);">
-                    {formatCompany(o.company, companyNames)} · {formatCountry(o.destination_country)}
+                  <span class="inline-flex min-w-0 items-center gap-1.5 truncate text-[11px]" style="color: var(--text-muted);">
+                    <span class="truncate">{formatCompany(o.company, companyNames)} ·</span>
+                    <CountryFlag country={o.destination_country} senderCompany={o.company} width={14} />
+                    <span class="shrink-0">{formatCountry(o.destination_country)}</span>
                   </span>
                 </span>
                 <span class="flex shrink-0 items-center gap-2 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">

@@ -146,6 +146,44 @@ func IsEUCountry(iso2 string) bool {
 	}
 }
 
+// IsEUCustomsTerritory reports whether an address (ISO 3166-1 alpha-2 code plus
+// optional postal code) lies inside the Customs Territory of the European Union
+// under Union Customs Code (Regulation (EU) No 952/2013, Article 4) and the
+// Windsor Framework for Northern Ireland goods movements.
+//
+// EU political membership and the EU customs territory are not identical:
+//   - Non-EU territories INSIDE the EU customs territory: Monaco (MC),
+//     French outermost regions (GP, MQ, GF, RE, YT, MF), and Northern Ireland (XI).
+//   - EU member-state territories EXCLUDED from the EU customs territory:
+//     Heligoland (DE 27498), Büsingen am Hochrhein (DE 78266), Livigno (IT 23041),
+//     Campione d'Italia (IT 22060), Ceuta (ES 51xxx), Melilla (ES 52xxx),
+//     Faroe Islands (FO), Greenland (GL), Dutch Caribbean (AW, CW, SX, BQ),
+//     and French overseas collectivities (BL, PM, PF, NC, WF, TF).
+func IsEUCustomsTerritory(iso2, postalCode string) bool {
+	cc := strings.ToUpper(strings.TrimSpace(iso2))
+	zip := strings.ToUpper(strings.TrimSpace(postalCode))
+	// Strip optional country prefix on postal codes like "DE-27498" or "D-78266".
+	if idx := strings.IndexByte(zip, '-'); idx > 0 && idx <= 2 {
+		zip = strings.TrimSpace(zip[idx+1:])
+	}
+
+	switch cc {
+	case "DE":
+		return zip != "27498" && zip != "78266"
+	case "IT":
+		return zip != "23041" && zip != "22060"
+	case "ES":
+		return !strings.HasPrefix(zip, "51") && !strings.HasPrefix(zip, "52")
+	case "MC", "GP", "MQ", "GF", "RE", "YT", "MF", "XI":
+		return true
+	case "GB":
+		// Northern Ireland (BT postcodes) aligns with EU customs rules for goods under the Windsor Framework.
+		return strings.HasPrefix(zip, "BT")
+	default:
+		return IsEUCountry(cc)
+	}
+}
+
 const (
 	rankLiveAPI       = 0
 	rankStaticZone    = 1

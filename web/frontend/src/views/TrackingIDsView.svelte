@@ -3,6 +3,7 @@
   import { AlertTriangle, ExternalLink, RefreshCw } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta } from '../lib/api';
   import { formatCompany, formatCountry, formatDateTime, stripDateTimePrefix } from '../lib/labels';
+  import CountryFlag from '../lib/components/CountryFlag.svelte';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
@@ -507,7 +508,10 @@
         {/if}
         <div class="flex items-center justify-between gap-2">
           <dt style="color: var(--text-muted);">Destination</dt>
-          <dd class="font-semibold">{formatCountry(selected.destination_country)}</dd>
+          <dd class="inline-flex items-center gap-1.5 font-semibold">
+            <CountryFlag country={selected.destination_country} senderCompany={selected.company_code} width={16} />
+            <span>{formatCountry(selected.destination_country)}</span>
+          </dd>
         </div>
         {#if selected.carrier_order}
           <div class="flex items-center justify-between gap-2">

@@ -504,7 +504,7 @@ func (s *Server) excludedCompanies(r *http.Request) []string {
 	return s.deps.Config.Server.HiddenCompanies
 }
 
-func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	hidden := s.deps.Config.Server.HiddenCompanies
 	if hidden == nil {
 		hidden = []string{}
@@ -517,6 +517,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	if allowedCIDRs == nil {
 		allowedCIDRs = []string{}
 	}
+	companyOrigins := map[string]string{}
+	if s.deps.MasterData != nil {
+		if origins, err := s.deps.MasterData.ListCompanyOrigins(r.Context()); err == nil && origins != nil {
+			companyOrigins = origins
+		}
+	}
 	activeMode := s.CarrierMode()
 	nativeReady := s.deps.CarrierModeProviders[config.CarrierModeNative] != nil ||
 		(s.deps.Config.CarrierBridge.Mode == config.CarrierModeNative && s.deps.CarrierProvider != nil)
@@ -526,6 +532,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		jsonKeyReadOnly:      s.readOnly.Load(),
 		"hidden_companies":   hidden,
+		"company_origins":    companyOrigins,
 		"allowed_hosts":      allowedHosts,
 		"allowed_cidrs":      allowedCIDRs,
 		"dev_mode":           s.deps.Config.Server.DevMode,

@@ -54,7 +54,7 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 
 	destCountry := strings.ToUpper(strings.TrimSpace(c.DestinationCountry))
 	origin := s.deps.MasterData.ResolveCompanyOrigin(r.Context(), c.Company)
-	customsRequired := resolveCustomsRequired(destCountry, criteria.CustomsMode)
+	customsRequired := resolveCustomsRequired(origin.CountryCode, origin.PostalCode, destCountry, destZip, criteria.CustomsMode)
 	if customsRequired {
 		notes = append(notes, fmt.Sprintf("Customs export handling active (%s) — Commercial Invoice, HS codes, and customs value required.", destCountry))
 	}
@@ -124,14 +124,30 @@ func parseRateFilterCriteria(r *http.Request, defaultCurrency string) carrierbri
 	}
 }
 
-func resolveCustomsRequired(destCountry, customsMode string) bool {
+func resolveCustomsRequired(originCountry, originZip, destCountry, destZip, customsMode string) bool {
 	switch customsMode {
 	case "required":
 		return true
 	case modeNone:
 		return false
 	default:
-		return destCountry != "" && !carrierbridge.IsEUCountry(destCountry)
+		dest := strings.ToUpper(strings.TrimSpace(destCountry))
+		if dest == "" {
+			return false
+		}
+		orig := strings.ToUpper(strings.TrimSpace(originCountry))
+		if orig == "" {
+			return !carrierbridge.IsEUCustomsTerritory(dest, destZip)
+		}
+		origInEU := carrierbridge.IsEUCustomsTerritory(orig, originZip)
+		destInEU := carrierbridge.IsEUCustomsTerritory(dest, destZip)
+		if origInEU && destInEU {
+			return false
+		}
+		if orig == dest && origInEU == destInEU {
+			return false
+		}
+		return true
 	}
 }
 
