@@ -14,17 +14,19 @@
   import FileTypeIcon from '../lib/components/FileTypeIcon.svelte';
   import IncotermBadge from '../lib/components/IncotermBadge.svelte';
   import PackingTree from '../lib/components/PackingTree.svelte';
+  import ShipmentDispatchPanel from '../lib/components/ShipmentDispatchPanel.svelte';
   import ColumnFilterPopover, { type DistinctOption } from '../lib/components/ColumnFilterPopover.svelte';
   import { countHandlingUnits, totalGrossWeightKg, type PackingNode } from '../lib/packing';
 
   interface Props {
     isAdmin?: boolean;
+    readOnly?: boolean;
     selectedId?: string;
     onSelectId?: (id?: string) => void;
     onNavigate?: (tab: NavTab, objectId?: string) => void;
   }
 
-  let { isAdmin = false, selectedId, onSelectId, onNavigate }: Props = $props();
+  let { isAdmin = false, readOnly = false, selectedId, onSelectId, onNavigate }: Props = $props();
 
   interface LinkedCustomer {
     id?: number;
@@ -1712,6 +1714,18 @@
           <PackingTree nodes={activePacking} {onNavigate} />
         </div>
       {/if}
+
+      <ShipmentDispatchPanel
+        consignmentId={activeConsignment.id}
+        isFinalized={isShipmentFinalized}
+        {readOnly}
+        recipientName={activeCustomer?.name}
+        street={activeCustomer?.street}
+        zip={activeCustomer?.zip}
+        city={activeCustomer?.city}
+        country={activeCustomer?.country || activeConsignment.destination_country}
+        {onNavigate}
+      />
 
       <div>
         <h3 class="mb-2 text-xs font-bold uppercase" style="color: var(--text-muted);">Status Transitions</h3>

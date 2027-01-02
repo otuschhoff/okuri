@@ -36,6 +36,11 @@ Replace legacy Windows/IIS/SQL Server dispatch and carrier-middleware stacks wit
 
 ---
 
+## Documentation
+
+- **User Guide:** [Shipping, Packing & Carrier Dispatch](./docs/help/shipping-and-carrier-dispatch.md) — end-to-end operational workflow covering packing, volumetric vs. billable weight, 3-tier rate-shopping, booking, end-of-day daily closing, and automatic status progression.
+- **Architecture & Spec:** [Design Specification](./docs/design-spec.md)
+
 ## Usage
 
 ### Build from Source

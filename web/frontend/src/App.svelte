@@ -332,6 +332,7 @@
       {:else if activeTab === 'consignments'}
         <ConsignmentsView
           isAdmin={identity.role === 'admin'}
+          {readOnly}
           selectedId={routeObjectId}
           onSelectId={(id) => navigate('consignments', id)}
           onNavigate={navigate}
