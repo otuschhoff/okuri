@@ -25,6 +25,7 @@ const (
 	hdrAuthorization        = "Authorization"
 	hdrContentType          = "Content-Type"
 	carrierNameDHL          = "DHL"
+	carrierNameFedEx        = "FedEx"
 )
 
 // ErrTrackingNotConfigured is returned when no REST credentials exist for the requested carrier.
@@ -362,7 +363,7 @@ func (c *TrackingClient) fetchFedEx(ctx context.Context, cfg config.CarrierProvi
 				loc := joinTrackLoc(ev.ScanLocation.City, ev.ScanLocation.CountryCode)
 				out = append(out, TrackingEvent{
 					TrackingID:  trackingID,
-					Carrier:     "FedEx",
+					Carrier:     carrierNameFedEx,
 					EventTime:   strings.TrimSpace(ev.Date),
 					StatusCode:  strings.TrimSpace(ev.EventType),
 					Description: strings.TrimSpace(ev.EventDescription),

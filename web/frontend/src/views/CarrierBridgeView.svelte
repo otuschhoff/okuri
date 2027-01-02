@@ -23,11 +23,13 @@
 
   interface Props {
     readOnly?: boolean;
+    selectedId?: string;
+    onSelectId?: (id?: string) => void;
     onNavigate?: (tab: NavTab, objectId?: string) => void;
     onOpenHelp?: () => void;
   }
 
-  let { readOnly = false, onNavigate, onOpenHelp }: Props = $props();
+  let { readOnly = false, selectedId, onSelectId, onNavigate, onOpenHelp }: Props = $props();
 
   let subTab = $state<DispatchTab>('book');
 
@@ -105,6 +107,45 @@
     stats: { totalRows: closings.length }
   });
 
+  function selectShipmentItem(c: Consignment, updateURL = true): void {
+    selectedShipment = c;
+    subTab = 'book';
+    if (updateURL) {
+      onSelectId?.(String(c.id));
+    }
+  }
+
+  async function selectByRef(ref: string): Promise<void> {
+    const num = Number.parseInt(ref, 10);
+    if (!Number.isFinite(num) || num <= 0) return;
+    const local =
+      readyQueue.find((c) => c.id === num || c.consignment_number === num) ??
+      searchResults.find((c) => c.id === num || c.consignment_number === num);
+    if (local) {
+      selectShipmentItem(local, false);
+      return;
+    }
+    try {
+      const detail = await apiRequest<{ consignment: Consignment }>(`/api/consignments/${num}`);
+      if (detail?.consignment) {
+        selectShipmentItem(detail.consignment, false);
+        return;
+      }
+    } catch {
+      // Fallback to consignment_number lookup.
+    }
+    try {
+      const matches = await apiRequest<Consignment[]>(
+        withVisibilityQuery(`/api/consignments?number=${num}&limit=1`)
+      );
+      if (matches && matches.length > 0) {
+        selectShipmentItem(matches[0], false);
+      }
+    } catch {
+      // Ignore missing deep-link ID.
+    }
+  }
+
   async function loadReadyQueue(): Promise<void> {
     loadingQueue = true;
     error = '';
@@ -112,8 +153,11 @@
       const url = withVisibilityQuery('/api/consignments?state=O,F,R&limit=100&sort_by=date&sort_dir=desc');
       const list = (await apiRequest<Consignment[]>(url)) ?? [];
       readyQueue = list;
-      if (!selectedShipment && list.length > 0) {
-        selectedShipment = list[0];
+      const target = selectedId?.trim();
+      if (target) {
+        await selectByRef(target);
+      } else if (!selectedShipment && list.length > 0) {
+        selectShipmentItem(list[0], false);
       }
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load shipments ready for dispatch';
@@ -199,6 +243,20 @@
       void loadReadyQueue();
     }
     lastIncludeHidden = cur;
+  });
+
+  $effect(() => {
+    const target = selectedId?.trim();
+    if (!target) {
+      return;
+    }
+    if (
+      selectedShipment &&
+      (String(selectedShipment.id) === target || String(selectedShipment.consignment_number) === target)
+    ) {
+      return;
+    }
+    void selectByRef(target);
   });
 
   onMount(() => {
@@ -340,7 +398,7 @@
             {#each displayedList as c (c.id)}
               <button
                 type="button"
-                onclick={() => (selectedShipment = c)}
+                onclick={() => selectShipmentItem(c)}
                 class="flex w-full flex-col gap-1 px-3.5 py-2.5 text-left text-xs transition-colors"
                 style={selectedShipment?.id === c.id
                   ? 'background: var(--bg-hover); border-left: 3px solid var(--accent-strong);'

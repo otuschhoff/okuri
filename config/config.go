@@ -355,16 +355,19 @@ type SPNEGOConfig struct {
 }
 
 // CarrierProviderConfig holds REST/OAuth2 credentials or env-var names for a native carrier API
-// (DHL, FedEx, UPS) used for Mode B shipping and native tracking event sync.
+// (DHL, FedEx, UPS) used for live rate-shopping, shipping, and tracking event sync.
 type CarrierProviderConfig struct {
-	BaseURL         string `yaml:"base_url"`
-	TokenURL        string `yaml:"token_url"`
-	APIKey          string `yaml:"api_key"`
-	APIKeyEnv       string `yaml:"api_key_env"`
-	ClientID        string `yaml:"client_id"`
-	ClientIDEnv     string `yaml:"client_id_env"`
-	ClientSecret    string `yaml:"client_secret"`
-	ClientSecretEnv string `yaml:"client_secret_env"`
+	BaseURL          string            `yaml:"base_url"`
+	TokenURL         string            `yaml:"token_url"`
+	APIKey           string            `yaml:"api_key"`
+	APIKeyEnv        string            `yaml:"api_key_env"`
+	ClientID         string            `yaml:"client_id"`
+	ClientIDEnv      string            `yaml:"client_id_env"`
+	ClientSecret     string            `yaml:"client_secret"`
+	ClientSecretEnv  string            `yaml:"client_secret_env"`
+	AccountNumber    string            `yaml:"account_number"`
+	AccountNumberEnv string            `yaml:"account_number_env"`
+	CompanyAccounts  map[string]string `yaml:"company_accounts"`
 }
 
 // CarrierBridgeConfig configures Mode A SOAP and/or Mode B native carrier integrations.

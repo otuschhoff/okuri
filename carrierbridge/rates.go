@@ -197,7 +197,7 @@ func EstimateCarrierFromService(service string) string {
 	case strings.Contains(u, "DHL"):
 		return "DHL"
 	case strings.Contains(u, "FEDEX") || strings.Contains(u, "FDX"):
-		return "FedEx"
+		return carrierNameFedEx
 	case strings.Contains(u, "UPS"):
 		return "UPS"
 	default:

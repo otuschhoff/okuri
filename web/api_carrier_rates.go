@@ -32,11 +32,11 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 
 	packing, _ := s.deps.Packing.ListPackingByOwner(r.Context(), c.GUID)
 	docs, _ := s.deps.MasterData.ListConsignmentDocuments(r.Context(), c.ID, c.MainDocumentID)
-	destZip := s.resolveConsignmentDestZip(r, c)
+	destZip, destCity := s.resolveConsignmentDestLocation(r, c)
 	incoterm, docGrossKg := extractCommercialRateHints(docs)
 
 	parcels := parcelsFromPacking(packing)
-	notes := make([]string, 0, 4)
+	notes := make([]string, 0, 6)
 	if len(parcels) == 0 {
 		if docGrossKg > 0 {
 			parcels = []carrierbridge.ParcelDimensions{{GrossWeightKg: docGrossKg}}
@@ -60,7 +60,8 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 		notes = append(notes, "Incoterm FCA — verify whether the recipient specifies a preferred carrier or collect account number.")
 	}
 
-	quotes := s.collectRateQuotes(r, c, destCountry, destZip, weight.BillableWeightKg)
+	quotes, liveNotes := s.collectRateQuotes(r, c, destCountry, destZip, destCity, customsRequired, parcels, weight.BillableWeightKg)
+	notes = append(notes, liveNotes...)
 	writeJSON(w, http.StatusOK, carrierbridge.ShipmentRatesResponse{
 		ConsignmentID:      c.ID,
 		ConsignmentNumber:  c.ConsignmentNumber,
@@ -74,16 +75,16 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 	})
 }
 
-func (s *Server) resolveConsignmentDestZip(r *http.Request, c domain.Consignment) string {
+func (s *Server) resolveConsignmentDestLocation(r *http.Request, c domain.Consignment) (string, string) {
 	if s.deps.V2Store != nil && s.deps.V2Store.Ready(r.Context()) {
-		if cs, ok := s.deps.V2Store.GetCustomerForConsignment(r.Context(), c.ID); ok && strings.TrimSpace(cs.Zip) != "" {
-			return strings.TrimSpace(cs.Zip)
+		if cs, ok := s.deps.V2Store.GetCustomerForConsignment(r.Context(), c.ID); ok && (strings.TrimSpace(cs.Zip) != "" || strings.TrimSpace(cs.City) != "") {
+			return strings.TrimSpace(cs.Zip), strings.TrimSpace(cs.City)
 		}
 	}
 	if addr, err := s.deps.MasterData.ResolveConsignmentRecipient(r.Context(), c); err == nil {
-		return strings.TrimSpace(addr.Zip)
+		return strings.TrimSpace(addr.Zip), strings.TrimSpace(addr.City)
 	}
-	return ""
+	return "", ""
 }
 
 func extractCommercialRateHints(docs []store.ConsignmentDocument) (string, float64) {
@@ -127,12 +128,41 @@ func (s *Server) collectRateQuotes(
 	c domain.Consignment,
 	destCountry string,
 	destZip string,
+	destCity string,
+	customsRequired bool,
+	parcels []carrierbridge.ParcelDimensions,
 	_ float64,
-) []carrierbridge.RateQuote {
-	quotes := make([]carrierbridge.RateQuote, 0, rateBenchmarksLimit+1)
+) ([]carrierbridge.RateQuote, []string) {
+	quotes := make([]carrierbridge.RateQuote, 0, rateBenchmarksLimit+4)
+	var liveNotes []string
+
+	// Tier 1: Live contracted carrier REST API rates (DHL Express, FedEx, UPS).
+	if s.deps.RateClient != nil && destCountry != "" && len(parcels) > 0 {
+		origin := s.deps.MasterData.ResolveCompanyOrigin(r.Context(), c.Company)
+		if origin.CountryCode != "" {
+			liveQuotes, notes := s.deps.RateClient.FetchLiveRates(r.Context(), carrierbridge.LiveRateRequest{
+				CompanyCode: strings.TrimSpace(c.Company),
+				Origin: carrierbridge.RateAddress{
+					CountryCode: origin.CountryCode,
+					PostalCode:  origin.PostalCode,
+					CityName:    origin.City,
+				},
+				Destination: carrierbridge.RateAddress{
+					CountryCode: destCountry,
+					PostalCode:  destZip,
+					CityName:    destCity,
+				},
+				Parcels:         parcels,
+				CustomsRequired: customsRequired,
+			})
+			quotes = append(quotes, liveQuotes...)
+			liveNotes = append(liveNotes, notes...)
+		}
+	}
+
 	quotes = append(quotes, s.collectStaticZoneQuotes(r, c, destCountry, destZip)...)
 	quotes = append(quotes, s.collectHistoricalQuotes(r, destCountry)...)
-	return quotes
+	return quotes, liveNotes
 }
 
 func (s *Server) collectStaticZoneQuotes(

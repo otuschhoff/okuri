@@ -61,6 +61,7 @@ type Dependencies struct {
 	CarrierProvider      carrierbridge.CarrierProvider
 	CarrierModeProviders map[config.CarrierMode]carrierbridge.CarrierProvider
 	CarrierQueue         *carrierbridge.WorkerQueue
+	RateClient           *carrierbridge.RateClient
 	SOAPAdapter          *carrierbridge.SOAPAdapter
 	PDFRenderer          *reports.PDFRenderer
 	IPPClient            *reports.IPPClient
@@ -104,6 +105,9 @@ func NewServer(deps Dependencies) *Server {
 	}
 	if deps.PDFRenderer == nil {
 		deps.PDFRenderer = reports.NewPDFRenderer(reports.PDFRendererOptions{})
+	}
+	if deps.RateClient == nil && len(deps.Config.CarrierBridge.Providers) > 0 {
+		deps.RateClient = carrierbridge.NewRateClient(deps.Config.CarrierBridge.Providers)
 	}
 	initDefaultStores(&deps)
 

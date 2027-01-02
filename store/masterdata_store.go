@@ -329,6 +329,39 @@ func (s *MasterDataStore) GetFileContent(ctx context.Context, id int) (string, [
 	return strings.TrimSpace(name), data, nil
 }
 
+// CompanyOrigin holds the shipper origin country/postal/city for a sender company code.
+type CompanyOrigin struct {
+	CountryCode string
+	PostalCode  string
+	City        string
+}
+
+// ResolveCompanyOrigin looks up the shipper address for companyCode from bCompany + bAddress.
+// Returns an empty CompanyOrigin without error if bCompany is absent or has no address linked.
+func (s *MasterDataStore) ResolveCompanyOrigin(ctx context.Context, companyCode string) CompanyOrigin {
+	comp := strings.TrimSpace(companyCode)
+	if comp == "" {
+		return CompanyOrigin{}
+	}
+	d := s.h.Dialect()
+	trimComp := sqlTrimExpr(d, "c.sCompany")
+	query := `SELECT COALESCE(c.sCountry, ''), COALESCE(a.sZip, ''), COALESCE(a.sCity, '')
+		FROM bCompany c
+		LEFT JOIN bAddress a ON a.xidAddress = c.xidAddress
+		WHERE ` + trimComp + ` = ` + d.Placeholder(1)
+	if d == db.DialectSQLite {
+		query += " LIMIT 1"
+	}
+	var out CompanyOrigin
+	if err := s.h.Reader().QueryRowContext(ctx, query, comp).Scan(&out.CountryCode, &out.PostalCode, &out.City); err != nil {
+		return CompanyOrigin{}
+	}
+	out.CountryCode = strings.ToUpper(strings.TrimSpace(out.CountryCode))
+	out.PostalCode = strings.TrimSpace(out.PostalCode)
+	out.City = strings.TrimSpace(out.City)
+	return out
+}
+
 // CreateAddress inserts an address into bAddress.
 func (s *MasterDataStore) CreateAddress(
 	ctx context.Context,

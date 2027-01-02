@@ -388,6 +388,8 @@
       {:else if activeTab === 'carrier'}
         <CarrierBridgeView
           {readOnly}
+          selectedId={routeObjectId}
+          onSelectId={(id) => navigate('carrier', id)}
           onNavigate={navigate}
           onOpenHelp={() => (helpOpen = true)}
         />
