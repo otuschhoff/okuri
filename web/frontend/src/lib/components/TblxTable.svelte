@@ -3,6 +3,7 @@
   import { type GUIAlign, type GUITablePayload, type GUITone } from '../tblx';
   import { matchesColumnFilter, matchesWildcard, type ColumnFilterState } from '../filter';
   import { formatTableCell } from '../labels';
+  import { computeBarPct, isGraphableColumn, parseCellMagnitude } from '../bars';
   import { downloadCSV, downloadJSON } from '../export';
   import { navigateByHref } from '../router';
   import type { NavTab } from './Sidebar.svelte';
@@ -280,6 +281,36 @@
     return payload.cellTones?.[rowIdx]?.[colIdx] ?? '';
   }
 
+  const colMaxByOrigIdx = $derived.by(() => {
+    const rows = payload.rows ?? [];
+    const maxMap: Record<number, number> = {};
+    for (const { col, origIdx } of visibleColumns) {
+      if (!isGraphableColumn(col.key, col.header, col.kind)) continue;
+      let maxVal = 0;
+      let positiveCount = 0;
+      for (const rowIdx of visibleRowIndices) {
+        const mag = parseCellMagnitude(rows[rowIdx]?.[origIdx]);
+        if (mag !== null && mag > 0) {
+          positiveCount++;
+          if (mag > maxVal) maxVal = mag;
+        }
+      }
+      // Show proportional bars only when at least 2 rows have positive values to compare.
+      if (positiveCount >= 2 && maxVal > 0) {
+        maxMap[origIdx] = maxVal;
+      }
+    }
+    return maxMap;
+  });
+
+  function cellBarPct(rowIdx: number, origIdx: number): number | null {
+    const maxVal = colMaxByOrigIdx[origIdx];
+    if (!maxVal) return null;
+    const mag = parseCellMagnitude(payload.rows?.[rowIdx]?.[origIdx]);
+    if (mag === null) return null;
+    return computeBarPct(mag, maxVal);
+  }
+
   function cellLink(rowIdx: number, colIdx: number): string {
     return payload.cellLinks?.[rowIdx]?.[colIdx] ?? '';
   }
@@ -530,6 +561,22 @@
                   >
                     {payload.rows?.[rowIdx]?.[item.origIdx] ?? ''}
                   </a>
+                {:else if cellBarPct(rowIdx, item.origIdx) !== null}
+                  <div class="{alignClass(item.col.align, item.col.kind) === 'text-right' ? 'ml-auto items-end' : 'items-start'} inline-flex min-w-[68px] flex-col">
+                    <span class="leading-tight">
+                      {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
+                    </span>
+                    <div
+                      class="mt-0.5 h-[3px] w-full overflow-hidden rounded-full"
+                      style="background: var(--bg-subtle);"
+                      aria-hidden="true"
+                    >
+                      <div
+                        class="h-full rounded-full"
+                        style={`width: ${cellBarPct(rowIdx, item.origIdx)}%; background: var(--accent); opacity: 0.78;`}
+                      ></div>
+                    </div>
+                  </div>
                 {:else}
                   {formatTableCell(payload.rows?.[rowIdx]?.[item.origIdx] ?? '', item.col.kind, item.col.key, item.col.header)}
                 {/if}

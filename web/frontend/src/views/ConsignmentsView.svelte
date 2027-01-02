@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import { FileText, ExternalLink, MapPin, Building2, RefreshCw, Plus, X } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
+  import { computeBarPct, parseCellMagnitude } from '../lib/bars';
   import { formatAuditAction, formatCompany, formatCountry, formatDate, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
@@ -252,6 +253,18 @@
   let activePacking = $state<PackingNode[]>([]);
   let activePackingCount = $state(0);
   const activePackingTotalKg = $derived(totalGrossWeightKg(activePacking));
+  const activeItemsMaxQty = $derived.by(() => {
+    let maxQty = 0;
+    let positiveCount = 0;
+    for (const it of activeItems) {
+      const mag = parseCellMagnitude(it.quantity);
+      if (mag !== null && mag > 0) {
+        positiveCount++;
+        if (mag > maxQty) maxQty = mag;
+      }
+    }
+    return positiveCount >= 2 ? maxQty : 0;
+  });
 
   // Bench-friendly packing editor & New Shipment modal state
   let newShipmentOpen = $state(false);
@@ -1878,8 +1891,26 @@
                     <td class="px-2.5 py-1.5" style="color: var(--text-muted);">
                       {[it.description1, it.description2].filter(Boolean).join(' · ') || '—'}
                     </td>
-                    <td class="whitespace-nowrap px-2.5 py-1.5 text-right font-mono font-semibold">
-                      {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
+                    <td class="whitespace-nowrap px-2.5 py-1.5 text-right font-mono font-semibold tabular-nums">
+                      {#if activeItemsMaxQty > 0 && parseCellMagnitude(it.quantity) !== null}
+                        <div class="ml-auto inline-flex min-w-[68px] flex-col items-end">
+                          <span class="leading-tight">
+                            {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
+                          </span>
+                          <div
+                            class="mt-0.5 h-[3px] w-full overflow-hidden rounded-full"
+                            style="background: var(--bg-subtle);"
+                            aria-hidden="true"
+                          >
+                            <div
+                              class="h-full rounded-full"
+                              style={`width: ${computeBarPct(parseCellMagnitude(it.quantity) ?? 0, activeItemsMaxQty)}%; background: var(--accent); opacity: 0.78;`}
+                            ></div>
+                          </div>
+                        </div>
+                      {:else}
+                        {formatNumber(it.quantity) || '—'}{formatUnit(it.quantity_unit) ? ` ${formatUnit(it.quantity_unit)}` : ''}
+                      {/if}
                     </td>
                   </tr>
                 {/each}

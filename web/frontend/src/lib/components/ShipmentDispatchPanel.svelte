@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { AlertCircle, ChevronDown, ChevronRight, Filter, Scale, Send, ShieldCheck, Sparkles } from '@lucide/svelte';
+  import { AlertCircle, ChevronDown, ChevronRight, CircleHelp, Filter, Scale, Send, ShieldCheck, Sparkles } from '@lucide/svelte';
   import { apiRequest } from '../api';
+  import { classifyCostRatio, computeBarPct, costToneColors } from '../bars';
   import { formatMoney, formatNumber } from '../labels';
   import { appendVisibilityParam } from '../visibility.svelte';
   import CarrierBadge from './CarrierBadge.svelte';
@@ -99,6 +100,36 @@
   let insuranceValue = $state('');
   let insuranceCurrency = $state('EUR');
   let reqSeq = 0;
+
+  const quoteCostStats = $derived.by(() => {
+    const qs = rates?.quotes ?? [];
+    const hs = rates?.hidden_quotes ?? [];
+    let minCost = Number.POSITIVE_INFINITY;
+    let maxCost = 0;
+    let maxHist = 0;
+    let maxHiddenCost = 0;
+    for (const q of qs) {
+      if (typeof q.estimated_cost === 'number' && Number.isFinite(q.estimated_cost) && q.estimated_cost > 0) {
+        if (q.estimated_cost < minCost) minCost = q.estimated_cost;
+        if (q.estimated_cost > maxCost) maxCost = q.estimated_cost;
+      }
+      if (typeof q.historical_count === 'number' && q.historical_count > maxHist) {
+        maxHist = q.historical_count;
+      }
+    }
+    maxHiddenCost = maxCost;
+    for (const h of hs) {
+      if (typeof h.estimated_cost === 'number' && Number.isFinite(h.estimated_cost) && h.estimated_cost > maxHiddenCost) {
+        maxHiddenCost = h.estimated_cost;
+      }
+    }
+    return {
+      minCost: Number.isFinite(minCost) ? minCost : 0,
+      maxCost,
+      maxHiddenCost,
+      maxHist
+    };
+  });
 
   $effect(() => {
     const cid = consignmentId;
@@ -368,7 +399,15 @@
             </div>
           </div>
           <div>
-            <div class="text-[10px]" style="color: var(--text-muted);">Volumetric (÷5000)</div>
+            <div class="inline-flex items-center gap-1 text-[10px]" style="color: var(--text-muted);">
+              <span>Volumetric (÷5000)</span>
+              <span
+                class="inline-flex cursor-help items-center opacity-60 hover:opacity-100"
+                title="Volumetric (dimensional) weight = (L × W × H in cm) ÷ 5000 per parcel. Carriers bill whichever is higher: actual scale weight or volumetric space weight."
+              >
+                <CircleHelp class="h-3 w-3" />
+              </span>
+            </div>
             <div class="font-mono font-semibold tabular-nums">
               {rates.weight.volumetric_weight_kg > 0 ? `${formatNumber(rates.weight.volumetric_weight_kg, 3)} kg` : '—'}
             </div>
@@ -495,9 +534,45 @@
                     </td>
                     <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono font-semibold tabular-nums">
                       {#if q.estimated_cost !== undefined}
-                        {formatMoney(q.estimated_cost, q.currency || 'EUR')}
+                        <div class="ml-auto w-24">
+                          <div
+                            class="leading-tight"
+                            style={`color: ${costToneColors(classifyCostRatio(q.estimated_cost, quoteCostStats.minCost)).text};`}
+                            title={quoteCostStats.minCost > 0 && q.estimated_cost > quoteCostStats.minCost
+                              ? `${(q.estimated_cost / quoteCostStats.minCost).toFixed(1)}× cheapest option (${formatMoney(quoteCostStats.minCost, q.currency || 'EUR')})`
+                              : 'Cheapest eligible option'}
+                          >
+                            {formatMoney(q.estimated_cost, q.currency || 'EUR')}
+                          </div>
+                          {#if quoteCostStats.maxCost > 0}
+                            <div
+                              class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full"
+                              style="background: var(--bg-subtle);"
+                              aria-hidden="true"
+                            >
+                              <div
+                                class="h-full rounded-full transition-all"
+                                style={`width: ${computeBarPct(q.estimated_cost, quoteCostStats.maxCost)}%; background: ${costToneColors(classifyCostRatio(q.estimated_cost, quoteCostStats.minCost)).bar};`}
+                              ></div>
+                            </div>
+                          {/if}
+                        </div>
                       {:else if q.historical_count}
-                        <span style="color: var(--text-muted);">{q.historical_count}×</span>
+                        <div class="ml-auto w-20">
+                          <div class="leading-tight" style="color: var(--text-muted);">{q.historical_count}×</div>
+                          {#if quoteCostStats.maxHist > 0}
+                            <div
+                              class="mt-0.5 h-1.5 w-full overflow-hidden rounded-full"
+                              style="background: var(--bg-subtle);"
+                              aria-hidden="true"
+                            >
+                              <div
+                                class="h-full rounded-full"
+                                style={`width: ${computeBarPct(q.historical_count, quoteCostStats.maxHist)}%; background: #64748B;`}
+                              ></div>
+                            </div>
+                          {/if}
+                        </div>
                       {:else}
                         <span style="color: var(--text-muted);">—</span>
                       {/if}
@@ -559,7 +634,26 @@
                         </td>
                         <td class="whitespace-nowrap py-1 pl-2 pr-2.5 text-right font-mono tabular-nums" style="color: var(--text-muted);">
                           {#if h.estimated_cost !== undefined}
-                            {formatMoney(h.estimated_cost, h.currency || 'EUR')}
+                            <div class="ml-auto w-24">
+                              <div
+                                class="leading-tight"
+                                style={`color: ${quoteCostStats.minCost > 0 ? costToneColors(classifyCostRatio(h.estimated_cost, quoteCostStats.minCost)).text : 'var(--text-muted)'};`}
+                              >
+                                {formatMoney(h.estimated_cost, h.currency || 'EUR')}
+                              </div>
+                              {#if quoteCostStats.maxHiddenCost > 0}
+                                <div
+                                  class="mt-0.5 h-1 w-full overflow-hidden rounded-full"
+                                  style="background: var(--bg-subtle);"
+                                  aria-hidden="true"
+                                >
+                                  <div
+                                    class="h-full rounded-full"
+                                    style={`width: ${computeBarPct(h.estimated_cost, quoteCostStats.maxHiddenCost)}%; background: ${quoteCostStats.minCost > 0 ? costToneColors(classifyCostRatio(h.estimated_cost, quoteCostStats.minCost)).bar : '#64748B'};`}
+                                  ></div>
+                                </div>
+                              {/if}
+                            </div>
                           {:else if h.historical_count}
                             {h.historical_count}×
                           {:else}
