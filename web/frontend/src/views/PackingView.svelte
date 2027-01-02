@@ -133,9 +133,9 @@
       '',
       u.tracking_number ? `/tracking-ids/${encodeURIComponent(u.tracking_number)}` : '',
       u.recipient_id
-        ? `/customers/${u.recipient_id}`
+        ? `/recipients/${u.recipient_id}`
         : u.recipient_name
-          ? `/customers/${encodeURIComponent(u.recipient_name)}`
+          ? `/recipients/${encodeURIComponent(u.recipient_name)}`
           : ''
     ]),
     stats: { totalRows: totalUnits }

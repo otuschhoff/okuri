@@ -119,7 +119,7 @@
       return `/shipments/${encodeURIComponent(id)}`;
     }
     if (r === 'customer' || r === 'recipient' || r === 'baddress') {
-      return `/customers/${encodeURIComponent(id)}`;
+      return `/recipients/${encodeURIComponent(id)}`;
     }
     if (r === 'tracking' || r === 'tracking_id') {
       return `/tracking-ids/${encodeURIComponent(id)}`;

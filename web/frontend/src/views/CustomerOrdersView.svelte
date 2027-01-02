@@ -177,7 +177,7 @@
     cellLinks: orders.map((o) => [
       o.order_number ? `/purchase-orders/${encodeURIComponent(o.order_number)}` : '',
       o.customer_name
-        ? `/customers/${encodeURIComponent(o.customer_id ? String(o.customer_id) : o.customer_name)}`
+        ? `/recipients/${encodeURIComponent(o.customer_id ? String(o.customer_id) : o.customer_name)}`
         : '',
       '',
       '',
@@ -253,7 +253,7 @@
             <div class="col-span-2">
               Recipient:
               <a
-                href={`/customers/${encodeURIComponent(selectedOrder.customer_id ? String(selectedOrder.customer_id) : selectedOrder.customer_name)}`}
+                href={`/recipients/${encodeURIComponent(selectedOrder.customer_id ? String(selectedOrder.customer_id) : selectedOrder.customer_name)}`}
                 onclick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();
@@ -294,7 +294,7 @@
                 <div class="min-w-0">
                   <div class="flex items-center gap-2">
                     <a
-                      href={`/consignments/${c.id}`}
+                      href={`/shipments/${c.id}`}
                       onclick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();

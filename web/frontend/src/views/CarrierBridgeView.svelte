@@ -384,7 +384,7 @@
                 <div class="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs" style="color: var(--text-muted);">
                   {#if selectedShipment.recipient_name}
                     <a
-                      href={`/customers/${encodeURIComponent(selectedShipment.recipient_id ? String(selectedShipment.recipient_id) : selectedShipment.recipient_name)}`}
+                      href={`/recipients/${encodeURIComponent(selectedShipment.recipient_id ? String(selectedShipment.recipient_id) : selectedShipment.recipient_name)}`}
                       onclick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0 && onNavigate && selectedShipment) {
                           e.preventDefault();

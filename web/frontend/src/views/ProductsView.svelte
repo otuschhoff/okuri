@@ -354,7 +354,7 @@
                       <div class="flex min-w-0 items-center gap-1.5 truncate">
                         {#if o.recipient_name}
                           <a
-                            href={`/customers/${encodeURIComponent(o.recipient_id ? String(o.recipient_id) : o.recipient_name)}`}
+                            href={`/recipients/${encodeURIComponent(o.recipient_id ? String(o.recipient_id) : o.recipient_name)}`}
                             onclick={(e) => {
                               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                                 e.preventDefault();

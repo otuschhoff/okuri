@@ -114,7 +114,7 @@
     <div class="rounded-lg border p-3" style="border-color: var(--border-color); background: var(--bg-card);">
       <div class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Target Address</div>
       <a
-        href={`/customers/${encodeURIComponent(customer.id ? String(customer.id) : customer.name)}`}
+        href={`/recipients/${encodeURIComponent(customer.id ? String(customer.id) : customer.name)}`}
         onclick={(e) => {
           if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
             e.preventDefault();
@@ -186,7 +186,7 @@
         <div class="col-span-2">
           Customer PO:
           <a
-            href={`/customer-orders/${encodeURIComponent(primaryDoc.customer_order_nr)}`}
+            href={`/purchase-orders/${encodeURIComponent(primaryDoc.customer_order_nr)}`}
             onclick={(e) => {
               if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                 e.preventDefault();

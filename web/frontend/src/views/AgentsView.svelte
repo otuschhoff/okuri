@@ -590,7 +590,7 @@
                 <span class="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
                   {#if act.consignment_id > 0}
                     <a
-                      href={`/consignments/${act.consignment_id}`}
+                      href={`/shipments/${act.consignment_id}`}
                       onclick={(e) => {
                         if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                           e.preventDefault();

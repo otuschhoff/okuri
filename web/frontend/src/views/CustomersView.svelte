@@ -506,7 +506,7 @@
       String(c.record_count)
     ]),
     cellLinks: customers.map((c) => [
-      c.name ? `/customers/${encodeURIComponent(c.id ? String(c.id) : c.name)}` : '',
+      c.name ? `/recipients/${encodeURIComponent(c.id ? String(c.id) : c.name)}` : '',
       '',
       '',
       '',
@@ -902,7 +902,7 @@
               >
                 <span class="flex min-w-0 items-center gap-2">
                   <a
-                    href={`/consignments/${o.id}`}
+                    href={`/shipments/${o.id}`}
                     onclick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                         e.preventDefault();

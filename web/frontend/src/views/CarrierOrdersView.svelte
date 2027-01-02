@@ -145,7 +145,7 @@
       x.order_code ? `/carrier-orders/${encodeURIComponent(x.order_code)}` : '',
       x.consignment_id ? `/shipments/${x.consignment_id}` : '',
       x.customer_name
-        ? `/customers/${encodeURIComponent(x.customer_id ? String(x.customer_id) : x.customer_name)}`
+        ? `/recipients/${encodeURIComponent(x.customer_id ? String(x.customer_id) : x.customer_name)}`
         : '',
       '',
       x.tracking_id ? `/tracking-ids/${encodeURIComponent(x.tracking_id)}` : '',
@@ -221,7 +221,7 @@
           <dt style="color: var(--text-muted);">Shipment</dt>
           <dd>
             <a
-              href={`/consignments/${selected.consignment_id}`}
+              href={`/shipments/${selected.consignment_id}`}
               onclick={(e) => {
                 if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                   e.preventDefault();
@@ -240,7 +240,7 @@
             <dt style="color: var(--text-muted);">Recipient</dt>
             <dd>
               <a
-                href={`/customers/${encodeURIComponent(selected.customer_id ? String(selected.customer_id) : selected.customer_name)}`}
+                href={`/recipients/${encodeURIComponent(selected.customer_id ? String(selected.customer_id) : selected.customer_name)}`}
                 onclick={(e) => {
                   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                     e.preventDefault();

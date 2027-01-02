@@ -1354,7 +1354,7 @@
                   </a>
                 {:else if col.key === 'recipient' && c.recipient_name}
                   <a
-                    href={`/customers/${encodeURIComponent(c.recipient_id ? String(c.recipient_id) : c.recipient_name)}`}
+                    href={`/recipients/${encodeURIComponent(c.recipient_id ? String(c.recipient_id) : c.recipient_name)}`}
                     onclick={(e) => {
                       e.stopPropagation();
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
@@ -1467,7 +1467,7 @@
                   <span class="text-[11px] font-bold uppercase" style="color: var(--text-muted);">Recipient &amp; Destination</span>
                 </div>
                 <a
-                  href={`/customers/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
+                  href={`/recipients/${encodeURIComponent(activeCustomer.id ? String(activeCustomer.id) : activeCustomer.name)}`}
                   onclick={(e) => {
                     if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                       e.preventDefault();
@@ -1701,7 +1701,7 @@
                       <dt style="color: var(--text-muted);">Order</dt>
                       <dd>
                         <a
-                          href={`/customer-orders/${encodeURIComponent(doc.order_number)}`}
+                          href={`/purchase-orders/${encodeURIComponent(doc.order_number)}`}
                           onclick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                               e.preventDefault();
@@ -1721,7 +1721,7 @@
                       <dt style="color: var(--text-muted);">Purchase Order</dt>
                       <dd>
                         <a
-                          href={`/customer-orders/${encodeURIComponent(doc.customer_order_nr)}`}
+                          href={`/purchase-orders/${encodeURIComponent(doc.customer_order_nr)}`}
                           onclick={(e) => {
                             if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                               e.preventDefault();

@@ -186,10 +186,9 @@
         authWarning = failure;
       }
     });
-    // Normalize bare "/" to "/dashboard" via replaceState without adding history noise.
-    if (window.location.pathname === '/') {
-      syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
-    }
+    // Normalize bare "/" and legacy URL aliases (e.g. /consignments -> /shipments)
+    // to their canonical GUI path via replaceState without adding history noise.
+    syncBrowserURL(activeTab, routeObjectId, routeQuery, true);
     void loadMe();
 
     const onPopState = () => {

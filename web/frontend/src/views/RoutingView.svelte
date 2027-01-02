@@ -343,7 +343,7 @@
               <li class="flex items-center justify-between gap-2 px-2.5 py-1.5" style="border-color: var(--border-color);">
                 <span class="flex min-w-0 items-center gap-2">
                   <a
-                    href={`/consignments/${s.id}`}
+                    href={`/shipments/${s.id}`}
                     onclick={(e) => {
                       if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
                         e.preventDefault();

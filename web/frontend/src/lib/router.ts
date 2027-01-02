@@ -6,24 +6,58 @@ export interface AppRoute {
   query?: string;
 }
 
-const VALID_TABS = new Set<NavTab>([
-  'dashboard',
-  'consignments',
-  'customers',
-  'customer-orders',
-  'products',
-  'carrier-orders',
-  'tracking-ids',
-  'agents',
-  'packing',
-  'carrier',
-  'masterdata',
-  'routing',
-  'prefcalc',
-  'migration',
-  'audit',
-  'settings'
-]);
+/**
+ * Canonical URL path segment for every GUI navigation tab.
+ * Matches the user-facing GUI terminology (e.g. Shipments -> /shipments,
+ * Recipients -> /recipients, Purchase Orders -> /purchase-orders).
+ */
+export const CANONICAL_TAB_PATH: Record<NavTab, string> = {
+  dashboard: 'dashboard',
+  consignments: 'shipments',
+  customers: 'recipients',
+  'customer-orders': 'purchase-orders',
+  products: 'products',
+  'carrier-orders': 'carrier-orders',
+  'tracking-ids': 'tracking-ids',
+  agents: 'agents',
+  packing: 'packing',
+  carrier: 'carrier-dispatch',
+  masterdata: 'data-explorer',
+  routing: 'routing',
+  prefcalc: 'origin-preference',
+  migration: 'migration',
+  audit: 'compliance',
+  settings: 'settings'
+};
+
+const PATH_TO_TAB: Record<string, NavTab> = {
+  // Canonical GUI paths
+  dashboard: 'dashboard',
+  shipments: 'consignments',
+  recipients: 'customers',
+  'purchase-orders': 'customer-orders',
+  products: 'products',
+  'carrier-orders': 'carrier-orders',
+  'tracking-ids': 'tracking-ids',
+  agents: 'agents',
+  packing: 'packing',
+  'carrier-dispatch': 'carrier',
+  'data-explorer': 'masterdata',
+  routing: 'routing',
+  'origin-preference': 'prefcalc',
+  migration: 'migration',
+  compliance: 'audit',
+  settings: 'settings',
+
+  // Backwards-compatible legacy URL aliases (normalized via replaceState on mount)
+  consignments: 'consignments',
+  customers: 'customers',
+  'customer-orders': 'customer-orders',
+  carrier: 'carrier',
+  masterdata: 'masterdata',
+  prefcalc: 'prefcalc',
+  audit: 'audit'
+};
 
 export function parseRoute(pathname: string, search = ''): AppRoute {
   const segments = pathname
@@ -36,13 +70,8 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
     return query ? { tab: 'dashboard', query } : { tab: 'dashboard' };
   }
   const rawFirst = segments[0].toLowerCase();
-  const aliasMap: Record<string, NavTab> = {
-    recipients: 'customers',
-    shipments: 'consignments',
-    'purchase-orders': 'customer-orders'
-  };
-  const first = (aliasMap[rawFirst] ?? rawFirst) as NavTab;
-  if (!VALID_TABS.has(first)) {
+  const tab = PATH_TO_TAB[rawFirst];
+  if (!tab) {
     return { tab: 'dashboard' };
   }
   let objectId: string | undefined;
@@ -54,14 +83,14 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
       objectId = segments[1];
     }
   }
-  const out: AppRoute = { tab: first };
+  const out: AppRoute = { tab };
   if (objectId) out.objectId = objectId;
   if (query) out.query = query;
   return out;
 }
 
 export function formatRoute(tab: NavTab, objectId?: string, query?: string): string {
-  const base = `/${tab}`;
+  const base = `/${CANONICAL_TAB_PATH[tab] ?? tab}`;
   const trimmed = objectId?.trim();
   const path = trimmed ? `${base}/${encodeURIComponent(trimmed)}` : base;
   const q = query?.trim();
