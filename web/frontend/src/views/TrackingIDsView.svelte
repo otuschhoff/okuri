@@ -239,7 +239,7 @@
     title: t('trackingIds.title'),
     columns: [
       { key: 'tracking_id', header: t('trackingIds.col.tracking'), align: 'left', kind: 'text' },
-      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
+      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'carrier' },
       { key: 'latest_status', header: 'Latest Milestone', align: 'left', kind: 'text' },
       { key: 'events', header: 'Events', align: 'right', kind: 'number' },
       { key: 'consignment', header: 'Shipment', align: 'right', kind: 'number' },

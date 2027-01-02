@@ -129,7 +129,7 @@
     columns: [
       { key: 'code', header: 'Code', align: 'left', kind: 'text' },
       { key: 'name', header: 'Forwarder', align: 'left', kind: 'text' },
-      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'text' },
+      { key: 'carrier', header: 'Carrier', align: 'left', kind: 'carrier' },
       { key: 'company', header: 'Sender', align: 'left', kind: 'text' },
       { key: 'account', header: 'Account No.', align: 'left', kind: 'text' },
       { key: 'tariffs', header: 'Tariffs', align: 'right', kind: 'number' },

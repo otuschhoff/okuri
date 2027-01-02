@@ -8,6 +8,7 @@
   import type { NavTab } from './Sidebar.svelte';
   import StatusBadge from './StatusBadge.svelte';
   import PackageTypeIcon from './PackageTypeIcon.svelte';
+  import CarrierBadge from './CarrierBadge.svelte';
   import ColumnFilterPopover, { type DistinctOption } from './ColumnFilterPopover.svelte';
 
   interface Props {
@@ -476,6 +477,12 @@
               >
                 {#if item.col.kind === 'status' && cellTone(rowIdx, item.origIdx)}
                   <StatusBadge label={payload.rows?.[rowIdx]?.[item.origIdx] ?? ''} tone={badgeTone(cellTone(rowIdx, item.origIdx))} />
+                {:else if item.col.kind === 'carrier'}
+                  {#if (payload.rows?.[rowIdx]?.[item.origIdx] ?? '').trim() && (payload.rows?.[rowIdx]?.[item.origIdx] ?? '').trim() !== '—'}
+                    <CarrierBadge carrier={payload.rows?.[rowIdx]?.[item.origIdx] ?? ''} compact />
+                  {:else}
+                    <span style="color: var(--text-muted);">—</span>
+                  {/if}
                 {:else if item.col.kind === 'package'}
                   <span class="inline-flex items-center gap-2">
                     <PackageTypeIcon packageType={cellPackageType(rowIdx, item.origIdx)} size={18} />
