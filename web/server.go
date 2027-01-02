@@ -50,32 +50,33 @@ const (
 
 // Dependencies bundles the service collaborators injected into [NewServer].
 type Dependencies struct {
-	Config          config.Config
-	DB              *db.Handle
-	Dispatch        *dispatch.Service
-	Consignments    *store.ConsignmentStore
-	Packing         *store.PackingStore
-	MasterData      *store.MasterDataStore
-	PrefCalcStore   *store.PrefCalcStore
-	PrefCalcEngine  *prefcalc.Engine
-	CarrierProvider carrierbridge.CarrierProvider
-	CarrierQueue    *carrierbridge.WorkerQueue
-	SOAPAdapter     *carrierbridge.SOAPAdapter
-	PDFRenderer     *reports.PDFRenderer
-	IPPClient       *reports.IPPClient
-	Syncer          *migrate.Syncer
-	Search          *search.Index
-	V2Store         *v2.Store
-	V2Projector     *v2.Projector
-	BlobStore       *v2.BlobStore
-	Scheduler       *jobs.Scheduler
-	Sessions        *auth.SessionStore
-	OIDC            *auth.OIDCHandler
-	SPNEGO          *auth.SPNEGOHandler
-	Directory       auth.DirectoryResolver
-	SSE             *SSEHub
-	Audit           *audit.Logger
-	Logger          *slog.Logger
+	Config               config.Config
+	DB                   *db.Handle
+	Dispatch             *dispatch.Service
+	Consignments         *store.ConsignmentStore
+	Packing              *store.PackingStore
+	MasterData           *store.MasterDataStore
+	PrefCalcStore        *store.PrefCalcStore
+	PrefCalcEngine       *prefcalc.Engine
+	CarrierProvider      carrierbridge.CarrierProvider
+	CarrierModeProviders map[config.CarrierMode]carrierbridge.CarrierProvider
+	CarrierQueue         *carrierbridge.WorkerQueue
+	SOAPAdapter          *carrierbridge.SOAPAdapter
+	PDFRenderer          *reports.PDFRenderer
+	IPPClient            *reports.IPPClient
+	Syncer               *migrate.Syncer
+	Search               *search.Index
+	V2Store              *v2.Store
+	V2Projector          *v2.Projector
+	BlobStore            *v2.BlobStore
+	Scheduler            *jobs.Scheduler
+	Sessions             *auth.SessionStore
+	OIDC                 *auth.OIDCHandler
+	SPNEGO               *auth.SPNEGOHandler
+	Directory            auth.DirectoryResolver
+	SSE                  *SSEHub
+	Audit                *audit.Logger
+	Logger               *slog.Logger
 }
 
 // Server serves okuri's REST API, SSE event stream, auth routes, and embedded SPA.
@@ -85,6 +86,7 @@ type Server struct {
 	handler      http.Handler
 	maxBodyBytes int64
 	readOnly     atomic.Bool
+	carrierMode  atomic.Value
 	addrLookup   *addressLookupClient
 }
 
@@ -113,8 +115,77 @@ func NewServer(deps Dependencies) *Server {
 		addrLookup:   newAddressLookupClient(defaultAddressLookupEndpoints()),
 	}
 	s.readOnly.Store(deps.Config.Server.ReadOnly)
+	s.carrierMode.Store(deps.Config.CarrierBridge.Mode)
 	s.handler = s.buildHandler()
 	return s
+}
+
+// CarrierMode returns the active runtime carrier dispatch mode.
+func (s *Server) CarrierMode() config.CarrierMode {
+	if v, ok := s.carrierMode.Load().(config.CarrierMode); ok {
+		return v
+	}
+	return config.CarrierModeDisabled
+}
+
+// SetCarrierMode updates the active runtime carrier dispatch mode.
+func (s *Server) SetCarrierMode(mode config.CarrierMode) error {
+	norm, err := normalizeCarrierModeInput(string(mode))
+	if err != nil {
+		return err
+	}
+	s.carrierMode.Store(norm)
+	return nil
+}
+
+const carrierModeDisabledStr = "disabled"
+
+func normalizeCarrierModeInput(raw string) (config.CarrierMode, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", carrierModeDisabledStr, "off", "none":
+		return config.CarrierModeDisabled, nil
+	case "native", "normal", "rest":
+		return config.CarrierModeNative, nil
+	case "soap", "legacy":
+		return config.CarrierModeSOAP, nil
+	default:
+		return "", fmt.Errorf("%w: unsupported carrier_mode %q (expected normal/native, legacy/soap, or disabled)", domain.ErrValidation, raw)
+	}
+}
+
+func carrierModeAPIValue(mode config.CarrierMode) string {
+	if mode == config.CarrierModeDisabled {
+		return carrierModeDisabledStr
+	}
+	return string(mode)
+}
+
+func carrierModeLabel(mode config.CarrierMode) string {
+	switch mode {
+	case config.CarrierModeNative:
+		return "Normal (Direct Carrier APIs)"
+	case config.CarrierModeSOAP:
+		return "Legacy (SOAP Middleware)"
+	case config.CarrierModeDisabled:
+		return "Disabled"
+	default:
+		return string(mode)
+	}
+}
+
+//nolint:ireturn // returns interface abstraction implemented by SOAP or REST router providers.
+func (s *Server) activeCarrierProvider() carrierbridge.CarrierProvider {
+	mode := s.CarrierMode()
+	if mode == config.CarrierModeDisabled {
+		return nil
+	}
+	if p, ok := s.deps.CarrierModeProviders[mode]; ok && p != nil {
+		return p
+	}
+	if mode == s.deps.Config.CarrierBridge.Mode {
+		return s.deps.CarrierProvider
+	}
+	return nil
 }
 
 // Handler returns the root [http.Handler] with all middleware applied.
@@ -225,6 +296,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("GET /api/me", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleMe)))
 	mux.Handle("GET /api/settings", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PUT /api/settings/read-only", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetReadOnly)))
+	mux.Handle("PUT /api/settings/carrier-mode", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetCarrierMode)))
 	mux.Handle("GET /api/v2/status", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleV2Status)))
 	mux.Handle("POST /api/v2/project", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleV2Project)))
 	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
@@ -318,7 +390,8 @@ func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 			strings.HasPrefix(r.URL.Path, "/api/") &&
 			!strings.HasPrefix(r.URL.Path, "/api/migrate/") &&
 			!isMetadataSyncPath(r.URL.Path) &&
-			r.URL.Path != "/api/settings/read-only" {
+			r.URL.Path != "/api/settings/read-only" &&
+			r.URL.Path != "/api/settings/carrier-mode" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
@@ -384,18 +457,64 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 	if allowedCIDRs == nil {
 		allowedCIDRs = []string{}
 	}
+	activeMode := s.CarrierMode()
+	nativeReady := s.deps.CarrierModeProviders[config.CarrierModeNative] != nil ||
+		(s.deps.Config.CarrierBridge.Mode == config.CarrierModeNative && s.deps.CarrierProvider != nil)
+	legacyReady := s.deps.CarrierModeProviders[config.CarrierModeSOAP] != nil ||
+		s.deps.SOAPAdapter != nil ||
+		(s.deps.Config.CarrierBridge.Mode == config.CarrierModeSOAP && s.deps.CarrierProvider != nil)
 	writeJSON(w, http.StatusOK, map[string]any{
-		jsonKeyReadOnly:    s.readOnly.Load(),
-		"hidden_companies": hidden,
-		"allowed_hosts":    allowedHosts,
-		"allowed_cidrs":    allowedCIDRs,
-		"dev_mode":         s.deps.Config.Server.DevMode,
-		"syslog_enabled":   s.deps.Config.Logging.Syslog.Enabled,
-		"oidc_enabled":     s.deps.Config.Auth.OIDC.Enabled,
-		"spnego_enabled":   s.deps.Config.Auth.SPNEGO.Enabled,
-		"storage_mode":     string(s.deps.Config.Storage.Mode),
-		"carrier_mode":     string(s.deps.Config.CarrierBridge.Mode),
+		jsonKeyReadOnly:      s.readOnly.Load(),
+		"hidden_companies":   hidden,
+		"allowed_hosts":      allowedHosts,
+		"allowed_cidrs":      allowedCIDRs,
+		"dev_mode":           s.deps.Config.Server.DevMode,
+		"syslog_enabled":     s.deps.Config.Logging.Syslog.Enabled,
+		"oidc_enabled":       s.deps.Config.Auth.OIDC.Enabled,
+		"spnego_enabled":     s.deps.Config.Auth.SPNEGO.Enabled,
+		"storage_mode":       string(s.deps.Config.Storage.Mode),
+		"carrier_mode":       carrierModeAPIValue(activeMode),
+		"carrier_mode_label": carrierModeLabel(activeMode),
+		"carrier_providers": map[string]bool{
+			"native_ready": nativeReady,
+			"legacy_ready": legacyReady,
+		},
 	})
+}
+
+type carrierModeSettingRequest struct {
+	CarrierMode string `json:"carrier_mode"`
+}
+
+func (s *Server) handleSetCarrierMode(w http.ResponseWriter, r *http.Request) {
+	var req carrierModeSettingRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	norm, err := normalizeCarrierModeInput(req.CarrierMode)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	prev := s.CarrierMode()
+	if err := s.SetCarrierMode(norm); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.deps.Audit != nil {
+		id, _ := auth.IdentityFromContext(r.Context())
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       id.Role.String(),
+			Action:     "settings.carrier_mode",
+			Resource:   "server",
+			ResourceID: "carrier_mode",
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     fmt.Sprintf("carrier dispatch mode changed: %s -> %s", carrierModeAPIValue(prev), carrierModeAPIValue(norm)),
+		})
+	}
+	s.handleGetSettings(w, r)
 }
 
 type readOnlySettingRequest struct {

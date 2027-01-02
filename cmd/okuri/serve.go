@@ -140,25 +140,26 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 	defer carrier.stop()
 
 	srv := web.NewServer(web.Dependencies{
-		Config:          cfg,
-		DB:              primary,
-		CarrierProvider: carrier.provider,
-		CarrierQueue:    carrier.queue,
-		SOAPAdapter:     carrier.soap,
-		PDFRenderer:     reports.NewPDFRenderer(reports.PDFRendererOptions{}),
-		Syncer:          syncer,
-		Search:          searchIdx,
-		V2Store:         v2Store,
-		V2Projector:     v2Projector,
-		BlobStore:       blobStore,
-		Scheduler:       sched,
-		Sessions:        sessions,
-		OIDC:            oidcHandler,
-		SPNEGO:          spnegoHandler,
-		Directory:       dirInterface,
-		SSE:             sseHub,
-		Audit:           auditLogger,
-		Logger:          logger,
+		Config:               cfg,
+		DB:                   primary,
+		CarrierProvider:      carrier.provider,
+		CarrierModeProviders: carrier.modeProviders,
+		CarrierQueue:         carrier.queue,
+		SOAPAdapter:          carrier.soap,
+		PDFRenderer:          reports.NewPDFRenderer(reports.PDFRendererOptions{}),
+		Syncer:               syncer,
+		Search:               searchIdx,
+		V2Store:              v2Store,
+		V2Projector:          v2Projector,
+		BlobStore:            blobStore,
+		Scheduler:            sched,
+		Sessions:             sessions,
+		OIDC:                 oidcHandler,
+		SPNEGO:               spnegoHandler,
+		Directory:            dirInterface,
+		SSE:                  sseHub,
+		Audit:                auditLogger,
+		Logger:               logger,
 	})
 
 	stopWorkers := startBackgroundWorkers(ctx, sched, v2Projector, searchIdx, initialTrackingSync, initialDirSync, logger)
@@ -477,10 +478,11 @@ func registerInfluxJob(sched *jobs.Scheduler, cfg config.InfluxDBConfig, primary
 }
 
 type carrierWiring struct {
-	provider carrierbridge.CarrierProvider
-	queue    *carrierbridge.WorkerQueue
-	soap     *carrierbridge.SOAPAdapter
-	stop     func()
+	provider      carrierbridge.CarrierProvider
+	modeProviders map[config.CarrierMode]carrierbridge.CarrierProvider
+	queue         *carrierbridge.WorkerQueue
+	soap          *carrierbridge.SOAPAdapter
+	stop          func()
 }
 
 func buildCarrierBridge(
@@ -490,7 +492,9 @@ func buildCarrierBridge(
 	logger *slog.Logger,
 ) carrierWiring {
 	noop := func() {}
-	if cfg.Mode == config.CarrierModeDisabled {
+	hasSOAP := strings.TrimSpace(cfg.SOAPEndpoint) != ""
+	hasNative := len(cfg.EnabledNative) > 0
+	if cfg.Mode == config.CarrierModeDisabled && !hasSOAP && !hasNative {
 		return carrierWiring{stop: noop}
 	}
 
@@ -501,19 +505,19 @@ func buildCarrierBridge(
 		},
 	}
 
-	var provider carrierbridge.CarrierProvider
+	const carrierModeCount = 2
+	modeProviders := make(map[config.CarrierMode]carrierbridge.CarrierProvider, carrierModeCount)
 	var soapAdapter *carrierbridge.SOAPAdapter
-
-	switch cfg.Mode {
-	case config.CarrierModeSOAP:
+	if hasSOAP || cfg.Mode == config.CarrierModeSOAP {
 		soapAdapter = carrierbridge.NewSOAPAdapter(carrierbridge.SOAPAdapterOptions{
 			Endpoint:   cfg.SOAPEndpoint,
 			ArchiveDir: cfg.ArchiveDir,
 			PDFRootDir: cfg.PDFRootDir,
 			HTTPClient: httpClient,
 		})
-		provider = soapAdapter
-	case config.CarrierModeNative:
+		modeProviders[config.CarrierModeSOAP] = soapAdapter
+	}
+	if hasNative || cfg.Mode == config.CarrierModeNative {
 		providers := make(map[string]carrierbridge.CarrierProvider, len(cfg.EnabledNative))
 		for _, name := range cfg.EnabledNative {
 			key := strings.ToUpper(strings.TrimSpace(name))
@@ -527,11 +531,10 @@ func buildCarrierBridge(
 				providers[key] = carrierbridge.NewUPSProvider(opts)
 			}
 		}
-		provider = carrierbridge.NewRouter(providers)
-	case config.CarrierModeDisabled:
-		return carrierWiring{stop: noop}
+		modeProviders[config.CarrierModeNative] = carrierbridge.NewRouter(providers)
 	}
 
+	provider := modeProviders[cfg.Mode]
 	queue := carrierbridge.NewWorkerQueue(carrierbridge.QueueOptions{
 		Workers:    cfg.Workers,
 		QueueSize:  cfg.QueueSize,
@@ -547,10 +550,11 @@ func buildCarrierBridge(
 		}
 	}
 	return carrierWiring{
-		provider: provider,
-		queue:    queue,
-		soap:     soapAdapter,
-		stop:     stop,
+		provider:      provider,
+		modeProviders: modeProviders,
+		queue:         queue,
+		soap:          soapAdapter,
+		stop:          stop,
 	}
 }
 

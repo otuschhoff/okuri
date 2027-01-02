@@ -31,8 +31,9 @@ func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
 		return
 	}
-	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
+	provider := s.activeCarrierProvider()
+	if s.deps.CarrierQueue == nil || provider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "carrier dispatch is not configured for the active mode")
 		return
 	}
 	var req carrierbridge.LabelRequest
@@ -50,7 +51,7 @@ func (s *Server) handleSubmitLabelJob(w http.ResponseWriter, r *http.Request) {
 		Carrier:       req.Carrier,
 		ConsignmentID: req.ConsignmentID,
 		Run: func(jobCtx context.Context) (string, error) {
-			resp, cErr := s.deps.CarrierProvider.CreateLabel(jobCtx, req)
+			resp, cErr := provider.CreateLabel(jobCtx, req)
 			if cErr != nil {
 				return "", cErr //nolint:wrapcheck // carrier error surfaces directly in event telemetry
 			}
@@ -72,8 +73,9 @@ func (s *Server) handleSubmitClosingJob(w http.ResponseWriter, r *http.Request) 
 		writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
 		return
 	}
-	if s.deps.CarrierQueue == nil || s.deps.CarrierProvider == nil {
-		writeJSONError(w, http.StatusServiceUnavailable, "carrier bridge is not configured")
+	provider := s.activeCarrierProvider()
+	if s.deps.CarrierQueue == nil || provider == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "carrier dispatch is not configured for the active mode")
 		return
 	}
 	var req carrierbridge.ClosingRequest
@@ -94,7 +96,7 @@ func (s *Server) handleSubmitClosingJob(w http.ResponseWriter, r *http.Request) 
 		Command: cmd,
 		Carrier: req.Carrier,
 		Run: func(jobCtx context.Context) (string, error) {
-			_, cErr := s.deps.CarrierProvider.DailyClosing(jobCtx, req)
+			_, cErr := provider.DailyClosing(jobCtx, req)
 			return "", cErr //nolint:wrapcheck // carrier error surfaces directly in event telemetry
 		},
 	})

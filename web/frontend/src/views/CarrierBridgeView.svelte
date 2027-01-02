@@ -86,11 +86,11 @@
   <div class="shrink-0">
     <h1 class="text-xl font-bold">Carrier Dispatch</h1>
     <p class="text-xs" style="color: var(--text-muted);">
-      Book shipping labels and run end-of-day closings in <strong>Normal mode</strong> (direct DHL, FedEx, UPS REST APIs) or <strong>Legacy mode</strong> (SOAP middleware bridge).
+      Book shipping labels and track outbound carrier jobs for DHL Express, FedEx, and UPS.
     </p>
   </div>
 
-  <!-- Workflow explanation -->
+  <!-- Workflow explanation (transport mode is abstracted away; admins configure it in Settings) -->
   <div class="okuri-surface shrink-0 rounded-xl p-4 text-xs">
     <div class="mb-2.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide" style="color: var(--text-muted);">
       <Info class="h-3.5 w-3.5" style="color: var(--accent);" />
@@ -98,21 +98,21 @@
     </div>
     <div class="grid grid-cols-1 gap-2.5 md:grid-cols-3">
       <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">1. Queue Booking Job</div>
+        <div class="font-semibold" style="color: var(--text-main);">1. Submit Booking</div>
         <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          Selecting a shipment, carrier, and service enqueues an asynchronous booking job in okuri's bounded worker queue so UI actions never block on carrier API latency.
+          Choose a shipment, carrier, and service to enqueue an asynchronous booking job so shipping work never blocks on external carrier latency.
         </p>
       </div>
       <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">2. Normal Mode vs. Legacy Mode</div>
+        <div class="font-semibold" style="color: var(--text-main);">2. Carrier Confirmation</div>
         <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          <strong>Normal mode</strong> calls DHL Express, FedEx, or UPS REST APIs directly. <strong>Legacy mode</strong> proxies label &amp; closing commands through an existing SOAP carrier middleware during phased cutover.
+          okuri automatically routes the booking through the configured carrier transport and receives the assigned tracking ID and printable PDF label.
         </p>
       </div>
       <div class="rounded-lg border p-2.5" style="border-color: var(--border-color); background: var(--bg-card);">
-        <div class="font-semibold" style="color: var(--text-main);">3. Label, Tracking &amp; Daily Closing</div>
+        <div class="font-semibold" style="color: var(--text-main);">3. Archive &amp; Daily Closing</div>
         <p class="mt-1 text-[11px] leading-relaxed" style="color: var(--text-muted);">
-          Returned tracking numbers and PDF labels are recorded on the shipment and archived permanently. End-of-day closings transmit handover manifests and appear live in the feed below.
+          Labels and tracking numbers are attached to the shipment, archived permanently, and included in end-of-day handover manifests.
         </p>
       </div>
     </div>

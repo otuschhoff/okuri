@@ -21,6 +21,11 @@
     read_only: boolean;
     storage_mode: string;
     carrier_mode: string;
+    carrier_mode_label?: string;
+    carrier_providers?: {
+      native_ready?: boolean;
+      legacy_ready?: boolean;
+    };
     allowed_hosts?: string[];
     allowed_cidrs?: string[];
     dev_mode?: boolean;
@@ -40,7 +45,10 @@
   let { identity, themePref, readOnly, onToggleTheme, onReadOnlyChange }: Props = $props();
 
   let storageMode = $state('');
-  let carrierMode = $state('');
+  let carrierMode = $state('disabled');
+  let carrierModeLabel = $state('Disabled');
+  let nativeReady = $state(false);
+  let legacyReady = $state(false);
   let allowedHosts = $state<string[]>([]);
   let allowedCIDRs = $state<string[]>([]);
   let devMode = $state(false);
@@ -48,24 +56,38 @@
   let oidcEnabled = $state(false);
   let spnegoEnabled = $state(false);
   let saving = $state(false);
+  let savingCarrierMode = $state(false);
   let statusMsg = $state('');
   let error = $state('');
 
   const isAdmin = $derived(identity.role === 'admin');
 
+  function applySettingsResp(resp: SettingsResponse): void {
+    storageMode = resp.storage_mode;
+    carrierMode = resp.carrier_mode || 'disabled';
+    carrierModeLabel =
+      resp.carrier_mode_label ||
+      (carrierMode === 'native'
+        ? 'Normal (Direct Carrier APIs)'
+        : carrierMode === 'soap'
+          ? 'Legacy (SOAP Middleware)'
+          : 'Disabled');
+    nativeReady = Boolean(resp.carrier_providers?.native_ready);
+    legacyReady = Boolean(resp.carrier_providers?.legacy_ready);
+    allowedHosts = resp.allowed_hosts ?? [];
+    allowedCIDRs = resp.allowed_cidrs ?? [];
+    devMode = Boolean(resp.dev_mode);
+    syslogEnabled = Boolean(resp.syslog_enabled);
+    oidcEnabled = Boolean(resp.oidc_enabled);
+    spnegoEnabled = Boolean(resp.spnego_enabled);
+    onReadOnlyChange(resp.read_only);
+  }
+
   async function load(): Promise<void> {
     error = '';
     try {
       const resp = await apiRequest<SettingsResponse>('/api/settings');
-      storageMode = resp.storage_mode;
-      carrierMode = resp.carrier_mode || 'disabled';
-      allowedHosts = resp.allowed_hosts ?? [];
-      allowedCIDRs = resp.allowed_cidrs ?? [];
-      devMode = Boolean(resp.dev_mode);
-      syslogEnabled = Boolean(resp.syslog_enabled);
-      oidcEnabled = Boolean(resp.oidc_enabled);
-      spnegoEnabled = Boolean(resp.spnego_enabled);
-      onReadOnlyChange(resp.read_only);
+      applySettingsResp(resp);
     } catch (e) {
       error = e instanceof Error ? e.message : 'Failed to load settings';
     }
@@ -82,7 +104,7 @@
         method: 'PUT',
         body: JSON.stringify({ read_only: next })
       });
-      onReadOnlyChange(resp.read_only);
+      applySettingsResp(resp);
       statusMsg = resp.read_only
         ? 'Read-only mode enabled — all modifying/destructive API actions are now blocked.'
         : 'Read-only mode disabled — modifying actions are re-enabled.';
@@ -90,6 +112,25 @@
       error = e instanceof Error ? e.message : 'Failed to update read-only setting';
     } finally {
       saving = false;
+    }
+  }
+
+  async function updateCarrierMode(nextMode: 'native' | 'soap' | 'disabled'): Promise<void> {
+    if (!isAdmin || savingCarrierMode || carrierMode === nextMode) return;
+    savingCarrierMode = true;
+    error = '';
+    statusMsg = '';
+    try {
+      const resp = await apiRequest<SettingsResponse>('/api/settings/carrier-mode', {
+        method: 'PUT',
+        body: JSON.stringify({ carrier_mode: nextMode })
+      });
+      applySettingsResp(resp);
+      statusMsg = `Carrier dispatch mode set to ${carrierModeLabel}.`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to update carrier dispatch mode';
+    } finally {
+      savingCarrierMode = false;
     }
   }
 
@@ -150,6 +191,64 @@
       >
         {saving ? '…' : readOnly ? t('settings.disableReadOnly') : t('settings.enableReadOnly')}
       </button>
+    </div>
+  </section>
+
+  <section class="okuri-surface rounded-xl p-5">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="space-y-1">
+        <div class="flex items-center gap-2">
+          <h2 class="text-sm font-bold">Carrier Dispatch Mode</h2>
+          <StatusBadge
+            label={carrierMode === 'native' ? 'Normal' : carrierMode === 'soap' ? 'Legacy' : 'Disabled'}
+            tone={carrierMode === 'native' ? 'ok' : carrierMode === 'soap' ? 'warn' : 'neutral'}
+          />
+        </div>
+        <p class="text-xs" style="color: var(--text-muted);">
+          Select how outbound carrier bookings are routed: <strong>Normal</strong> uses direct DHL Express, FedEx, and UPS REST APIs; <strong>Legacy</strong> proxies bookings through the legacy SOAP carrier middleware.
+        </p>
+        {#if carrierMode === 'native' && !nativeReady}
+          <p class="text-[11px]" style="color: var(--status-warn-fg);">
+            Note: no native REST carrier providers are currently enabled in server configuration.
+          </p>
+        {:else if carrierMode === 'soap' && !legacyReady}
+          <p class="text-[11px]" style="color: var(--status-warn-fg);">
+            Note: no legacy SOAP endpoint is currently configured in server configuration.
+          </p>
+        {/if}
+        {#if !isAdmin}
+          <p class="text-xs font-medium" style="color: var(--status-warn-fg);">
+            {t('settings.adminOnly')}
+          </p>
+        {/if}
+      </div>
+
+      <div
+        class="inline-flex rounded-md border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="group"
+        aria-label="Carrier Dispatch Mode"
+      >
+        {#each ([
+          { value: 'native', label: 'Normal' },
+          { value: 'soap', label: 'Legacy' },
+          { value: 'disabled', label: 'Disabled' }
+        ] as { value: 'native' | 'soap' | 'disabled'; label: string }[]) as opt}
+          <button
+            type="button"
+            disabled={!isAdmin || savingCarrierMode}
+            onclick={() => void updateCarrierMode(opt.value)}
+            class="rounded px-3 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            style={carrierMode === opt.value
+              ? opt.value === 'soap'
+                ? 'background: var(--status-warn-bg); color: var(--status-warn-fg);'
+                : 'background: var(--accent-strong); color: #ffffff;'
+              : 'color: var(--text-muted);'}
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
     </div>
   </section>
 
@@ -258,7 +357,7 @@
       </div>
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
         <dt style="color: var(--text-muted);">{t('settings.carrierBridge')}</dt>
-        <dd class="mt-0.5 font-mono font-semibold">{carrierMode || '…'}</dd>
+        <dd class="mt-0.5 font-mono font-semibold">{carrierModeLabel || '…'}</dd>
       </div>
       <div class="rounded-md p-2.5" style="background: var(--bg-card);">
         <dt style="color: var(--text-muted);">Security Mode / SIEM Syslog</dt>
