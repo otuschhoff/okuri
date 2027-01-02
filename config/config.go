@@ -118,6 +118,7 @@ type ServerConfig struct {
 	MaxBodyBytes         int64         `yaml:"max_body_bytes"`
 	DevMode              bool          `yaml:"dev_mode"`
 	ReadOnly             bool          `yaml:"read_only"`
+	DateFormat           string        `yaml:"date_format"`
 	HiddenCompanies      []string      `yaml:"hidden_companies"`
 	AddressLookupEnabled *bool         `yaml:"address_lookup_enabled"`
 }

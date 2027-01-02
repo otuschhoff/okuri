@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { MapPin, ExternalLink, GitMerge, Unlink, Sparkles } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment } from '../lib/api';
-  import { formatCompany, formatCountry, formatState, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatDate, formatState, googleMapsUrl, osmMapUrl, stateTone } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
@@ -920,7 +920,7 @@
                   </span>
                 </span>
                 <span class="flex shrink-0 items-center gap-2 whitespace-nowrap text-[10px]" style="color: var(--text-muted);">
-                  <span class="font-mono">{(o.consignment_date ?? '').slice(0, 10)}</span>
+                  <span class="font-mono">{formatDate(o.consignment_date)}</span>
                   <a
                     href={`/api/consignments/${o.id}/pdf/delivery_note`}
                     target="_blank"

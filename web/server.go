@@ -87,6 +87,7 @@ type Server struct {
 	maxBodyBytes int64
 	readOnly     atomic.Bool
 	carrierMode  atomic.Value
+	dateFormat   atomic.Value
 	addrLookup   *addressLookupClient
 }
 
@@ -116,8 +117,52 @@ func NewServer(deps Dependencies) *Server {
 	}
 	s.readOnly.Store(deps.Config.Server.ReadOnly)
 	s.carrierMode.Store(deps.Config.CarrierBridge.Mode)
+	initDF, err := normalizeDateFormatInput(deps.Config.Server.DateFormat)
+	if err != nil {
+		initDF = defaultWebDateFormat
+	}
+	s.dateFormat.Store(initDF)
 	s.handler = s.buildHandler()
 	return s
+}
+
+const (
+	defaultWebDateFormat = "iso"
+	auditResourceServer  = "server"
+)
+
+// DateFormat returns the active global default WebGUI date format ("iso", "de", "us", or "locale").
+// Generated PDFs always use a fixed ISO 8601 format regardless of this setting.
+func (s *Server) DateFormat() string {
+	if v, ok := s.dateFormat.Load().(string); ok && v != "" {
+		return v
+	}
+	return defaultWebDateFormat
+}
+
+// SetDateFormat updates the runtime global default WebGUI date format.
+func (s *Server) SetDateFormat(raw string) error {
+	norm, err := normalizeDateFormatInput(raw)
+	if err != nil {
+		return err
+	}
+	s.dateFormat.Store(norm)
+	return nil
+}
+
+func normalizeDateFormatInput(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", defaultWebDateFormat:
+		return defaultWebDateFormat, nil
+	case "de", "eu", "dd.mm.yyyy":
+		return "de", nil
+	case "us", "mm/dd/yyyy":
+		return "us", nil
+	case "locale", "auto":
+		return "locale", nil
+	default:
+		return "", fmt.Errorf("%w: unsupported date_format %q (expected iso, de, us, or locale)", domain.ErrValidation, raw)
+	}
 }
 
 // CarrierMode returns the active runtime carrier dispatch mode.
@@ -297,6 +342,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("GET /api/settings", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleGetSettings)))
 	mux.Handle("PUT /api/settings/read-only", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetReadOnly)))
 	mux.Handle("PUT /api/settings/carrier-mode", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetCarrierMode)))
+	mux.Handle("PUT /api/settings/date-format", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetDateFormat)))
 	mux.Handle("GET /api/v2/status", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleV2Status)))
 	mux.Handle("POST /api/v2/project", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleV2Project)))
 	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
@@ -394,7 +440,8 @@ func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 			!strings.HasPrefix(r.URL.Path, "/api/migrate/") &&
 			!isMetadataSyncPath(r.URL.Path) &&
 			r.URL.Path != "/api/settings/read-only" &&
-			r.URL.Path != "/api/settings/carrier-mode" {
+			r.URL.Path != "/api/settings/carrier-mode" &&
+			r.URL.Path != "/api/settings/date-format" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
@@ -476,6 +523,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 		"oidc_enabled":       s.deps.Config.Auth.OIDC.Enabled,
 		"spnego_enabled":     s.deps.Config.Auth.SPNEGO.Enabled,
 		"storage_mode":       string(s.deps.Config.Storage.Mode),
+		"date_format":        s.DateFormat(),
 		"carrier_mode":       carrierModeAPIValue(activeMode),
 		"carrier_mode_label": carrierModeLabel(activeMode),
 		"carrier_providers": map[string]bool{
@@ -511,10 +559,45 @@ func (s *Server) handleSetCarrierMode(w http.ResponseWriter, r *http.Request) {
 			Actor:      actorFromRequest(r),
 			Role:       id.Role.String(),
 			Action:     "settings.carrier_mode",
-			Resource:   "server",
+			Resource:   auditResourceServer,
 			ResourceID: "carrier_mode",
 			Outcome:    audit.OutcomeSuccess,
 			Detail:     fmt.Sprintf("carrier dispatch mode changed: %s -> %s", carrierModeAPIValue(prev), carrierModeAPIValue(norm)),
+		})
+	}
+	s.handleGetSettings(w, r)
+}
+
+type dateFormatSettingRequest struct {
+	DateFormat string `json:"date_format"`
+}
+
+func (s *Server) handleSetDateFormat(w http.ResponseWriter, r *http.Request) {
+	var req dateFormatSettingRequest
+	if err := s.decodeJSON(w, r, &req); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	norm, err := normalizeDateFormatInput(req.DateFormat)
+	if err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	prev := s.DateFormat()
+	if err := s.SetDateFormat(norm); err != nil {
+		writeDomainError(w, err)
+		return
+	}
+	if s.deps.Audit != nil {
+		id, _ := auth.IdentityFromContext(r.Context())
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       id.Role.String(),
+			Action:     "settings.date_format",
+			Resource:   auditResourceServer,
+			ResourceID: "date_format",
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     fmt.Sprintf("global webgui date format changed: %s -> %s", prev, norm),
 		})
 	}
 	s.handleGetSettings(w, r)
@@ -541,7 +624,7 @@ func (s *Server) handleSetReadOnly(w http.ResponseWriter, r *http.Request) {
 			Actor:      actorFromRequest(r),
 			Role:       id.Role.String(),
 			Action:     "settings.read_only",
-			Resource:   "server",
+			Resource:   auditResourceServer,
 			ResourceID: jsonKeyReadOnly,
 			Outcome:    audit.OutcomeSuccess,
 			Detail:     detail,

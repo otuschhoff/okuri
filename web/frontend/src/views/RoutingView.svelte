@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { apiRequest, type Consignment } from '../lib/api';
-  import { formatCompany, formatCountry, formatState, stateTone } from '../lib/labels';
+  import { formatCompany, formatCountry, formatDate, formatState, stateTone } from '../lib/labels';
   import { getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
@@ -361,7 +361,7 @@
                   </span>
                 </span>
                 <span class="shrink-0 whitespace-nowrap font-mono text-[10px] tabular-nums" style="color: var(--text-muted);">
-                  {(s.consignment_date ?? '').slice(0, 10)}
+                  {formatDate(s.consignment_date)}
                 </span>
               </li>
             {/each}

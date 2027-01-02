@@ -1,4 +1,7 @@
 import { getLocale, intlLocale, t, type Locale, type MessageKey } from './i18n.svelte';
+import { formatDate, formatDateTime } from './dateformat.svelte';
+
+export { formatDate, formatDateTime };
 
 const displayNamesCache = new Map<string, Intl.DisplayNames | null>();
 
@@ -206,29 +209,6 @@ export function formatUnit(raw: string | undefined, locale: Locale = getLocale()
   return UNIT_LABELS[code]?.[locale] ?? code;
 }
 
-/**
- * Formats an ISO timestamp or date string into a clean, locale-appropriate
- * human-readable date & time (dropping raw ISO T/.894Z noise).
- */
-export function formatDateTime(raw: string | undefined): string {
-  const s = (raw ?? '').trim();
-  if (!s) return '—';
-  // Date-only strings (YYYY-MM-DD) should format as date without midnight time.
-  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
-    const dt = new Date(`${s}T00:00:00Z`);
-    if (!Number.isNaN(dt.getTime())) {
-      return new Intl.DateTimeFormat(intlLocale(), { dateStyle: 'medium', timeZone: 'UTC' }).format(dt);
-    }
-    return s;
-  }
-  const dt = new Date(s);
-  if (Number.isNaN(dt.getTime())) return s;
-  return new Intl.DateTimeFormat(intlLocale(), {
-    dateStyle: 'medium',
-    timeStyle: 'short'
-  }).format(dt);
-}
-
 const LOG_STATE_NAMES: Record<string, string> = {
   O: 'Open',
   F: 'Released',
@@ -368,6 +348,9 @@ const UNIT_COL_RE = /^(?:unit|quantity_?unit|squantityunit|duty_?unit|sdutyunit)
 export function formatTableCell(raw: string, kind: string | undefined, key: string, header: string): string {
   const trimmed = raw.trim();
   if (!trimmed || trimmed === '—') return raw;
+  if (kind === 'date' && /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}|$)/.test(trimmed)) {
+    return formatDateTime(trimmed);
+  }
   if (UNIT_COL_RE.test(key.trim()) || UNIT_COL_RE.test(header.trim())) {
     return formatUnit(trimmed) || '—';
   }

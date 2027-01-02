@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { FileText, ExternalLink, MapPin, Building2, RefreshCw, Plus, X } from '@lucide/svelte';
   import { apiRequest, apiRequestWithMeta, type Consignment, type ConsignmentLog } from '../lib/api';
-  import { formatAuditAction, formatCompany, formatCountry, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
+  import { formatAuditAction, formatCompany, formatCountry, formatDate, formatDateTime, formatMoney, formatNumber, formatState, formatUnit, googleMapsUrl, osmMapUrl, stateTone, stripDateTimePrefix } from '../lib/labels';
   import { t } from '../lib/i18n.svelte';
   import { appendVisibilityParam, getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import { matchesColumnFilter, type ColumnFilterState } from '../lib/filter';
@@ -643,7 +643,7 @@
       case 'number':
         return String(c.consignment_number);
       case 'date':
-        return (c.consignment_date ?? '').slice(0, 10);
+        return formatDate(c.consignment_date);
       case 'recipient':
         return c.recipient_name || '—';
       case 'company':
@@ -1601,7 +1601,7 @@
                     <ExternalLink class="h-2.5 w-2.5 opacity-65" />
                   </a>
                   {#if doc.doc_date}
-                    <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">{doc.doc_date}</span>
+                    <span class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">{formatDate(doc.doc_date)}</span>
                   {/if}
                 </div>
                 <dl class="grid grid-cols-2 gap-x-6 gap-y-1.5 text-[11px]">

@@ -18,6 +18,7 @@
   } from './lib/theme.svelte';
   import { t } from './lib/i18n.svelte';
   import { parseRoute, syncBrowserURL } from './lib/router';
+  import { setGlobalDateFormat } from './lib/dateformat.svelte';
   import { setHiddenCompanies } from './lib/visibility.svelte';
   import Sidebar, { type NavTab } from './lib/components/Sidebar.svelte';
   import CommandPalette from './lib/components/CommandPalette.svelte';
@@ -122,9 +123,10 @@
       setCSRFToken(me.csrf_token);
       setAuthSessionActive(true, me.provider);
       try {
-        const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
+        const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[]; date_format?: string }>('/api/settings');
         readOnly = Boolean(settings.read_only);
         setHiddenCompanies(settings.hidden_companies);
+        setGlobalDateFormat(settings.date_format);
       } catch {
         // Ignore settings preload error.
       }
@@ -150,9 +152,10 @@
     setCSRFToken(me.csrf_token);
     setAuthSessionActive(true, me.provider);
     try {
-      const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[] }>('/api/settings');
+      const settings = await apiRequest<{ read_only: boolean; hidden_companies?: string[]; date_format?: string }>('/api/settings');
       readOnly = Boolean(settings.read_only);
       setHiddenCompanies(settings.hidden_companies);
+      setGlobalDateFormat(settings.date_format);
     } catch {
       // Ignore settings preload error.
     }

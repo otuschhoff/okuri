@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { CheckSquare, CircleHelp, ExternalLink, Lock, Search } from '@lucide/svelte';
   import { apiRequest, type CarrierEvent, type Consignment } from '../lib/api';
-  import { formatCountry, formatState, stateTone } from '../lib/labels';
+  import { formatCountry, formatDate, formatState, stateTone } from '../lib/labels';
   import { getIncludeHidden, withVisibilityQuery } from '../lib/visibility.svelte';
   import type { GUITablePayload, GUITone } from '../lib/tblx';
   import type { NavTab } from '../lib/components/Sidebar.svelte';
@@ -96,7 +96,7 @@
       { key: 'closing_id', header: 'Closing ID', align: 'left', kind: 'text' }
     ],
     rows: closings.map((cl) => [
-      (cl.closing_date ?? '').slice(0, 10) || '—',
+      formatDate(cl.closing_date),
       cl.carrier || '—',
       String(cl.shipment_count),
       String(cl.document_count),
@@ -355,7 +355,7 @@
                     />
                   </div>
                   <span class="font-mono text-[10.5px] tabular-nums" style="color: var(--text-muted);">
-                    {(c.consignment_date ?? '').slice(0, 10) || '—'}
+                    {formatDate(c.consignment_date)}
                   </span>
                 </div>
                 <div class="flex items-center justify-between gap-2 text-[11px]" style="color: var(--text-muted);">
@@ -403,7 +403,7 @@
                   {/if}
                   <span>{formatCountry(selectedShipment.destination_country)}</span>
                   <span>·</span>
-                  <span class="font-mono tabular-nums">{(selectedShipment.consignment_date ?? '').slice(0, 10)}</span>
+                  <span class="font-mono tabular-nums">{formatDate(selectedShipment.consignment_date)}</span>
                 </div>
               </div>
               <a

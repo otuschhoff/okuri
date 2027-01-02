@@ -4,6 +4,7 @@
   import {
     formatCompany,
     formatCountry,
+    formatDate,
     formatNumber,
     formatState,
     formatUnit,
@@ -379,7 +380,7 @@
                       </div>
                     </td>
                     <td class="whitespace-nowrap px-2 py-1.5 text-right font-mono text-[10px] tabular-nums" style="color: var(--text-muted);">
-                      {(o.consignment_date ?? '').slice(0, 10) || '—'}
+                      {formatDate(o.consignment_date)}
                     </td>
                     <td class="whitespace-nowrap py-1.5 pl-1 pr-2.5 text-right">
                       <a

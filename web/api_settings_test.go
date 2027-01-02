@@ -122,3 +122,59 @@ func TestSettingsCarrierMode_RBACAndSwitching(t *testing.T) {
 		t.Errorf("invalid carrier_mode status = %d, want 400", rec.Code)
 	}
 }
+
+func putDateFormat(handler http.Handler, cookie *http.Cookie, csrf, fmtCode string) *httptest.ResponseRecorder {
+	body := bytes.NewBufferString(`{"date_format":"` + fmtCode + `"}`)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPut, "/api/settings/date-format", body)
+	req.Header.Set("Content-Type", "application/json")
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSettingsDateFormat_RBACAndPresets(t *testing.T) {
+	t.Parallel()
+	handler, sessions := newSettingsTestServer(t, true)
+
+	if rec := putDateFormat(handler, nil, "", "de"); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated PUT /api/settings/date-format = %d, want 401", rec.Code)
+	}
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator} {
+		c, csrf := makeSessionAuth(t, sessions, role)
+		if rec := putDateFormat(handler, c, csrf, "de"); rec.Code != http.StatusForbidden {
+			t.Errorf("%s PUT /api/settings/date-format = %d, want 403", role, rec.Code)
+		}
+	}
+
+	adminCookie, adminCSRF := makeSessionAuth(t, sessions, auth.RoleAdmin)
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{"de", "de"},
+		{"us", "us"},
+		{"locale", "locale"},
+		{"iso", "iso"},
+	} {
+		rec := putDateFormat(handler, adminCookie, adminCSRF, tc.in)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("PUT date_format=%q -> %d: %s", tc.in, rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			DateFormat string `json:"date_format"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || resp.DateFormat != tc.want {
+			t.Errorf("PUT date_format=%q -> %+v err=%v, want %q", tc.in, resp, err, tc.want)
+		}
+	}
+
+	if rec := putDateFormat(handler, adminCookie, adminCSRF, "invalid"); rec.Code != http.StatusBadRequest {
+		t.Errorf("invalid date_format status = %d, want 400", rec.Code)
+	}
+}

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { Box, ExternalLink, Search, X } from '@lucide/svelte';
   import { apiRequest } from '../lib/api';
-  import { formatCountry, formatNumber, formatState, stateTone } from '../lib/labels';
+  import { formatCountry, formatDate, formatNumber, formatState, stateTone } from '../lib/labels';
   import {
     countHandlingUnits,
     formatDimensionsMM,
@@ -73,7 +73,7 @@
       formatDimensionsMM(t.avg_length_mm, t.avg_width_mm, t.avg_height_mm) || '—',
       t.avg_gross_weight_kg > 0 ? `${formatNumber(t.avg_gross_weight_kg, 2)} kg` : '—',
       t.total_gross_weight_kg > 0 ? `${formatNumber(t.total_gross_weight_kg, 1)} kg` : '—',
-      t.last_used_date || '—'
+      formatDate(t.last_used_date)
     ]),
     cellTones: summary.types.map((t: PackingTypeSummary) => [
       selectedPackageType === t.package_type ? 'info' : 'emphasis',
@@ -102,7 +102,7 @@
     ],
     rows: units.map((u: HandlingUnitRow) => [
       `#${u.consignment_number}`,
-      u.consignment_date ? u.consignment_date.slice(0, 10) : '—',
+      formatDate(u.consignment_date),
       u.description && u.description !== u.package_type ? `${u.description} (${u.package_type})` : u.package_type || '—',
       formatDimensionsMM(u.length, u.width, u.height) || '—',
       formatWeightKg(u.gross_weight) || '—',
@@ -427,7 +427,7 @@
 <DetailPane
   open={activeOwnerGUID !== ''}
   title={activeRow
-    ? `Shipment #${activeRow.consignment_number} · Handling Units (${activeRow.consignment_date.slice(0, 10)})`
+    ? `Shipment #${activeRow.consignment_number} · Handling Units (${formatDate(activeRow.consignment_date)})`
     : 'Handling Unit Tree'}
   onClose={closeDrawer}
 >

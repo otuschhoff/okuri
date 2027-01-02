@@ -309,7 +309,7 @@
                     <StatusBadge label={formatState(c.effective_state || c.state)} tone={stateTone(c.effective_state || c.state)} />
                   </div>
                   <div class="mt-0.5 truncate text-[11px]" style="color: var(--text-muted);">
-                    {formatDateTime((c.consignment_date ?? '').slice(0, 10))} · {formatCompany(c.company, companyNames)} · {formatCountry(c.destination_country)}
+                    {formatDateTime(c.consignment_date)} · {formatCompany(c.company, companyNames)} · {formatCountry(c.destination_country)}
                   </div>
                 </div>
                 <a

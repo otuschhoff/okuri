@@ -15,11 +15,23 @@
     hasHiddenCompanies,
     setIncludeHidden
   } from '../lib/visibility.svelte';
+  import {
+    dateFormatPresetLabel,
+    formatDate,
+    formatDateTime,
+    getGlobalDateFormat,
+    getUserDateFormatPref,
+    setGlobalDateFormat,
+    setUserDateFormatPref,
+    type DateFormatPreset,
+    type UserDateFormatPref
+  } from '../lib/dateformat.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
   interface SettingsResponse {
     read_only: boolean;
     storage_mode: string;
+    date_format?: string;
     carrier_mode: string;
     carrier_mode_label?: string;
     carrier_providers?: {
@@ -57,6 +69,7 @@
   let spnegoEnabled = $state(false);
   let saving = $state(false);
   let savingCarrierMode = $state(false);
+  let savingDateFormat = $state(false);
   let statusMsg = $state('');
   let error = $state('');
 
@@ -64,6 +77,9 @@
 
   function applySettingsResp(resp: SettingsResponse): void {
     storageMode = resp.storage_mode;
+    if (resp.date_format) {
+      setGlobalDateFormat(resp.date_format);
+    }
     carrierMode = resp.carrier_mode || 'disabled';
     carrierModeLabel =
       resp.carrier_mode_label ||
@@ -131,6 +147,25 @@
       error = e instanceof Error ? e.message : 'Failed to update carrier dispatch mode';
     } finally {
       savingCarrierMode = false;
+    }
+  }
+
+  async function updateGlobalDateFormat(next: DateFormatPreset): Promise<void> {
+    if (!isAdmin || savingDateFormat || getGlobalDateFormat() === next) return;
+    savingDateFormat = true;
+    error = '';
+    statusMsg = '';
+    try {
+      const resp = await apiRequest<SettingsResponse>('/api/settings/date-format', {
+        method: 'PUT',
+        body: JSON.stringify({ date_format: next })
+      });
+      applySettingsResp(resp);
+      statusMsg = `Global WebGUI date format set to ${dateFormatPresetLabel(next)}.`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Failed to update global date format';
+    } finally {
+      savingDateFormat = false;
     }
   }
 
@@ -277,6 +312,83 @@
             onclick={() => setLocalePreference(opt.code)}
             class="rounded px-3 py-1 transition-colors"
             style={getLocalePreference() === opt.code ? 'background: var(--accent-strong); color: #ffffff;' : 'color: var(--text-muted);'}
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+  </section>
+
+  <section class="okuri-surface space-y-4 rounded-xl p-5">
+    <div class="flex flex-wrap items-start justify-between gap-4">
+      <div class="space-y-1">
+        <h2 class="text-sm font-bold">Date &amp; Time Format (WebGUI)</h2>
+        <p class="text-xs" style="color: var(--text-muted);">
+          Choose how dates and timestamps render in the browser interface. Generated shipping PDFs always keep a fixed ISO format.
+        </p>
+        <p class="font-mono text-[11px] tabular-nums" style="color: var(--text-muted);">
+          Preview: <strong style="color: var(--text-main);">{formatDate('2026-12-15')}</strong> ·
+          <strong style="color: var(--text-main);">{formatDateTime('2026-12-15T13:24:00')}</strong>
+        </p>
+      </div>
+      <div
+        class="inline-flex flex-wrap rounded-md border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="group"
+        aria-label="Personal date format"
+      >
+        {#each ([
+          { value: 'default', label: `Default (${getGlobalDateFormat().toUpperCase()})` },
+          { value: 'iso', label: 'ISO' },
+          { value: 'de', label: 'DD.MM.YYYY' },
+          { value: 'us', label: 'MM/DD/YYYY' },
+          { value: 'locale', label: 'Locale' }
+        ] as { value: UserDateFormatPref; label: string }[]) as opt}
+          <button
+            type="button"
+            onclick={() => setUserDateFormatPref(opt.value)}
+            class="rounded px-2.5 py-1 transition-colors"
+            style={getUserDateFormatPref() === opt.value
+              ? 'background: var(--accent-strong); color: #ffffff;'
+              : 'color: var(--text-muted);'}
+          >
+            {opt.label}
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center justify-between gap-4 border-t pt-3.5" style="border-color: var(--border-color);">
+      <div>
+        <div class="text-xs font-semibold">Global Default (All Users)</div>
+        <p class="text-[11px]" style="color: var(--text-muted);">
+          Applies to every user whose personal preference is set to <em>Default</em>.
+          {#if !isAdmin}
+            <span style="color: var(--status-warn-fg);"> ({t('settings.adminOnly')})</span>
+          {/if}
+        </p>
+      </div>
+      <div
+        class="inline-flex flex-wrap rounded-md border p-0.5 text-xs font-semibold"
+        style="border-color: var(--border-color); background: var(--bg-card);"
+        role="group"
+        aria-label="Global default date format"
+      >
+        {#each ([
+          { value: 'iso', label: 'ISO' },
+          { value: 'de', label: 'DD.MM.YYYY' },
+          { value: 'us', label: 'MM/DD/YYYY' },
+          { value: 'locale', label: 'Locale' }
+        ] as { value: DateFormatPreset; label: string }[]) as opt}
+          <button
+            type="button"
+            disabled={!isAdmin || savingDateFormat}
+            onclick={() => void updateGlobalDateFormat(opt.value)}
+            class="rounded px-2.5 py-1 transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            style={getGlobalDateFormat() === opt.value
+              ? 'background: var(--accent-strong); color: #ffffff;'
+              : 'color: var(--text-muted);'}
           >
             {opt.label}
           </button>
