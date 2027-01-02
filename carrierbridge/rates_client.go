@@ -11,28 +11,36 @@ import (
 	"io"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	"github.com/otuschhoff/okuri/config"
 )
 
 const (
-	rateHTTPTimeout     = 7 * time.Second
-	rateMaxBody         = 1 << 20 // 1 MiB
-	rateCacheTTL        = 5 * time.Minute
-	rateCacheMaxEntries = 256
-	defaultMinDimCM     = 1.0
-	defaultMinWeightKg  = 0.1
-	mmPerCM             = 10.0
-	shipCutoffUTCHour   = 14
-	isoDatePrefixLen    = 10
-	dhlDefaultBaseURL   = "https://express.api.dhl.com/mydhlapi"
-	fedexDefaultBaseURL = "https://apis.fedex.com"
+	rateHTTPTimeout       = 7 * time.Second
+	rateMaxBody           = 1 << 20 // 1 MiB
+	rateSuccessTTL        = 15 * time.Minute
+	rateNegativeTTL       = 45 * time.Second
+	rateCacheMaxEntries   = 256
+	rateAuthCooldownTTL   = 30 * time.Minute
+	rate429DefaultBackoff = 60 * time.Second
+	rate429MinBackoff     = 5 * time.Second
+	rate429MaxBackoff     = 15 * time.Minute
+	maxInFlightPerCarrier = 3
+	defaultMinDimCM       = 1.0
+	defaultMinWeightKg    = 0.1
+	mmPerCM               = 10.0
+	shipCutoffUTCHour     = 14
+	isoDatePrefixLen      = 10
+	dhlDefaultBaseURL     = "https://express.api.dhl.com/mydhlapi"
+	fedexDefaultBaseURL   = "https://apis.fedex.com"
 )
 
 // RateAddress holds minimal origin/destination location fields required by carrier rating APIs.
@@ -59,15 +67,28 @@ type cachedLiveRates struct {
 	expiresAt time.Time
 }
 
-// RateClient queries configured native carrier REST Rating APIs concurrently with
-// a bounded 5-minute TTL cache so interactive UI navigation stays instant.
+type carrierCooldownEntry struct {
+	until time.Time
+	note  string
+}
+
+// RateClient queries configured native carrier REST Rating APIs concurrently with:
+//   - singleflight request coalescing per unique (origin, destination, parcels, customs) key,
+//   - differential TTL caching (15m for valid quotes, 45s for transient failures),
+//   - singleflight-coalesced OAuth2 token caching,
+//   - per-carrier circuit-breaker cooldowns on HTTP 401/403 (30m) and HTTP 429 (Retry-After),
+//   - per-carrier bounded concurrency semaphores (max 3 simultaneous outbound calls per carrier).
 type RateClient struct {
 	httpClient *http.Client
 	providers  map[string]config.CarrierProviderConfig
 	now        func() time.Time
+	tokens     *oauthTokenCache
 
-	mu    sync.Mutex
-	cache map[string]cachedLiveRates
+	mu        sync.Mutex
+	cache     map[string]cachedLiveRates
+	cooldowns map[string]carrierCooldownEntry
+	sems      map[string]chan struct{}
+	sf        singleflight.Group
 }
 
 // NewRateClient constructs a TLS 1.2+ [RateClient] from configured carrier providers.
@@ -77,20 +98,37 @@ func NewRateClient(providers map[string]config.CarrierProviderConfig) *RateClien
 		return nil
 	}
 	norm := make(map[string]config.CarrierProviderConfig, len(providers))
+	sems := make(map[string]chan struct{}, len(providers))
 	for k, v := range providers {
-		norm[strings.ToLower(strings.TrimSpace(k))] = v
+		ck := strings.ToLower(strings.TrimSpace(k))
+		norm[ck] = v
+		sems[ck] = make(chan struct{}, maxInFlightPerCarrier)
+	}
+	httpCli := &http.Client{
+		Timeout: rateHTTPTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
+		},
 	}
 	return &RateClient{
-		httpClient: &http.Client{
-			Timeout: rateHTTPTimeout,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			},
-		},
-		providers: norm,
-		now:       time.Now,
-		cache:     make(map[string]cachedLiveRates),
+		httpClient: httpCli,
+		providers:  norm,
+		now:        time.Now,
+		tokens:     newOAuthTokenCache(httpCli, time.Now),
+		cache:      make(map[string]cachedLiveRates),
+		cooldowns:  make(map[string]carrierCooldownEntry),
+		sems:       sems,
 	}
+}
+
+// WithClock overrides the internal clock for deterministic unit testing.
+func (c *RateClient) WithClock(now func() time.Time) *RateClient {
+	if c == nil || now == nil {
+		return c
+	}
+	c.now = now
+	c.tokens.now = now
+	return c
 }
 
 // ResolveAccountNumber returns the shipper account number for companyCode from cfg,
@@ -161,6 +199,10 @@ func (c *RateClient) getCachedRates(key string, now time.Time) ([]RateQuote, []s
 }
 
 func (c *RateClient) putCachedRates(key string, now time.Time, quotes []RateQuote, notes []string) {
+	ttl := rateSuccessTTL
+	if len(quotes) == 0 {
+		ttl = rateNegativeTTL
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if len(c.cache) >= rateCacheMaxEntries {
@@ -176,13 +218,79 @@ func (c *RateClient) putCachedRates(key string, now time.Time, quotes []RateQuot
 	c.cache[key] = cachedLiveRates{
 		quotes:    append([]RateQuote(nil), quotes...),
 		notes:     append([]string(nil), notes...),
-		expiresAt: now.Add(rateCacheTTL),
+		expiresAt: now.Add(ttl),
 	}
 }
 
-// FetchLiveRates queries all configured & credentialed carriers concurrently and
-// returns live contracted quotes plus non-fatal diagnostic notes (e.g. if one
-// carrier's OAuth app lacks Rating API scope).
+func (c *RateClient) checkCooldown(carrier string) (string, bool) {
+	now := c.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	cd, ok := c.cooldowns[carrier]
+	if !ok {
+		return "", false
+	}
+	if !now.Before(cd.until) {
+		delete(c.cooldowns, carrier)
+		return "", false
+	}
+	return cd.note, true
+}
+
+func (c *RateClient) setCooldown(carrier string, dur time.Duration, note string) {
+	c.mu.Lock()
+	c.cooldowns[carrier] = carrierCooldownEntry{
+		until: c.now().Add(dur),
+		note:  note,
+	}
+	c.mu.Unlock()
+}
+
+func parseRetryAfter(raw string, now time.Time) time.Duration {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return rate429DefaultBackoff
+	}
+	if secs, err := strconv.Atoi(trimmed); err == nil && secs > 0 {
+		return clampBackoff(time.Duration(secs) * time.Second)
+	}
+	if dt, err := http.ParseTime(trimmed); err == nil {
+		return clampBackoff(dt.Sub(now))
+	}
+	return rate429DefaultBackoff
+}
+
+func clampBackoff(d time.Duration) time.Duration {
+	if d < rate429MinBackoff {
+		return rate429MinBackoff
+	}
+	if d > rate429MaxBackoff {
+		return rate429MaxBackoff
+	}
+	return d
+}
+
+func (c *RateClient) acquireCarrierSlot(ctx context.Context, carrier string) (func(), bool) {
+	sem := c.sems[carrier]
+	if sem == nil {
+		return func() {}, true
+	}
+	select {
+	case sem <- struct{}{}:
+		return func() { <-sem }, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+type liveRateResult struct {
+	quotes []RateQuote
+	notes  []string
+}
+
+// FetchLiveRates queries all configured & credentialed carriers concurrently with
+// singleflight request coalescing, differential TTL caching, OAuth token reuse,
+// and per-carrier cooldown / concurrency protection.
 func (c *RateClient) FetchLiveRates(ctx context.Context, req LiveRateRequest) ([]RateQuote, []string) {
 	if c == nil || len(c.providers) == 0 || len(req.Parcels) == 0 {
 		return nil, nil
@@ -195,14 +303,30 @@ func (c *RateClient) FetchLiveRates(ctx context.Context, req LiveRateRequest) ([
 	}
 
 	key := buildRateCacheKey(req)
-	now := c.now()
-	if cachedQ, cachedN, ok := c.getCachedRates(key, now); ok {
+	if cachedQ, cachedN, ok := c.getCachedRates(key, c.now()); ok {
 		return cachedQ, cachedN
 	}
 
-	allQuotes, allNotes := c.fanOutLiveRates(ctx, req)
-	c.putCachedRates(key, now, allQuotes, allNotes)
-	return allQuotes, allNotes
+	// Singleflight coalesces concurrent cold lookups for the same shipment/route.
+	// Detach caller cancellation so one closed tab cannot abort a shared fetch.
+	ch := c.sf.DoChan(key, func() (any, error) {
+		if cachedQ, cachedN, ok := c.getCachedRates(key, c.now()); ok {
+			return liveRateResult{quotes: cachedQ, notes: cachedN}, nil
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rateHTTPTimeout)
+		defer cancel()
+		qs, ns := c.fanOutLiveRates(fetchCtx, req)
+		c.putCachedRates(key, c.now(), qs, ns)
+		return liveRateResult{quotes: qs, notes: ns}, nil
+	})
+
+	select {
+	case <-ctx.Done():
+		return nil, nil
+	case res := <-ch:
+		out, _ := res.Val.(liveRateResult)
+		return append([]RateQuote(nil), out.quotes...), append([]string(nil), out.notes...)
+	}
 }
 
 func (c *RateClient) fanOutLiveRates(ctx context.Context, req LiveRateRequest) ([]RateQuote, []string) {
@@ -223,6 +347,16 @@ func (c *RateClient) fanOutLiveRates(ctx context.Context, req LiveRateRequest) (
 		wg.Add(1)
 		go func(i int, carrierName string, providerCfg config.CarrierProviderConfig) {
 			defer wg.Done()
+			if cdNote, cooling := c.checkCooldown(carrierName); cooling {
+				results[i] = carrierRes{note: cdNote}
+				return
+			}
+			release, ok := c.acquireCarrierSlot(ctx, carrierName)
+			if !ok {
+				return
+			}
+			defer release()
+
 			qCtx, cancel := context.WithTimeout(ctx, rateHTTPTimeout)
 			defer cancel()
 			switch carrierName {
@@ -230,7 +364,7 @@ func (c *RateClient) fanOutLiveRates(ctx context.Context, req LiveRateRequest) (
 				qs, note := c.fetchDHLRates(qCtx, providerCfg, req)
 				results[i] = carrierRes{quotes: qs, note: note}
 			case "fedex", "fdx", "fed":
-				qs, note := c.fetchFedExRates(qCtx, providerCfg, req)
+				qs, note := c.fetchFedExRates(qCtx, carrierName, providerCfg, req)
 				results[i] = carrierRes{quotes: qs, note: note}
 			}
 		}(idx, name, cfg)
@@ -381,10 +515,18 @@ func (c *RateClient) fetchDHLRates(ctx context.Context, cfg config.CarrierProvid
 	if readErr != nil {
 		return nil, ""
 	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		backoff := parseRetryAfter(resp.Header.Get("Retry-After"), c.now())
+		note := fmt.Sprintf("DHL Express rate limit reached (HTTP 429) — pausing live DHL rate queries for %s.", backoff.Round(time.Second))
+		c.setCooldown("dhl", backoff, note)
+		return nil, note
+	}
+	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		note := "DHL Express API credentials are not authorized for live rating."
+		c.setCooldown("dhl", rateAuthCooldownTTL, note)
+		return nil, note
+	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
-		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, "DHL Express API credentials are not authorized for live rating."
-		}
 		return nil, fmt.Sprintf("DHL Express live rates unavailable for this address (HTTP %d).", resp.StatusCode)
 	}
 
@@ -459,35 +601,6 @@ type fedexRateResp struct {
 			} `json:"ratedShipmentDetails"`
 		} `json:"rateReplyDetails"`
 	} `json:"output"`
-}
-
-func (c *RateClient) fetchFedExToken(ctx context.Context, tokenURL, clientID, clientSecret string) (string, string) {
-	form := url.Values{}
-	form.Set("grant_type", "client_credentials")
-	form.Set("client_id", clientID)
-	form.Set("client_secret", clientSecret)
-
-	tokReq, err := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", ""
-	}
-	tokReq.Header.Set(hdrContentType, "application/x-www-form-urlencoded")
-	tokResp, err := c.httpClient.Do(tokReq)
-	if err != nil {
-		return "", "FedEx OAuth token request failed."
-	}
-	defer func() { _ = tokResp.Body.Close() }()
-	tokBody, _ := readPossiblyGzippedBody(tokResp)
-	if tokResp.StatusCode < http.StatusOK || tokResp.StatusCode >= http.StatusMultipleChoices {
-		return "", fmt.Sprintf("FedEx OAuth authentication failed (HTTP %d).", tokResp.StatusCode)
-	}
-	var tokParsed struct {
-		AccessToken string `json:"access_token"`
-	}
-	if json.Unmarshal(tokBody, &tokParsed) != nil || tokParsed.AccessToken == "" {
-		return "", ""
-	}
-	return tokParsed.AccessToken, ""
 }
 
 func buildFedExRatePayload(account string, req LiveRateRequest) map[string]any {
@@ -570,7 +683,46 @@ func parseFedExRateQuotes(raw []byte) []RateQuote {
 	return quotes
 }
 
-func (c *RateClient) fetchFedExRates(ctx context.Context, cfg config.CarrierProviderConfig, req LiveRateRequest) ([]RateQuote, string) {
+func (c *RateClient) doFedExRateHTTP(ctx context.Context, rateURL, token string, bodyBytes []byte) ([]byte, int, string, error) {
+	rateReq, err := http.NewRequestWithContext(ctx, http.MethodPost, rateURL, bytes.NewReader(bodyBytes))
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("build fedex rate request: %w", err)
+	}
+	rateReq.Header.Set(hdrAuthorization, "Bearer "+token)
+	rateReq.Header.Set(hdrContentType, "application/json")
+	rateReq.Header.Set("Accept", "application/json")
+
+	rateResp, err := c.httpClient.Do(rateReq)
+	if err != nil {
+		return nil, 0, "", fmt.Errorf("execute fedex rate request: %w", err)
+	}
+	defer func() { _ = rateResp.Body.Close() }()
+	raw, readErr := readPossiblyGzippedBody(rateResp)
+	return raw, rateResp.StatusCode, rateResp.Header.Get("Retry-After"), readErr
+}
+
+func (c *RateClient) callFedExRatesWithTokenRetry(
+	ctx context.Context,
+	rateURL, tokenURL, clientID, clientSecret, token string,
+	bodyBytes []byte,
+) ([]byte, int, string, error) {
+	raw, status, retryAfter, err := c.doFedExRateHTTP(ctx, rateURL, token, bodyBytes)
+	if err != nil || status != http.StatusUnauthorized {
+		return raw, status, retryAfter, err
+	}
+	// Cached OAuth token may have been revoked server-side; invalidate and retry once.
+	c.tokens.Invalidate(tokenURL, clientID)
+	freshTok, _, fErr := c.tokens.Get(ctx, tokenURL, clientID, clientSecret)
+	if fErr != nil {
+		return nil, status, retryAfter, fErr
+	}
+	if freshTok == "" {
+		return raw, status, retryAfter, nil
+	}
+	return c.doFedExRateHTTP(ctx, rateURL, freshTok, bodyBytes)
+}
+
+func (c *RateClient) fetchFedExRates(ctx context.Context, carrierKey string, cfg config.CarrierProviderConfig, req LiveRateRequest) ([]RateQuote, string) {
 	clientID := resolveSecret(cfg.ClientID, cfg.ClientIDEnv)
 	clientSecret := resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)
 	if clientID == "" || clientSecret == "" {
@@ -589,37 +741,43 @@ func (c *RateClient) fetchFedExRates(ctx context.Context, cfg config.CarrierProv
 	if tokenURL == "" {
 		tokenURL = base + "/oauth/token"
 	}
-	token, tokNote := c.fetchFedExToken(ctx, tokenURL, clientID, clientSecret)
-	if token == "" {
-		return nil, tokNote
+	token, tokStatus, tokErr := c.tokens.Get(ctx, tokenURL, clientID, clientSecret)
+	if tokErr != nil {
+		if tokStatus == http.StatusUnauthorized || tokStatus == http.StatusForbidden {
+			note := "FedEx OAuth credentials rejected — verify client ID/secret in carrier configuration."
+			c.setCooldown(carrierKey, rateAuthCooldownTTL, note)
+			return nil, note
+		}
+		return nil, "FedEx OAuth authentication failed."
 	}
 
 	bodyBytes, err := json.Marshal(buildFedExRatePayload(account, req))
 	if err != nil {
 		return nil, ""
 	}
-	rateReq, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/rate/v1/rates/quotes", bytes.NewReader(bodyBytes))
-	if err != nil {
-		return nil, ""
-	}
-	rateReq.Header.Set(hdrAuthorization, "Bearer "+token)
-	rateReq.Header.Set(hdrContentType, "application/json")
-	rateReq.Header.Set("Accept", "application/json")
-
-	rateResp, err := c.httpClient.Do(rateReq)
-	if err != nil {
+	raw, status, retryAfter, httpErr := c.callFedExRatesWithTokenRetry(
+		ctx, base+"/rate/v1/rates/quotes", tokenURL, clientID, clientSecret, token, bodyBytes,
+	)
+	if httpErr != nil {
 		return nil, "FedEx live rate lookup timed out or failed."
 	}
-	defer func() { _ = rateResp.Body.Close() }()
-	raw, readErr := readPossiblyGzippedBody(rateResp)
-	if readErr != nil {
-		return nil, ""
+	return c.interpretFedExRateResponse(carrierKey, raw, status, retryAfter)
+}
+
+func (c *RateClient) interpretFedExRateResponse(carrierKey string, raw []byte, status int, retryAfter string) ([]RateQuote, string) {
+	if status == http.StatusTooManyRequests {
+		backoff := parseRetryAfter(retryAfter, c.now())
+		note := fmt.Sprintf("FedEx rate limit reached (HTTP 429) — pausing live FedEx rate queries for %s.", backoff.Round(time.Second))
+		c.setCooldown(carrierKey, backoff, note)
+		return nil, note
 	}
-	if rateResp.StatusCode == http.StatusUnauthorized || rateResp.StatusCode == http.StatusForbidden {
-		return nil, "FedEx credentials are currently scoped for Tracking only — add the Rates & Transit Times API in FedEx Developer Portal to display live FedEx prices."
+	if status == http.StatusUnauthorized || status == http.StatusForbidden {
+		note := "FedEx credentials are currently scoped for Tracking only — add the Rates & Transit Times API in FedEx Developer Portal to display live FedEx prices."
+		c.setCooldown(carrierKey, rateAuthCooldownTTL, note)
+		return nil, note
 	}
-	if rateResp.StatusCode < http.StatusOK || rateResp.StatusCode >= http.StatusMultipleChoices {
-		return nil, fmt.Sprintf("FedEx live rates unavailable for this address (HTTP %d).", rateResp.StatusCode)
+	if status < http.StatusOK || status >= http.StatusMultipleChoices {
+		return nil, fmt.Sprintf("FedEx live rates unavailable for this address (HTTP %d).", status)
 	}
 	return parseFedExRateQuotes(raw), ""
 }

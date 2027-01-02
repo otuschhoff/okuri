@@ -14,6 +14,8 @@ import (
 	"time"
 	"unicode"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/otuschhoff/okuri/auth"
 )
 
@@ -77,6 +79,7 @@ type addressLookupClient struct {
 	endpoints  addressLookupEndpoints
 	mu         sync.RWMutex
 	cache      map[string]addressLookupCacheEntry
+	sf         singleflight.Group
 }
 
 func defaultAddressLookupEndpoints() addressLookupEndpoints {
@@ -160,6 +163,27 @@ func (c *addressLookupClient) Lookup(
 		return cached, nil
 	}
 
+	ch := c.sf.DoChan(cacheKey, func() (any, error) {
+		if cached, ok := c.getCached(cacheKey); ok {
+			return cached, nil
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), addressLookupTimeout)
+		defer cancel()
+		return c.lookupUncached(fetchCtx, cacheKey, country, postal, street, freeQuery)
+	})
+	select {
+	case <-ctx.Done():
+		return AddressLookupResponse{}, fmt.Errorf("address lookup canceled: %w", ctx.Err())
+	case res := <-ch:
+		out, _ := res.Val.(AddressLookupResponse)
+		return out, res.Err
+	}
+}
+
+func (c *addressLookupClient) lookupUncached(
+	ctx context.Context,
+	cacheKey, country, postal, street, freeQuery string,
+) (AddressLookupResponse, error) {
 	var (
 		resp AddressLookupResponse
 		err  error

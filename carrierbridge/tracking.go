@@ -15,6 +15,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/otuschhoff/okuri/config"
 )
 
@@ -42,10 +44,14 @@ type TrackingEvent struct {
 	Source      string `json:"source"`
 }
 
-// TrackingClient queries DHL, FedEx, or UPS native tracking APIs when configured.
+// TrackingClient queries DHL, FedEx, or UPS native tracking APIs when configured,
+// using singleflight-coalesced OAuth2 token caching and concurrent request coalescing
+// per (carrier, trackingID).
 type TrackingClient struct {
 	httpClient *http.Client
 	providers  map[string]config.CarrierProviderConfig
+	tokens     *oauthTokenCache
+	sf         singleflight.Group
 }
 
 // NewTrackingClient constructs a TLS 1.2+ [TrackingClient] from configured carrier providers.
@@ -54,14 +60,16 @@ func NewTrackingClient(providers map[string]config.CarrierProviderConfig) *Track
 	for k, v := range providers {
 		norm[strings.ToLower(strings.TrimSpace(k))] = v
 	}
-	return &TrackingClient{
-		httpClient: &http.Client{
-			Timeout: trackingHTTPTimeout,
-			Transport: &http.Transport{
-				TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-			},
+	httpCli := &http.Client{
+		Timeout: trackingHTTPTimeout,
+		Transport: &http.Transport{
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
 		},
-		providers: norm,
+	}
+	return &TrackingClient{
+		httpClient: httpCli,
+		providers:  norm,
+		tokens:     newOAuthTokenCache(httpCli, time.Now),
 	}
 }
 
@@ -89,24 +97,42 @@ func (c *TrackingClient) HasProvider(carrier string) bool {
 }
 
 // FetchEvents retrieves normalized tracking events from the carrier's official REST API.
+// Concurrent requests for the same (carrier, trackingID) coalesce via singleflight so
+// simultaneous UI refreshes or manual sync clicks only issue one outbound carrier call.
 func (c *TrackingClient) FetchEvents(ctx context.Context, carrier, trackingID string) ([]TrackingEvent, error) {
 	if c == nil {
 		return nil, ErrTrackingNotConfigured
 	}
 	code := strings.ToLower(strings.TrimSpace(carrier))
+	tid := strings.TrimSpace(trackingID)
 	cfg, ok := c.providers[code]
 	if !ok || (resolveSecret(cfg.ClientID, cfg.ClientIDEnv) == "" && resolveSecret(cfg.APIKey, cfg.APIKeyEnv) == "") {
 		return nil, fmt.Errorf("%w for carrier %q", ErrTrackingNotConfigured, carrier)
 	}
-	switch code {
-	case "dhl":
-		return c.fetchDHL(ctx, cfg, trackingID)
-	case "fedex", "fdx", "fed":
-		return c.fetchFedEx(ctx, cfg, trackingID)
-	case "ups":
-		return c.fetchUPS(ctx, cfg, trackingID)
-	default:
-		return nil, fmt.Errorf("%w: unsupported carrier %q", ErrInvalidCarrier, carrier)
+	sfKey := code + "|" + strings.ToUpper(tid)
+	ch := c.sf.DoChan(sfKey, func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), trackingHTTPTimeout)
+		defer cancel()
+		switch code {
+		case "dhl":
+			return c.fetchDHL(fetchCtx, cfg, tid)
+		case "fedex", "fdx", "fed":
+			return c.fetchFedEx(fetchCtx, cfg, tid)
+		case "ups":
+			return c.fetchUPS(fetchCtx, cfg, tid)
+		default:
+			return nil, fmt.Errorf("%w: unsupported carrier %q", ErrInvalidCarrier, carrier)
+		}
+	})
+	select {
+	case <-ctx.Done():
+		return nil, fmt.Errorf("tracking fetch canceled: %w", ctx.Err())
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		events, _ := res.Val.([]TrackingEvent)
+		return append([]TrackingEvent(nil), events...), nil
 	}
 }
 
@@ -442,23 +468,16 @@ func (c *TrackingClient) fetchOAuthToken(ctx context.Context, cfg config.Carrier
 	if tokenURL == "" {
 		tokenURL = defaultURL
 	}
-	form := url.Values{
-		"grant_type":    {"client_credentials"},
-		"client_id":     {resolveSecret(cfg.ClientID, cfg.ClientIDEnv)},
-		"client_secret": {resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv)},
-	}
-	var resp struct {
-		AccessToken string `json:"access_token"`
-	}
-	if err := c.doReq(ctx, http.MethodPost, tokenURL, []byte(form.Encode()), map[string]string{
-		hdrContentType: "application/x-www-form-urlencoded",
-	}, &resp); err != nil {
+	tok, _, err := c.tokens.Get(
+		ctx,
+		tokenURL,
+		resolveSecret(cfg.ClientID, cfg.ClientIDEnv),
+		resolveSecret(cfg.ClientSecret, cfg.ClientSecretEnv),
+	)
+	if err != nil {
 		return "", err
 	}
-	if resp.AccessToken == "" {
-		return "", errors.New("empty access_token from carrier oauth endpoint")
-	}
-	return resp.AccessToken, nil
+	return tok, nil
 }
 
 func (c *TrackingClient) doReq(

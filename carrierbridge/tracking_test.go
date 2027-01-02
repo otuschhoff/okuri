@@ -5,7 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/otuschhoff/okuri/config"
 )
@@ -72,5 +75,52 @@ func TestTrackingClientDHLFedExUPS(t *testing.T) {
 	wsbEvents, err := wsbTC.FetchEvents(ctx, "DHL", "7127086735")
 	if err != nil || len(wsbEvents) != 1 || wsbEvents[0].StatusCode != "OK" || wsbEvents[0].Location != "Frankfurt - Germany" {
 		t.Fatalf("unexpected DHL WSBExpress events: %+v err=%v", wsbEvents, err)
+	}
+}
+
+func TestTrackingClient_OAuthTokenReuseAndSingleflightCoalescing(t *testing.T) {
+	t.Parallel()
+
+	var oauthCalls, trackCalls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/oauth/token") {
+			oauthCalls.Add(1)
+			_, _ = w.Write([]byte(`{"access_token":"tok-reused","expires_in":3600}`))
+			return
+		}
+		trackCalls.Add(1)
+		time.Sleep(20 * time.Millisecond)
+		_, _ = w.Write([]byte(`{"output":{"completeTrackResults":[{"trackResults":[{"scanEvents":[{"date":"2026-12-15T18:00:00Z","eventType":"DL","eventDescription":"Delivered","scanLocation":{"city":"Munich","countryCode":"DE"}}]}]}]}}`))
+	}))
+	defer srv.Close()
+
+	tc := NewTrackingClient(map[string]config.CarrierProviderConfig{
+		"fedex": {BaseURL: srv.URL, ClientID: "fx-id", ClientSecret: "fx-sec"},
+	})
+	tc.httpClient = srv.Client()
+	tc.tokens.httpClient = srv.Client()
+
+	// 1. 8 concurrent FetchEvents calls for the SAME tracking ID coalesce into 1 tracking call + 1 OAuth call.
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			evs, err := tc.FetchEvents(context.Background(), "FedEx", "386788142629")
+			if err != nil || len(evs) != 1 {
+				t.Errorf("concurrent FetchEvents failed: %+v err=%v", evs, err)
+			}
+		})
+	}
+	wg.Wait()
+	if trackCalls.Load() != 1 || oauthCalls.Load() != 1 {
+		t.Fatalf("expected 1 track call + 1 oauth call, got track=%d oauth=%d", trackCalls.Load(), oauthCalls.Load())
+	}
+
+	// 2. Different tracking IDs reuse the cached OAuth token (oauthCalls stays 1!).
+	if _, err := tc.FetchEvents(context.Background(), "FedEx", "386788142630"); err != nil {
+		t.Fatalf("second tracking ID failed: %v", err)
+	}
+	if oauthCalls.Load() != 1 || trackCalls.Load() != 2 {
+		t.Fatalf("expected OAuth reuse (oauth=1, track=2), got oauth=%d track=%d", oauthCalls.Load(), trackCalls.Load())
 	}
 }

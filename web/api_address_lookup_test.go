@@ -5,8 +5,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func newMockAddressServer(hits *atomic.Int32) *httptest.Server {
@@ -118,5 +120,33 @@ func TestAddressLookupProviders(t *testing.T) {
 	}
 	if hits.Load() != hitsBefore {
 		t.Fatalf("expected cache hit; upstream hits grew from %d to %d", hitsBefore, hits.Load())
+	}
+}
+
+func TestAddressLookupSingleflightCoalescing(t *testing.T) {
+	t.Parallel()
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		time.Sleep(25 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[{"name":"Hauptstr.","postalCode":"82061","locality":"Neuried"}]`))
+	}))
+	defer srv.Close()
+
+	client := newAddressLookupClient(addressLookupEndpoints{openPLZ: srv.URL})
+	var wg sync.WaitGroup
+	for range 10 {
+		wg.Go(func() {
+			resp, err := client.Lookup(context.Background(), "DE", "82061", "Haupt", "")
+			if err != nil || len(resp.Suggestions) != 1 {
+				t.Errorf("concurrent address lookup failed: %+v err=%v", resp, err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := hits.Load(); got != 1 {
+		t.Fatalf("expected 1 coalesced upstream OpenPLZ hit across 10 concurrent callers, got %d", got)
 	}
 }
