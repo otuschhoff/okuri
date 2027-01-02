@@ -184,7 +184,7 @@ func setIfNonEmpty(payload map[string]any, key, value string) {
 
 func formatSellerCityCountry(postcode, city, countryCode string) string {
 	cityLine := strings.TrimSpace(strings.TrimSpace(postcode) + " " + strings.TrimSpace(city))
-	cc := strings.TrimSpace(countryCode)
+	cc := reports.FormatCountryNamePlain(countryCode)
 	switch {
 	case cityLine != "" && cc != "":
 		return cityLine + ", " + cc
@@ -220,6 +220,7 @@ func (s *Server) applySellerLetterhead(ctx context.Context, companyCode string, 
 	}
 	setIfNonEmpty(payload, "SellerPhone", sellerCfg.ContactPhone)
 	setIfNonEmpty(payload, "SellerFax", sellerCfg.Fax)
+	setIfNonEmpty(payload, "SellerEmail", sellerCfg.ContactEmail)
 	setIfNonEmpty(payload, "SellerWebsite", sellerCfg.Website)
 	setIfNonEmpty(payload, "LogoText", sellerCfg.LogoText)
 	setIfNonEmpty(payload, "LogoTagline", sellerCfg.LogoTagline)

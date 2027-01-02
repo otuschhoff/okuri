@@ -760,6 +760,7 @@ func BuildCommercialInvoicePayloadFromZUGFeRD(
 	base["SellerAddress"] = formatPostalAddress(inv.Seller.Address)
 	base["SellerPhone"] = strings.TrimSpace(in.Seller.ContactPhone)
 	base["SellerFax"] = strings.TrimSpace(in.Seller.Fax)
+	base["SellerEmail"] = strings.TrimSpace(in.Seller.ContactEmail)
 	base["SellerWebsite"] = strings.TrimSpace(in.Seller.Website)
 	base["LogoText"] = strings.TrimSpace(in.Seller.LogoText)
 	base["LogoTagline"] = strings.TrimSpace(in.Seller.LogoTagline)
@@ -841,7 +842,7 @@ func applyPaymentAndTotalsToPayload(base map[string]any, inv zugferd.Invoice) {
 
 func formatCityCountryLine(postcode, city, countryCode string) string {
 	cityPart := strings.TrimSpace(strings.TrimSpace(postcode) + " " + strings.TrimSpace(city))
-	cc := strings.TrimSpace(countryCode)
+	cc := FormatCountryNamePlain(countryCode)
 	switch {
 	case cityPart != "" && cc != "":
 		return cityPart + ", " + cc

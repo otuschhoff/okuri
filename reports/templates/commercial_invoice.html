@@ -6,9 +6,14 @@
     {{if .Source.SellerStreet}}<div>{{.Source.SellerStreet}}</div>{{end}}
     {{if .Source.SellerCityLine}}<div>{{.Source.SellerCityLine}}</div>{{end}}
     {{if and (not .Source.SellerStreet) (not .Source.SellerCityLine) .Source.SellerAddress}}<div>{{.Source.SellerAddress}}</div>{{end}}
-    {{if .Source.SellerPhone}}<div class="letterhead-meta">Tel {{.Source.SellerPhone}}</div>{{end}}
-    {{if .Source.SellerFax}}<div class="letterhead-meta">Fax {{.Source.SellerFax}}</div>{{end}}
-    {{if .Source.SellerWebsite}}<div class="letterhead-meta">{{.Source.SellerWebsite}}</div>{{end}}
+    {{if or .Source.SellerPhone .Source.SellerFax .Source.SellerEmail .Source.SellerWebsite}}
+    <div class="letterhead-contacts">
+      {{if .Source.SellerPhone}}<div class="lh-row"><div class="lh-k">Tel</div><div class="lh-v">{{.Source.SellerPhone}}</div></div>{{end}}
+      {{if .Source.SellerFax}}<div class="lh-row"><div class="lh-k">Fax</div><div class="lh-v">{{.Source.SellerFax}}</div></div>{{end}}
+      {{if .Source.SellerEmail}}<div class="lh-row"><div class="lh-k">Mail</div><div class="lh-v">{{.Source.SellerEmail}}</div></div>{{end}}
+      {{if .Source.SellerWebsite}}<div class="lh-row"><div class="lh-k">Web</div><div class="lh-v">{{.Source.SellerWebsite}}</div></div>{{end}}
+    </div>
+    {{end}}
   </div>
   <div class="letterhead-right">
     {{if and .Source.LogoMIME .Source.LogoBase64}}

@@ -318,6 +318,20 @@ func FilterNonFinancialFooterLines(lines []string) []string {
 	return out
 }
 
+// FormatCountryNamePlain returns the full English country name for an ISO 3166-1
+// alpha-2 code (e.g. "DE" -> "Germany") without the parenthesized ISO suffix.
+// Unknown codes are returned trimmed and uppercased.
+func FormatCountryNamePlain(iso2 string) string {
+	code := strings.ToUpper(strings.TrimSpace(iso2))
+	if code == "" {
+		return ""
+	}
+	if name, ok := countryDisplayName(code); ok {
+		return name
+	}
+	return code
+}
+
 // FormatCountryName expands common ISO 3166-1 alpha-2 country codes into a
 // human-readable "Country (ISO)" label for shipping documents (e.g. "JP" ->
 // "Japan (JP)"). Unknown or already-formatted values are returned trimmed as-is.

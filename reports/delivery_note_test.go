@@ -53,6 +53,12 @@ func TestDeliveryNoteFormattingHelpers(t *testing.T) {
 			t.Errorf("FormatCountryName(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
+	if got := reports.FormatCountryNamePlain("de"); got != "Germany" {
+		t.Errorf("FormatCountryNamePlain(de) = %q, want Germany", got)
+	}
+	if got := reports.FormatCountryNamePlain("ZZ"); got != "ZZ" {
+		t.Errorf("FormatCountryNamePlain(ZZ) = %q, want ZZ", got)
+	}
 
 	// Uniform unit summary
 	uniform := []domain.DocumentItem{

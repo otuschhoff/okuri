@@ -363,7 +363,7 @@ func splitLogoDataURI(uri string) (string, string) {
 
 func initLetterheadDefaults(m map[string]any) {
 	for _, k := range []string{
-		"SellerName", "SellerStreet", "SellerCityLine", "SellerAddress", "SellerPhone", "SellerFax", "SellerWebsite",
+		"SellerName", "SellerStreet", "SellerCityLine", "SellerAddress", "SellerPhone", "SellerFax", "SellerEmail", "SellerWebsite",
 		"LogoText", "LogoTagline", "LogoDataURI", "LogoMIME", "LogoBase64",
 	} {
 		if _, exists := m[k]; !exists {
@@ -452,6 +452,7 @@ func BuildCommercialInvoicePayload(
 		"SellerAddress":      "",
 		"SellerPhone":        "",
 		"SellerFax":          "",
+		"SellerEmail":        "",
 		"SellerWebsite":      "",
 		"LogoText":           "",
 		"LogoTagline":        "",

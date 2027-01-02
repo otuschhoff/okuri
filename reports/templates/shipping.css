@@ -56,6 +56,27 @@ body {
   color: #334155;
 }
 
+.letterhead-contacts {
+  margin-top: 4pt;
+}
+
+.lh-row {
+  display: flex;
+  width: 280pt;
+  font-size: 8pt;
+  line-height: 1.35;
+}
+
+.lh-k {
+  width: 28pt;
+  color: #64748b;
+}
+
+.lh-v {
+  width: 250pt;
+  color: #334155;
+}
+
 .letterhead-right {
   width: 38%;
   text-align: right;
