@@ -83,3 +83,57 @@ func TestRankQuotes_PrecedenceAndTieBreaking(t *testing.T) {
 		t.Errorf("unexpected source ordering: %+v", ranked)
 	}
 }
+
+func TestFilterAndPruneQuotes_ParetoSpecialtyCriteriaAndLaneSanity(t *testing.T) {
+	t.Parallel()
+
+	p := func(v float64) *float64 { return &v }
+	raw := []carrierbridge.RateQuote{
+		{Carrier: "DHL", ServiceCode: "W", ServiceName: "ECONOMY SELECT", Source: carrierbridge.QuoteSourceLiveAPI, EstimatedCost: p(620.45), Currency: "EUR", TransitDays: 2, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		{Carrier: "DHL", ServiceCode: "U", ServiceName: "Express EU", Source: carrierbridge.QuoteSourceLiveAPI, EstimatedCost: p(1192.98), Currency: "EUR", TransitDays: 1, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		{Carrier: "DHL", ServiceCode: "T", ServiceName: "EXPRESS 12:00", Source: carrierbridge.QuoteSourceLiveAPI, EstimatedCost: p(1250.00), Currency: "EUR", TransitDays: 1, TimeDefinite: "12:00", CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Strictly dominated live quote: same day (1d), no time-definite, more expensive than Express EU.
+		{Carrier: "DHL", ServiceCode: "X", ServiceName: "EXPRESS PREMIUM DUPLICATE", Source: carrierbridge.QuoteSourceLiveAPI, EstimatedCost: p(1500.00), Currency: "EUR", TransitDays: 1, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Specialty medical service -> pruned.
+		{Carrier: "DHL", ServiceCode: "Q", ServiceName: "MEDICAL EXPRESS", Source: carrierbridge.QuoteSourceLiveAPI, EstimatedCost: p(2965.50), Currency: "EUR", TransitDays: 1, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Historical DHL row -> superseded because live DHL rates exist.
+		{Carrier: "DHL", ServiceName: "DHL Standard", Source: carrierbridge.QuoteSourceHistorical, HistoricalCount: 15, TransitDays: 2, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Historical FedEx row (no live FedEx rates) -> kept!
+		{Carrier: "FedEx", ServiceName: "Priority Domestic / International Priority", Source: carrierbridge.QuoteSourceHistorical, HistoricalCount: 18, TransitDays: 2, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Domestic-only FedEx label on DE -> FR international lane -> pruned!
+		{Carrier: "FedEx", ServiceName: "Domestic Express", Source: carrierbridge.QuoteSourceHistorical, HistoricalCount: 5, TransitDays: 1, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Non-EU worldwide label on DE -> FR intra-EU lane -> pruned!
+		{Carrier: "UPS", ServiceName: "Express Worldwide", Source: carrierbridge.QuoteSourceHistorical, HistoricalCount: 4, TransitDays: 2, CustomsIncluded: true, TrackingLevel: carrierbridge.TrackingLevelFull},
+		// Untracked option -> pruned when RequireTracking=true!
+		{Carrier: "Post", ServiceName: "Standard Letter", Source: carrierbridge.QuoteSourceStaticZone, EstimatedCost: p(12.00), Currency: "EUR", TransitDays: 4, CustomsIncluded: false, TrackingLevel: carrierbridge.TrackingLevelNone},
+	}
+
+	// Default criteria on DE -> FR (intra-EU, tracking required, any delivery duration).
+	vis, hid := carrierbridge.FilterAndPruneQuotes(raw, "DE", "FR", false, carrierbridge.RateFilterCriteria{
+		CustomsMode:     "auto",
+		RequireTracking: true,
+	})
+	// Visible must be: ECONOMY SELECT (€620.45), Express EU (€1192.98), EXPRESS 12:00 (€1250, time-definite!), FedEx Priority (historical).
+	if len(vis) != 4 {
+		t.Fatalf("len(visible) = %d, want 4; visible=%+v hidden=%+v", len(vis), vis, hid)
+	}
+	if !vis[0].Recommended || vis[0].ServiceName != "ECONOMY SELECT" {
+		t.Errorf("top recommendation = %+v, want ECONOMY SELECT", vis[0])
+	}
+	if vis[1].ServiceName != "Express EU" || vis[2].ServiceName != "EXPRESS 12:00" || vis[3].Carrier != "FedEx" {
+		t.Errorf("unexpected visible order: %+v", vis)
+	}
+	if len(hid) != 6 {
+		t.Errorf("len(hidden) = %d, want 6; hidden=%+v", len(hid), hid)
+	}
+
+	// Tightening MaxDeliveryDays=1 must filter out 2-day ECONOMY SELECT & 2-day FedEx, promoting Express EU to Recommended!
+	vis1d, _ := carrierbridge.FilterAndPruneQuotes(raw, "DE", "FR", false, carrierbridge.RateFilterCriteria{
+		MaxDeliveryDays: 1,
+		CustomsMode:     "auto",
+		RequireTracking: true,
+	})
+	if len(vis1d) != 2 || !vis1d[0].Recommended || vis1d[0].ServiceName != "Express EU" {
+		t.Fatalf("MaxDeliveryDays=1 visible = %+v, want [Express EU (recommended), EXPRESS 12:00]", vis1d)
+	}
+}

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { AlertCircle, ChevronDown, ChevronRight, Scale, Send, Sparkles } from '@lucide/svelte';
+  import { AlertCircle, ChevronDown, ChevronRight, Filter, Scale, Send, ShieldCheck, Sparkles } from '@lucide/svelte';
   import { apiRequest } from '../api';
   import { formatMoney, formatNumber } from '../labels';
-  import { withVisibilityQuery } from '../visibility.svelte';
+  import { appendVisibilityParam } from '../visibility.svelte';
   import CarrierBadge from './CarrierBadge.svelte';
   import type { NavTab } from './Sidebar.svelte';
 
@@ -15,9 +15,16 @@
     estimated_cost?: number;
     currency?: string;
     estimated_days?: string;
+    transit_days?: number;
+    time_definite?: string;
+    customs_included?: boolean;
+    tracking_level?: string;
+    insured_value?: number;
+    insurance_cost?: number;
     historical_count?: number;
     recommended: boolean;
     reason?: string;
+    pruned_reason?: string;
   }
 
   interface WeightSummary {
@@ -35,8 +42,11 @@
     destination_zip?: string;
     incoterm?: string;
     customs_required: boolean;
+    default_invoice_value?: number;
+    default_currency?: string;
     weight: WeightSummary;
     quotes: RateQuote[];
+    hidden_quotes?: RateQuote[];
     notes?: string[];
   }
 
@@ -75,6 +85,16 @@
   let error = $state('');
   let bookingKey = $state('');
   let bookingNotice = $state('');
+  let showHidden = $state(false);
+
+  // Operator-selected rate criteria
+  let maxDays = $state('0');
+  let customsMode = $state<'auto' | 'required' | 'none'>('auto');
+  let requireTracking = $state(true);
+  let insureEnabled = $state(false);
+  let insuranceValue = $state('');
+  let insuranceCurrency = $state('EUR');
+  let reqSeq = 0;
 
   $effect(() => {
     const cid = consignmentId;
@@ -82,6 +102,13 @@
       rates = null;
       error = '';
       bookingNotice = '';
+      showHidden = false;
+      maxDays = '0';
+      customsMode = 'auto';
+      requireTracking = true;
+      insureEnabled = false;
+      insuranceValue = '';
+      insuranceCurrency = 'EUR';
       const shouldOpen = defaultExpanded ?? !isFinalized;
       expanded = shouldOpen;
       if (shouldOpen && cid > 0) {
@@ -90,21 +117,58 @@
     }
   });
 
+  function buildRatesURL(cid: number): string {
+    const qs = appendVisibilityParam(new URLSearchParams());
+    const md = Number.parseInt(maxDays, 10);
+    if (Number.isFinite(md) && md > 0) qs.set('max_days', String(md));
+    if (customsMode !== 'auto') qs.set('customs', customsMode);
+    if (!requireTracking) qs.set('tracking', '0');
+    if (insureEnabled) {
+      const iv = Number.parseFloat(insuranceValue);
+      if (Number.isFinite(iv) && iv > 0) {
+        qs.set('insurance_value', String(iv));
+        if (insuranceCurrency.trim()) qs.set('insurance_currency', insuranceCurrency.trim().toUpperCase());
+      }
+    }
+    const qsStr = qs.toString();
+    return qsStr ? `/api/consignments/${cid}/rates?${qsStr}` : `/api/consignments/${cid}/rates`;
+  }
+
   async function loadRates(cid = consignmentId): Promise<void> {
-    if (!cid || loading) return;
+    if (!cid) return;
+    const mySeq = ++reqSeq;
     loading = true;
     error = '';
     try {
-      const resp = await apiRequest<ShipmentRatesResponse>(
-        withVisibilityQuery(`/api/consignments/${cid}/rates`)
-      );
+      const resp = await apiRequest<ShipmentRatesResponse>(buildRatesURL(cid));
+      if (mySeq !== reqSeq) return;
       rates = resp;
       loadedForId = cid;
+      if (!insuranceValue && resp.default_invoice_value && resp.default_invoice_value > 0) {
+        insuranceValue = String(Math.round(resp.default_invoice_value * 100) / 100);
+      }
+      if (resp.default_currency) {
+        insuranceCurrency = resp.default_currency;
+      }
     } catch (e) {
+      if (mySeq !== reqSeq) return;
       error = e instanceof Error ? e.message : 'Failed to load carrier rate options';
     } finally {
-      loading = false;
+      if (mySeq === reqSeq) loading = false;
     }
+  }
+
+  function applyCriteria(): void {
+    void loadRates(consignmentId);
+  }
+
+  function toggleInsurance(): void {
+    insureEnabled = !insureEnabled;
+    if (insureEnabled && !insuranceValue) {
+      const defVal = rates?.default_invoice_value;
+      insuranceValue = defVal && defVal > 0 ? String(Math.round(defVal * 100) / 100) : '1000';
+    }
+    void loadRates(consignmentId);
   }
 
   function toggleExpanded(): void {
@@ -184,7 +248,7 @@
           class="rounded px-1.5 py-0.5 text-[9.5px] font-semibold normal-case"
           style="background: var(--status-warn-bg); color: var(--status-warn-fg);"
         >
-          Non-EU Customs
+          Customs Clearance
         </span>
       {/if}
     </span>
@@ -197,7 +261,78 @@
 
   {#if expanded}
     <div class="space-y-2.5 rounded-lg border p-3 text-[11px]" style="border-color: var(--border-color); background: var(--bg-card);">
-      {#if loading}
+      <!-- Interactive Shipping Criteria Bar -->
+      <div class="flex flex-wrap items-center gap-2 rounded-md border px-2.5 py-2" style="border-color: var(--border-color); background: var(--bg-main);">
+        <span class="inline-flex items-center gap-1 text-[10px] font-bold uppercase" style="color: var(--text-muted);">
+          <Filter class="h-3 w-3" />
+          <span>Criteria</span>
+        </span>
+
+        <label class="inline-flex items-center gap-1 text-[10.5px]" style="color: var(--text-muted);">
+          <span>Max delivery</span>
+          <select
+            aria-label="Max delivery duration"
+            bind:value={maxDays}
+            onchange={applyCriteria}
+            class="rounded border px-1.5 py-0.5 text-[10.5px]"
+          >
+            <option value="0">Any</option>
+            <option value="1">≤ 1 day</option>
+            <option value="2">≤ 2 days</option>
+            <option value="3">≤ 3 days</option>
+            <option value="5">≤ 5 days</option>
+          </select>
+        </label>
+
+        <label class="inline-flex items-center gap-1 text-[10.5px]" style="color: var(--text-muted);">
+          <span>Customs</span>
+          <select
+            aria-label="Customs handling"
+            bind:value={customsMode}
+            onchange={applyCriteria}
+            class="rounded border px-1.5 py-0.5 text-[10.5px]"
+          >
+            <option value="auto">Auto ({rates?.customs_required ? 'Required' : 'EU / None'})</option>
+            <option value="required">Required</option>
+            <option value="none">None</option>
+          </select>
+        </label>
+
+        <label class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]" style="border-color: var(--border-color); color: var(--text-main);">
+          <input
+            type="checkbox"
+            checked={requireTracking}
+            onchange={() => {
+              requireTracking = !requireTracking;
+              applyCriteria();
+            }}
+          />
+          <span>Full Tracking</span>
+        </label>
+
+        <div class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10.5px]" style="border-color: var(--border-color); color: var(--text-main);">
+          <label class="inline-flex cursor-pointer items-center gap-1">
+            <input type="checkbox" checked={insureEnabled} onchange={toggleInsurance} />
+            <ShieldCheck class="h-3 w-3" style="color: var(--accent);" />
+            <span>Insurance</span>
+          </label>
+          {#if insureEnabled}
+            <input
+              type="number"
+              min="1"
+              step="any"
+              aria-label="Insured value"
+              bind:value={insuranceValue}
+              onchange={applyCriteria}
+              class="w-20 rounded border px-1 py-0 font-mono text-[10.5px]"
+              placeholder="Value"
+            />
+            <span class="font-mono text-[10px]" style="color: var(--text-muted);">{insuranceCurrency}</span>
+          {/if}
+        </div>
+      </div>
+
+      {#if loading && !rates}
         <p style="color: var(--text-muted);">Calculating billable weight &amp; carrier options…</p>
       {:else if error}
         <div class="rounded px-2.5 py-1.5" style="background: var(--status-err-bg); color: var(--status-err-fg);">
@@ -256,18 +391,20 @@
         {/if}
 
         {#if rates.quotes.length === 0}
-          <p style="color: var(--text-muted);">No carrier rate options or historical benchmarks available for this destination yet.</p>
+          <p style="color: var(--text-muted);">
+            No carrier options match the selected criteria. Relax <strong>Max delivery</strong> or inspect hidden options below.
+          </p>
         {:else}
-          <div class="overflow-x-auto rounded-md border" style="border-color: var(--border-color); background: var(--bg-main);">
+          <div class="overflow-x-auto rounded-md border" style="border-color: var(--border-color); background: var(--bg-main); opacity: {loading ? 0.65 : 1};">
             <table class="w-full border-collapse text-[11px]">
               <tbody class="divide-y" style="border-color: var(--border-color);">
-                {#each rates.quotes as q (`${q.carrier}-${q.service_name}-${q.source}`)}
+                {#each rates.quotes as q (`${q.carrier}-${q.service_code}-${q.service_name}-${q.source}`)}
                   <tr style="border-color: var(--border-color);">
                     <td class="whitespace-nowrap py-1.5 pl-2.5 pr-2">
                       <CarrierBadge carrier={q.carrier} compact />
                     </td>
                     <td class="w-full max-w-0 py-1.5 pr-2">
-                      <div class="flex items-center gap-1.5 truncate font-semibold">
+                      <div class="flex flex-wrap items-center gap-1.5 font-semibold">
                         {#if q.forwarder_code}
                           <a
                             href={`/routing/${encodeURIComponent(q.forwarder_code)}`}
@@ -293,6 +430,23 @@
                           >
                             <Sparkles class="h-2.5 w-2.5" />
                             Recommended
+                          </span>
+                        {/if}
+                        {#if q.time_definite}
+                          <span
+                            class="rounded px-1 py-0.2 font-mono text-[9px] font-semibold"
+                            style="background: var(--bg-subtle); color: var(--accent);"
+                          >
+                            by {q.time_definite}
+                          </span>
+                        {/if}
+                        {#if q.insured_value && q.insured_value > 0}
+                          <span
+                            class="rounded px-1 py-0.2 text-[9px] font-semibold"
+                            style="background: var(--bg-subtle); color: var(--text-main);"
+                            title={q.insurance_cost ? `Includes ${formatMoney(q.insurance_cost, q.currency || 'EUR')} shipment insurance` : 'Includes shipment insurance'}
+                          >
+                            Insured{q.insurance_cost ? ` (+${formatMoney(q.insurance_cost, q.currency || 'EUR')})` : ''}
                           </span>
                         {/if}
                       </div>
@@ -335,6 +489,55 @@
                 {/each}
               </tbody>
             </table>
+          </div>
+        {/if}
+
+        {#if rates.hidden_quotes && rates.hidden_quotes.length > 0}
+          <div>
+            <button
+              type="button"
+              onclick={() => (showHidden = !showHidden)}
+              class="inline-flex items-center gap-1 text-[10.5px] font-medium underline-offset-2 hover:underline"
+              style="color: var(--text-muted);"
+            >
+              {#if showHidden}
+                <ChevronDown class="h-3 w-3" />
+                <span>Hide {rates.hidden_quotes.length} filtered / dominated options</span>
+              {:else}
+                <ChevronRight class="h-3 w-3" />
+                <span>Show {rates.hidden_quotes.length} filtered / dominated options</span>
+              {/if}
+            </button>
+            {#if showHidden}
+              <div class="mt-1.5 overflow-x-auto rounded-md border opacity-80" style="border-color: var(--border-color); background: var(--bg-main);">
+                <table class="w-full border-collapse text-[10.5px]">
+                  <tbody class="divide-y" style="border-color: var(--border-color);">
+                    {#each rates.hidden_quotes as h (`h-${h.carrier}-${h.service_code}-${h.service_name}-${h.source}`)}
+                      <tr style="border-color: var(--border-color);">
+                        <td class="whitespace-nowrap py-1 pl-2.5 pr-2">
+                          <CarrierBadge carrier={h.carrier} compact />
+                        </td>
+                        <td class="w-full max-w-0 py-1 pr-2">
+                          <div class="truncate font-medium" style="color: var(--text-main);">{h.service_name}</div>
+                          <div class="truncate text-[9.5px]" style="color: var(--text-muted);">
+                            {h.pruned_reason || h.reason}
+                          </div>
+                        </td>
+                        <td class="whitespace-nowrap py-1 pl-2 pr-2.5 text-right font-mono tabular-nums" style="color: var(--text-muted);">
+                          {#if h.estimated_cost !== undefined}
+                            {formatMoney(h.estimated_cost, h.currency || 'EUR')}
+                          {:else if h.historical_count}
+                            {h.historical_count}×
+                          {:else}
+                            —
+                          {/if}
+                        </td>
+                      </tr>
+                    {/each}
+                  </tbody>
+                </table>
+              </div>
+            {/if}
           </div>
         {/if}
       {/if}

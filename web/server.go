@@ -135,6 +135,8 @@ func NewServer(deps Dependencies) *Server {
 const (
 	defaultWebDateFormat = "iso"
 	auditResourceServer  = "server"
+	modeAuto             = "auto"
+	modeNone             = "none"
 )
 
 // DateFormat returns the active global default WebGUI date format ("iso", "de", "us", or "locale").
@@ -164,7 +166,7 @@ func normalizeDateFormatInput(raw string) (string, error) {
 		return "de", nil
 	case "us", "mm/dd/yyyy":
 		return "us", nil
-	case "locale", "auto":
+	case "locale", modeAuto:
 		return "locale", nil
 	default:
 		return "", fmt.Errorf("%w: unsupported date_format %q (expected iso, de, us, or locale)", domain.ErrValidation, raw)
@@ -193,7 +195,7 @@ const carrierModeDisabledStr = "disabled"
 
 func normalizeCarrierModeInput(raw string) (config.CarrierMode, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", carrierModeDisabledStr, "off", "none":
+	case "", carrierModeDisabledStr, "off", modeNone:
 		return config.CarrierModeDisabled, nil
 	case "native", "normal", "rest":
 		return config.CarrierModeNative, nil

@@ -1,6 +1,7 @@
 package carrierbridge
 
 import (
+	"fmt"
 	"math"
 	"sort"
 	"strings"
@@ -50,22 +51,43 @@ type RateQuote struct {
 	EstimatedCost   *float64 `json:"estimated_cost,omitempty"`
 	Currency        string   `json:"currency,omitempty"`
 	EstimatedDays   string   `json:"estimated_days,omitempty"`
+	TransitDays     int      `json:"transit_days,omitempty"`
+	TimeDefinite    string   `json:"time_definite,omitempty"`
+	CustomsIncluded bool     `json:"customs_included"`
+	TrackingLevel   string   `json:"tracking_level,omitempty"`
+	InsuredValue    *float64 `json:"insured_value,omitempty"`
+	InsuranceCost   *float64 `json:"insurance_cost,omitempty"`
 	HistoricalCount int      `json:"historical_count,omitempty"`
 	Recommended     bool     `json:"recommended"`
 	Reason          string   `json:"reason,omitempty"`
+	PrunedReason    string   `json:"pruned_reason,omitempty"`
+}
+
+// RateFilterCriteria captures operator-selected shipping constraints used to
+// filter, price (e.g. shipment insurance), and rank carrier options.
+type RateFilterCriteria struct {
+	MaxDeliveryDays   int     `json:"max_delivery_days,omitempty"`
+	InsuranceValue    float64 `json:"insurance_value,omitempty"`
+	InsuranceCurrency string  `json:"insurance_currency,omitempty"`
+	CustomsMode       string  `json:"customs_mode,omitempty"` // "auto" | "required" | "none"
+	RequireTracking   bool    `json:"require_tracking"`
 }
 
 // ShipmentRatesResponse is returned by GET /api/consignments/{id}/rates.
 type ShipmentRatesResponse struct {
-	ConsignmentID      int           `json:"consignment_id"`
-	ConsignmentNumber  int           `json:"consignment_number"`
-	DestinationCountry string        `json:"destination_country"`
-	DestinationZip     string        `json:"destination_zip,omitempty"`
-	Incoterm           string        `json:"incoterm,omitempty"`
-	CustomsRequired    bool          `json:"customs_required"`
-	Weight             WeightSummary `json:"weight"`
-	Quotes             []RateQuote   `json:"quotes"`
-	Notes              []string      `json:"notes,omitempty"`
+	ConsignmentID       int                `json:"consignment_id"`
+	ConsignmentNumber   int                `json:"consignment_number"`
+	DestinationCountry  string             `json:"destination_country"`
+	DestinationZip      string             `json:"destination_zip,omitempty"`
+	Incoterm            string             `json:"incoterm,omitempty"`
+	CustomsRequired     bool               `json:"customs_required"`
+	DefaultInvoiceValue float64            `json:"default_invoice_value,omitempty"`
+	DefaultCurrency     string             `json:"default_currency,omitempty"`
+	Criteria            RateFilterCriteria `json:"criteria"`
+	Weight              WeightSummary      `json:"weight"`
+	Quotes              []RateQuote        `json:"quotes"`
+	HiddenQuotes        []RateQuote        `json:"hidden_quotes,omitempty"`
+	Notes               []string           `json:"notes,omitempty"`
 }
 
 func roundKg(v float64) float64 {
@@ -188,6 +210,234 @@ func EstimateTransitWindow(carrier, service, destCountry string) string {
 		return "2–4 business days"
 	}
 	return "4–7 business days"
+}
+
+// EstimateTransitDays returns a conservative numeric business-day estimate for
+// historical/static services so max-delivery-duration filtering works uniformly.
+func EstimateTransitDays(service, destCountry string) int {
+	u := strings.ToUpper(service)
+	dest := strings.ToUpper(strings.TrimSpace(destCountry))
+	isExpress := strings.Contains(u, "EXPRESS") || strings.Contains(u, "PRIORITY") ||
+		strings.Contains(u, "09:00") || strings.Contains(u, "10:00") || strings.Contains(u, "10:30") ||
+		strings.Contains(u, "12:00") || strings.Contains(u, "SAVER")
+	if dest == "DE" {
+		if isExpress {
+			return 1
+		}
+		return 2 //nolint:mnd // standard domestic parcel transit window
+	}
+	if IsEUCountry(dest) {
+		if isExpress {
+			return 2 //nolint:mnd // express intra-EU upper bound
+		}
+		return 4 //nolint:mnd // economy intra-EU upper bound
+	}
+	if isExpress {
+		return 4 //nolint:mnd // express intercontinental upper bound
+	}
+	return 7 //nolint:mnd // economy intercontinental upper bound
+}
+
+// DetectTimeDefinite extracts a guaranteed morning/midday delivery time window
+// (such as "09:00", "10:00", "10:30", or "12:00") from a carrier service name.
+func DetectTimeDefinite(service string) string {
+	u := strings.ToUpper(service)
+	for _, slot := range []string{"09:00", "10:00", "10:30", "12:00"} {
+		if strings.Contains(u, slot) {
+			return slot
+		}
+	}
+	if strings.Contains(u, "9:00") {
+		return "09:00"
+	}
+	return ""
+}
+
+// TrackingLevelFull / Basic / None describe parcel tracking visibility for a service.
+const (
+	TrackingLevelFull  = "full"
+	TrackingLevelBasic = "basic"
+	TrackingLevelNone  = "none"
+)
+
+func trackingRank(lvl string) int {
+	switch strings.ToLower(strings.TrimSpace(lvl)) {
+	case TrackingLevelFull:
+		return 2 //nolint:mnd // highest tracking tier
+	case TrackingLevelBasic:
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isSpecialtyPrunedService(q RateQuote) (string, bool) {
+	uName := strings.ToUpper(strings.TrimSpace(q.ServiceName))
+	uCode := strings.ToUpper(strings.TrimSpace(q.ServiceCode))
+	if strings.Contains(uName, "MEDICAL") || (strings.EqualFold(q.Carrier, carrierNameDHL) && (uCode == "Q" || uCode == "C")) {
+		return "Specialty clinical/medical service", true
+	}
+	if strings.Contains(uName, "EXPRESS EASY") || (strings.EqualFold(q.Carrier, carrierNameDHL) && (uCode == "7" || uCode == "8")) {
+		return "Retail counter rate (superseded by contracted account rate)", true
+	}
+	if strings.Contains(uName, "BREAKBULK") || strings.Contains(uName, "JETLINE") || strings.Contains(uName, "SPRINTLINE") {
+		return "Specialized charter/breakbulk service", true
+	}
+	return "", false
+}
+
+func isLaneInappropriateHistorical(q RateQuote, originCountry, destCountry string) (string, bool) {
+	if q.Source != QuoteSourceHistorical {
+		return "", false
+	}
+	orig := strings.ToUpper(strings.TrimSpace(originCountry))
+	dest := strings.ToUpper(strings.TrimSpace(destCountry))
+	u := strings.ToUpper(strings.TrimSpace(q.ServiceName))
+
+	// Domestic-only tariff label on an international lane is non-sensical.
+	if orig != "" && dest != "" && orig != dest && strings.HasPrefix(u, "DOMESTIC") {
+		return "Domestic-only service on international destination", true
+	}
+	// Non-EU-only Worldwide label on an intra-EU lane (unless explicitly marked EU).
+	if orig != "" && dest != "" && IsEUCountry(orig) && IsEUCountry(dest) &&
+		strings.Contains(u, "WORLDWIDE") && !strings.Contains(u, "EU") {
+		return "Non-EU worldwide service on intra-EU lane", true
+	}
+	return "", false
+}
+
+func checkQuoteCriteria(q RateQuote, customsRequired bool, criteria RateFilterCriteria) (string, bool) {
+	if criteria.MaxDeliveryDays > 0 && q.TransitDays > 0 && q.TransitDays > criteria.MaxDeliveryDays {
+		return fmt.Sprintf("Exceeds max delivery duration (%dd > %dd)", q.TransitDays, criteria.MaxDeliveryDays), true
+	}
+	if customsRequired && !q.CustomsIncluded {
+		return "Does not include customs clearance", true
+	}
+	if criteria.RequireTracking && trackingRank(q.TrackingLevel) < trackingRank(TrackingLevelFull) {
+		return "Does not include full parcel tracking", true
+	}
+	return "", false
+}
+
+func isStrictlyDominatedLive(candidate, other RateQuote) bool {
+	if candidate.Source != QuoteSourceLiveAPI || other.Source != QuoteSourceLiveAPI {
+		return false
+	}
+	if !strings.EqualFold(candidate.Carrier, other.Carrier) {
+		return false
+	}
+	if candidate.EstimatedCost == nil || other.EstimatedCost == nil {
+		return false
+	}
+	if !strings.EqualFold(candidate.Currency, other.Currency) {
+		return false
+	}
+	// "other" must be strictly cheaper and at least as fast.
+	if *other.EstimatedCost >= *candidate.EstimatedCost {
+		return false
+	}
+	if candidate.TransitDays > 0 && (other.TransitDays <= 0 || other.TransitDays > candidate.TransitDays) {
+		return false
+	}
+	// A time-definite morning delivery (e.g. 10:30, 12:00) adds real value over end-of-day
+	// or a later cutoff, so it is NOT dominated unless "other" guarantees an equal or earlier slot.
+	if candidate.TimeDefinite != "" {
+		if other.TimeDefinite == "" || other.TimeDefinite > candidate.TimeDefinite {
+			return false
+		}
+	}
+	if candidate.CustomsIncluded && !other.CustomsIncluded {
+		return false
+	}
+	if trackingRank(candidate.TrackingLevel) > trackingRank(other.TrackingLevel) {
+		return false
+	}
+	return true
+}
+
+func collectLiveCarrierSet(quotes []RateQuote) map[string]struct{} {
+	liveCarriers := make(map[string]struct{})
+	for _, q := range quotes {
+		if q.Source == QuoteSourceLiveAPI && q.EstimatedCost != nil {
+			if _, isSpec := isSpecialtyPrunedService(q); !isSpec {
+				liveCarriers[strings.ToUpper(strings.TrimSpace(q.Carrier))] = struct{}{}
+			}
+		}
+	}
+	return liveCarriers
+}
+
+func pruneSingleQuoteReason(
+	q RateQuote,
+	liveCarriers map[string]struct{},
+	originCountry string,
+	destCountry string,
+	customsRequired bool,
+	criteria RateFilterCriteria,
+) string {
+	if reason, pruned := isSpecialtyPrunedService(q); pruned {
+		return reason
+	}
+	if q.Source == QuoteSourceHistorical {
+		if _, hasLive := liveCarriers[strings.ToUpper(strings.TrimSpace(q.Carrier))]; hasLive {
+			return "Superseded by live carrier rates"
+		}
+	}
+	if reason, pruned := isLaneInappropriateHistorical(q, originCountry, destCountry); pruned {
+		return reason
+	}
+	if reason, pruned := checkQuoteCriteria(q, customsRequired, criteria); pruned {
+		return reason
+	}
+	return ""
+}
+
+func findDominatedBy(candidates []RateQuote, idx int) string {
+	cand := candidates[idx]
+	for j, other := range candidates {
+		if j != idx && isStrictlyDominatedLive(cand, other) {
+			return other.ServiceName
+		}
+	}
+	return ""
+}
+
+// FilterAndPruneQuotes applies specialty-service exclusion, live-supersedes-historical
+// deduplication, lane sanity checks, operator criteria filters, and same-carrier Pareto
+// dominance pruning. Pruned options are returned in hidden with explicit PrunedReason
+// strings so operators can optionally inspect them.
+func FilterAndPruneQuotes(
+	quotes []RateQuote,
+	originCountry string,
+	destCountry string,
+	customsRequired bool,
+	criteria RateFilterCriteria,
+) ([]RateQuote, []RateQuote) {
+	if len(quotes) == 0 {
+		return []RateQuote{}, nil
+	}
+	liveCarriers := collectLiveCarrierSet(quotes)
+	candidates := make([]RateQuote, 0, len(quotes))
+	hidden := make([]RateQuote, 0)
+	for _, q := range quotes {
+		if reason := pruneSingleQuoteReason(q, liveCarriers, originCountry, destCountry, customsRequired, criteria); reason != "" {
+			q.PrunedReason = reason
+			hidden = append(hidden, q)
+			continue
+		}
+		candidates = append(candidates, q)
+	}
+
+	visible := make([]RateQuote, 0, len(candidates))
+	for i, cand := range candidates {
+		if domBy := findDominatedBy(candidates, i); domBy != "" {
+			cand.PrunedReason = fmt.Sprintf("More expensive than %s without faster delivery or extra service", domBy)
+			hidden = append(hidden, cand)
+			continue
+		}
+		visible = append(visible, cand)
+	}
+	return RankQuotes(visible), hidden
 }
 
 // EstimateCarrierFromService infers a display carrier brand from a static tariff service label.

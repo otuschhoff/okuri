@@ -98,4 +98,17 @@ func TestConsignmentRatesEndpoint_VolumetricCustomsAndBenchmarks(t *testing.T) {
 	if len(resp.Notes) < 2 {
 		t.Errorf("expected volumetric + non-EU customs notes, got %+v", resp.Notes)
 	}
+
+	// Query with max_days=1 must filter out the 4-day US historical benchmarks into hidden_quotes.
+	recFast := doAuthedGET(t, handler, viewerCookie, "/api/consignments/701/rates?max_days=1&customs=required&tracking=1")
+	if recFast.Code != http.StatusOK {
+		t.Fatalf("GET /api/consignments/701/rates?max_days=1 = %d", recFast.Code)
+	}
+	var respFast carrierbridge.ShipmentRatesResponse
+	if err := json.Unmarshal(recFast.Body.Bytes(), &respFast); err != nil {
+		t.Fatalf("unmarshal fast rates: %v", err)
+	}
+	if respFast.Criteria.MaxDeliveryDays != 1 || len(respFast.Quotes) != 0 || len(respFast.HiddenQuotes) != 2 {
+		t.Errorf("expected max_days=1 to prune 2 intercontinental quotes into hidden_quotes, got quotes=%d hidden=%d", len(respFast.Quotes), len(respFast.HiddenQuotes))
+	}
 }

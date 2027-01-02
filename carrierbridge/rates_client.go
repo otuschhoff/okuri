@@ -53,12 +53,14 @@ type RateAddress struct {
 // LiveRateRequest carries the normalized shipment parameters needed to request live
 // contracted carrier rates across configured REST providers (DHL Express, FedEx, UPS).
 type LiveRateRequest struct {
-	CompanyCode     string
-	Origin          RateAddress
-	Destination     RateAddress
-	Parcels         []ParcelDimensions
-	CustomsRequired bool
-	ShipDate        time.Time
+	CompanyCode       string
+	Origin            RateAddress
+	Destination       RateAddress
+	Parcels           []ParcelDimensions
+	CustomsRequired   bool
+	InsuranceValue    float64
+	InsuranceCurrency string
+	ShipDate          time.Time
 }
 
 type cachedLiveRates struct {
@@ -172,7 +174,7 @@ func nextBusinessDay(now time.Time) time.Time {
 
 func buildRateCacheKey(req LiveRateRequest) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%s|%s:%s:%s|%s:%s:%s|%t",
+	fmt.Fprintf(&b, "%s|%s:%s:%s|%s:%s:%s|%t|ins:%.2f:%s",
 		strings.TrimSpace(req.CompanyCode),
 		strings.ToUpper(strings.TrimSpace(req.Origin.CountryCode)),
 		strings.TrimSpace(req.Origin.PostalCode),
@@ -181,6 +183,8 @@ func buildRateCacheKey(req LiveRateRequest) string {
 		strings.TrimSpace(req.Destination.PostalCode),
 		strings.ToLower(strings.TrimSpace(req.Destination.CityName)),
 		req.CustomsRequired,
+		req.InsuranceValue,
+		strings.ToUpper(strings.TrimSpace(req.InsuranceCurrency)),
 	)
 	for _, p := range req.Parcels {
 		fmt.Fprintf(&b, "|%.2f:%.0fx%.0fx%.0f", p.GrossWeightKg, p.LengthMM, p.WidthMM, p.HeightMM)
@@ -402,16 +406,23 @@ func readPossiblyGzippedBody(resp *http.Response) ([]byte, error) {
 	return raw, nil
 }
 
+type dhlValueAddedService struct {
+	ServiceCode string  `json:"serviceCode"`
+	Value       float64 `json:"value,omitempty"`
+	Currency    string  `json:"currency,omitempty"`
+}
+
 type dhlRatePostReq struct {
 	CustomerDetails struct {
 		ShipperDetails  dhlRatePlace `json:"shipperDetails"`
 		ReceiverDetails dhlRatePlace `json:"receiverDetails"`
 	} `json:"customerDetails"`
-	Accounts                   []dhlRateAccount `json:"accounts"`
-	PlannedShippingDateAndTime string           `json:"plannedShippingDateAndTime"`
-	UnitOfMeasurement          string           `json:"unitOfMeasurement"`
-	IsCustomsDeclarable        bool             `json:"isCustomsDeclarable"`
-	Packages                   []dhlRatePackage `json:"packages"`
+	Accounts                   []dhlRateAccount       `json:"accounts"`
+	PlannedShippingDateAndTime string                 `json:"plannedShippingDateAndTime"`
+	UnitOfMeasurement          string                 `json:"unitOfMeasurement"`
+	IsCustomsDeclarable        bool                   `json:"isCustomsDeclarable"`
+	ValueAddedServices         []dhlValueAddedService `json:"valueAddedServices,omitempty"`
+	Packages                   []dhlRatePackage       `json:"packages"`
 }
 
 type dhlRatePlace struct {
@@ -440,16 +451,106 @@ type dhlTotalPrice struct {
 	Price         float64 `json:"price"`
 }
 
+type dhlPriceBreakdown struct {
+	CurrencyType string `json:"currencyType"`
+	Breakdown    []struct {
+		Name        string  `json:"name"`
+		ServiceCode string  `json:"serviceCode"`
+		Price       float64 `json:"price"`
+	} `json:"breakdown"`
+}
+
 type dhlRateResp struct {
 	Products []struct {
-		ProductName          string          `json:"productName"`
-		ProductCode          string          `json:"productCode"`
-		TotalPrice           []dhlTotalPrice `json:"totalPrice"`
-		DeliveryCapabilities struct {
+		ProductName            string              `json:"productName"`
+		ProductCode            string              `json:"productCode"`
+		TotalPrice             []dhlTotalPrice     `json:"totalPrice"`
+		DetailedPriceBreakdown []dhlPriceBreakdown `json:"detailedPriceBreakdown"`
+		DeliveryCapabilities   struct {
 			EstimatedDeliveryDateAndTime string `json:"estimatedDeliveryDateAndTime"`
 			TotalTransitDays             int    `json:"totalTransitDays"`
 		} `json:"deliveryCapabilities"`
 	} `json:"products"`
+}
+
+func buildDHLRatePayload(account string, req LiveRateRequest) dhlRatePostReq {
+	var payload dhlRatePostReq
+	payload.CustomerDetails.ShipperDetails = dhlRatePlace{
+		PostalCode:  strings.TrimSpace(req.Origin.PostalCode),
+		CityName:    strings.TrimSpace(req.Origin.CityName),
+		CountryCode: strings.ToUpper(strings.TrimSpace(req.Origin.CountryCode)),
+	}
+	payload.CustomerDetails.ReceiverDetails = dhlRatePlace{
+		PostalCode:  strings.TrimSpace(req.Destination.PostalCode),
+		CityName:    strings.TrimSpace(req.Destination.CityName),
+		CountryCode: strings.ToUpper(strings.TrimSpace(req.Destination.CountryCode)),
+	}
+	payload.Accounts = []dhlRateAccount{{TypeCode: "shipper", Number: account}}
+	payload.PlannedShippingDateAndTime = req.ShipDate.UTC().Format("2006-01-02T10:00:00") + "GMT+00:00"
+	payload.UnitOfMeasurement = "metric"
+	payload.IsCustomsDeclarable = req.CustomsRequired
+	if req.InsuranceValue > 0 {
+		insCurr := strings.ToUpper(strings.TrimSpace(req.InsuranceCurrency))
+		if insCurr == "" {
+			insCurr = "EUR"
+		}
+		payload.ValueAddedServices = []dhlValueAddedService{{
+			ServiceCode: "II",
+			Value:       req.InsuranceValue,
+			Currency:    insCurr,
+		}}
+	}
+	payload.Packages = make([]dhlRatePackage, 0, len(req.Parcels))
+	for _, p := range req.Parcels {
+		var dp dhlRatePackage
+		dp.Weight = math.Max(roundKg(p.GrossWeightKg), defaultMinWeightKg)
+		dp.Dimensions.Length = math.Max(math.Round(p.LengthMM/mmPerCM), defaultMinDimCM)
+		dp.Dimensions.Width = math.Max(math.Round(p.WidthMM/mmPerCM), defaultMinDimCM)
+		dp.Dimensions.Height = math.Max(math.Round(p.HeightMM/mmPerCM), defaultMinDimCM)
+		payload.Packages = append(payload.Packages, dp)
+	}
+	return payload
+}
+
+func parseDHLRateQuotes(raw []byte, req LiveRateRequest) []RateQuote {
+	var parsed dhlRateResp
+	if uErr := json.Unmarshal(raw, &parsed); uErr != nil {
+		return nil
+	}
+	isIntraEU := IsEUCountry(req.Origin.CountryCode) && IsEUCountry(req.Destination.CountryCode)
+	quotes := make([]RateQuote, 0, len(parsed.Products))
+	for _, prod := range parsed.Products {
+		priceVal, currency, ok := pickDHLBillingPrice(prod.TotalPrice)
+		if !ok {
+			continue
+		}
+		code := strings.TrimSpace(prod.ProductCode)
+		name := normalizeDHLProductName(prod.ProductName, code, isIntraEU)
+		days := prod.DeliveryCapabilities.TotalTransitDays
+		q := RateQuote{
+			Carrier:         carrierNameDHL,
+			ServiceCode:     code,
+			ServiceName:     name,
+			Source:          QuoteSourceLiveAPI,
+			EstimatedCost:   &priceVal,
+			Currency:        currency,
+			EstimatedDays:   formatTransitSummary(prod.DeliveryCapabilities.EstimatedDeliveryDateAndTime, days),
+			TransitDays:     days,
+			TimeDefinite:    DetectTimeDefinite(name),
+			CustomsIncluded: true,
+			TrackingLevel:   TrackingLevelFull,
+			Reason:          "Live contracted rate via DHL Express API",
+		}
+		if req.InsuranceValue > 0 {
+			iv := req.InsuranceValue
+			q.InsuredValue = &iv
+			if insFee, found := extractDHLInsuranceFee(prod.DetailedPriceBreakdown); found {
+				q.InsuranceCost = &insFee
+			}
+		}
+		quotes = append(quotes, q)
+	}
+	return quotes
 }
 
 func (c *RateClient) fetchDHLRates(ctx context.Context, cfg config.CarrierProviderConfig, req LiveRateRequest) ([]RateQuote, string) {
@@ -467,33 +568,7 @@ func (c *RateClient) fetchDHLRates(ctx context.Context, cfg config.CarrierProvid
 	if base == "" {
 		base = dhlDefaultBaseURL
 	}
-
-	var payload dhlRatePostReq
-	payload.CustomerDetails.ShipperDetails = dhlRatePlace{
-		PostalCode:  strings.TrimSpace(req.Origin.PostalCode),
-		CityName:    strings.TrimSpace(req.Origin.CityName),
-		CountryCode: strings.ToUpper(strings.TrimSpace(req.Origin.CountryCode)),
-	}
-	payload.CustomerDetails.ReceiverDetails = dhlRatePlace{
-		PostalCode:  strings.TrimSpace(req.Destination.PostalCode),
-		CityName:    strings.TrimSpace(req.Destination.CityName),
-		CountryCode: strings.ToUpper(strings.TrimSpace(req.Destination.CountryCode)),
-	}
-	payload.Accounts = []dhlRateAccount{{TypeCode: "shipper", Number: account}}
-	payload.PlannedShippingDateAndTime = req.ShipDate.UTC().Format("2006-01-02T10:00:00") + "GMT+00:00"
-	payload.UnitOfMeasurement = "metric"
-	payload.IsCustomsDeclarable = req.CustomsRequired
-	payload.Packages = make([]dhlRatePackage, 0, len(req.Parcels))
-	for _, p := range req.Parcels {
-		var dp dhlRatePackage
-		dp.Weight = math.Max(roundKg(p.GrossWeightKg), defaultMinWeightKg)
-		dp.Dimensions.Length = math.Max(math.Round(p.LengthMM/mmPerCM), defaultMinDimCM)
-		dp.Dimensions.Width = math.Max(math.Round(p.WidthMM/mmPerCM), defaultMinDimCM)
-		dp.Dimensions.Height = math.Max(math.Round(p.HeightMM/mmPerCM), defaultMinDimCM)
-		payload.Packages = append(payload.Packages, dp)
-	}
-
-	bodyBytes, err := json.Marshal(payload)
+	bodyBytes, err := json.Marshal(buildDHLRatePayload(account, req))
 	if err != nil {
 		return nil, ""
 	}
@@ -529,31 +604,34 @@ func (c *RateClient) fetchDHLRates(ctx context.Context, cfg config.CarrierProvid
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, fmt.Sprintf("DHL Express live rates unavailable for this address (HTTP %d).", resp.StatusCode)
 	}
+	return parseDHLRateQuotes(raw, req), ""
+}
 
-	var parsed dhlRateResp
-	if uErr := json.Unmarshal(raw, &parsed); uErr != nil {
-		return nil, ""
+func normalizeDHLProductName(rawName, productCode string, isIntraEU bool) string {
+	name := strings.TrimSpace(rawName)
+	code := strings.ToUpper(strings.TrimSpace(productCode))
+	// DHL labels intra-EU express (product code U) as "EXPRESS WORLDWIDE"; rename cleanly
+	// on intra-EU lanes so agents see its true EU Express role rather than "Worldwide".
+	if isIntraEU && (code == "U" || strings.EqualFold(name, "EXPRESS WORLDWIDE")) {
+		return "Express EU"
 	}
+	return name
+}
 
-	quotes := make([]RateQuote, 0, len(parsed.Products))
-	for _, prod := range parsed.Products {
-		priceVal, currency, ok := pickDHLBillingPrice(prod.TotalPrice)
-		if !ok {
+func extractDHLInsuranceFee(breakdowns []dhlPriceBreakdown) (float64, bool) {
+	for _, bd := range breakdowns {
+		if !strings.EqualFold(bd.CurrencyType, "BILLC") {
 			continue
 		}
-		eta := formatTransitSummary(prod.DeliveryCapabilities.EstimatedDeliveryDateAndTime, prod.DeliveryCapabilities.TotalTransitDays)
-		quotes = append(quotes, RateQuote{
-			Carrier:       carrierNameDHL,
-			ServiceCode:   strings.TrimSpace(prod.ProductCode),
-			ServiceName:   strings.TrimSpace(prod.ProductName),
-			Source:        QuoteSourceLiveAPI,
-			EstimatedCost: &priceVal,
-			Currency:      currency,
-			EstimatedDays: eta,
-			Reason:        "Live contracted rate via DHL Express API",
-		})
+		for _, item := range bd.Breakdown {
+			if strings.EqualFold(item.ServiceCode, "II") || strings.Contains(strings.ToUpper(item.Name), "INSURANCE") {
+				if item.Price > 0 {
+					return item.Price, true
+				}
+			}
+		}
 	}
-	return quotes, ""
+	return 0, false
 }
 
 func pickDHLBillingPrice(prices []dhlTotalPrice) (float64, string, bool) {
@@ -669,15 +747,19 @@ func parseFedExRateQuotes(raw []byte) []RateQuote {
 			continue
 		}
 		costCopy := cost
+		svcName := strings.TrimSpace(d.ServiceName)
 		quotes = append(quotes, RateQuote{
-			Carrier:       carrierNameFedEx,
-			ServiceCode:   strings.TrimSpace(d.ServiceType),
-			ServiceName:   strings.TrimSpace(d.ServiceName),
-			Source:        QuoteSourceLiveAPI,
-			EstimatedCost: &costCopy,
-			Currency:      strings.ToUpper(strings.TrimSpace(currency)),
-			EstimatedDays: formatTransitSummary(d.OperationalDetail.DeliveryDate, 0),
-			Reason:        "Live contracted rate via FedEx Rates API",
+			Carrier:         carrierNameFedEx,
+			ServiceCode:     strings.TrimSpace(d.ServiceType),
+			ServiceName:     svcName,
+			Source:          QuoteSourceLiveAPI,
+			EstimatedCost:   &costCopy,
+			Currency:        strings.ToUpper(strings.TrimSpace(currency)),
+			EstimatedDays:   formatTransitSummary(d.OperationalDetail.DeliveryDate, 0),
+			TimeDefinite:    DetectTimeDefinite(svcName),
+			CustomsIncluded: true,
+			TrackingLevel:   TrackingLevelFull,
+			Reason:          "Live contracted rate via FedEx Rates API",
 		})
 	}
 	return quotes

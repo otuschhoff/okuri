@@ -33,13 +33,14 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 	packing, _ := s.deps.Packing.ListPackingByOwner(r.Context(), c.GUID)
 	docs, _ := s.deps.MasterData.ListConsignmentDocuments(r.Context(), c.ID, c.MainDocumentID)
 	destZip, destCity := s.resolveConsignmentDestLocation(r, c)
-	incoterm, docGrossKg := extractCommercialRateHints(docs)
+	hints := extractCommercialRateHints(docs)
+	criteria := parseRateFilterCriteria(r, hints.currency)
 
 	parcels := parcelsFromPacking(packing)
 	notes := make([]string, 0, 6)
 	if len(parcels) == 0 {
-		if docGrossKg > 0 {
-			parcels = []carrierbridge.ParcelDimensions{{GrossWeightKg: docGrossKg}}
+		if hints.grossKg > 0 {
+			parcels = []carrierbridge.ParcelDimensions{{GrossWeightKg: hints.grossKg}}
 			notes = append(notes, "No physical handling units recorded yet — using commercial document gross weight (pack boxes to calculate volumetric weight).")
 		} else {
 			notes = append(notes, "No physical handling units or weight recorded yet — pack parcels on the scale for accurate carrier rating.")
@@ -52,27 +53,81 @@ func (s *Server) handleGetConsignmentRates(w http.ResponseWriter, r *http.Reques
 	}
 
 	destCountry := strings.ToUpper(strings.TrimSpace(c.DestinationCountry))
-	customsRequired := destCountry != "" && !carrierbridge.IsEUCountry(destCountry)
+	origin := s.deps.MasterData.ResolveCompanyOrigin(r.Context(), c.Company)
+	customsRequired := resolveCustomsRequired(destCountry, criteria.CustomsMode)
 	if customsRequired {
-		notes = append(notes, fmt.Sprintf("Non-EU export (%s) — Commercial Invoice, HS codes, and customs value required.", destCountry))
+		notes = append(notes, fmt.Sprintf("Customs export handling active (%s) — Commercial Invoice, HS codes, and customs value required.", destCountry))
 	}
-	if strings.EqualFold(incoterm, "FCA") {
+	if strings.EqualFold(hints.incoterm, "FCA") {
 		notes = append(notes, "Incoterm FCA — verify whether the recipient specifies a preferred carrier or collect account number.")
 	}
 
-	quotes, liveNotes := s.collectRateQuotes(r, c, destCountry, destZip, destCity, customsRequired, parcels, weight.BillableWeightKg)
+	rawQuotes, liveNotes := s.collectRateQuotes(r, c, origin, destCountry, destZip, destCity, customsRequired, criteria, parcels, weight.BillableWeightKg)
 	notes = append(notes, liveNotes...)
+	visibleQuotes, hiddenQuotes := carrierbridge.FilterAndPruneQuotes(rawQuotes, origin.CountryCode, destCountry, customsRequired, criteria)
+
 	writeJSON(w, http.StatusOK, carrierbridge.ShipmentRatesResponse{
-		ConsignmentID:      c.ID,
-		ConsignmentNumber:  c.ConsignmentNumber,
-		DestinationCountry: destCountry,
-		DestinationZip:     destZip,
-		Incoterm:           incoterm,
-		CustomsRequired:    customsRequired,
-		Weight:             weight,
-		Quotes:             carrierbridge.RankQuotes(quotes),
-		Notes:              notes,
+		ConsignmentID:       c.ID,
+		ConsignmentNumber:   c.ConsignmentNumber,
+		DestinationCountry:  destCountry,
+		DestinationZip:      destZip,
+		Incoterm:            hints.incoterm,
+		CustomsRequired:     customsRequired,
+		DefaultInvoiceValue: hints.invoiceValue,
+		DefaultCurrency:     hints.currency,
+		Criteria:            criteria,
+		Weight:              weight,
+		Quotes:              visibleQuotes,
+		HiddenQuotes:        hiddenQuotes,
+		Notes:               notes,
 	})
+}
+
+func parseRateFilterCriteria(r *http.Request, defaultCurrency string) carrierbridge.RateFilterCriteria {
+	q := r.URL.Query()
+	maxDays, _ := strconv.Atoi(strings.TrimSpace(q.Get("max_days")))
+	if maxDays < 0 {
+		maxDays = 0
+	}
+	insVal, _ := strconv.ParseFloat(strings.TrimSpace(q.Get("insurance_value")), 64)
+	if insVal < 0 {
+		insVal = 0
+	}
+	insCurr := strings.ToUpper(strings.TrimSpace(q.Get("insurance_currency")))
+	if insCurr == "" {
+		insCurr = defaultCurrency
+	}
+	if insCurr == "" {
+		insCurr = "EUR"
+	}
+	customsMode := strings.ToLower(strings.TrimSpace(q.Get("customs")))
+	switch customsMode {
+	case "required", modeNone, modeAuto:
+	default:
+		customsMode = modeAuto
+	}
+	requireTracking := true
+	if rawTrk := strings.TrimSpace(q.Get("tracking")); rawTrk == "0" || strings.EqualFold(rawTrk, "false") {
+		requireTracking = false
+	}
+	return carrierbridge.RateFilterCriteria{
+		MaxDeliveryDays:   maxDays,
+		InsuranceValue:    insVal,
+		InsuranceCurrency: insCurr,
+		CustomsMode:       customsMode,
+		RequireTracking:   requireTracking,
+	}
+}
+
+func resolveCustomsRequired(destCountry, customsMode string) bool {
+	switch customsMode {
+	case "required":
+		return true
+	case modeNone:
+		return false
+	default:
+		return destCountry != "" && !carrierbridge.IsEUCountry(destCountry)
+	}
 }
 
 func (s *Server) resolveConsignmentDestLocation(r *http.Request, c domain.Consignment) (string, string) {
@@ -87,20 +142,38 @@ func (s *Server) resolveConsignmentDestLocation(r *http.Request, c domain.Consig
 	return "", ""
 }
 
-func extractCommercialRateHints(docs []store.ConsignmentDocument) (string, float64) {
-	incoterm := ""
-	grossKg := 0.0
+type commercialRateHints struct {
+	incoterm     string
+	grossKg      float64
+	invoiceValue float64
+	currency     string
+}
+
+func parsePositiveFloat(raw string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || v <= 0 {
+		return 0
+	}
+	return v
+}
+
+func extractCommercialRateHints(docs []store.ConsignmentDocument) commercialRateHints {
+	var out commercialRateHints
 	for _, doc := range docs {
-		if incoterm == "" && strings.TrimSpace(doc.Incoterm) != "" {
-			incoterm = strings.ToUpper(strings.TrimSpace(doc.Incoterm))
+		if out.incoterm == "" {
+			out.incoterm = strings.ToUpper(strings.TrimSpace(doc.Incoterm))
 		}
-		if grossKg == 0 && strings.TrimSpace(doc.GrossWeight) != "" {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(doc.GrossWeight), 64); err == nil && v > 0 {
-				grossKg = v
-			}
+		if out.grossKg == 0 {
+			out.grossKg = parsePositiveFloat(doc.GrossWeight)
+		}
+		if out.invoiceValue == 0 {
+			out.invoiceValue = parsePositiveFloat(doc.TotalSum)
+		}
+		if out.currency == "" {
+			out.currency = strings.ToUpper(strings.TrimSpace(doc.Currency))
 		}
 	}
-	return incoterm, grossKg
+	return out
 }
 
 func parcelsFromPacking(nodes []domain.Packing) []carrierbridge.ParcelDimensions {
@@ -126,10 +199,12 @@ func parcelsFromPacking(nodes []domain.Packing) []carrierbridge.ParcelDimensions
 func (s *Server) collectRateQuotes(
 	r *http.Request,
 	c domain.Consignment,
+	origin store.CompanyOrigin,
 	destCountry string,
 	destZip string,
 	destCity string,
 	customsRequired bool,
+	criteria carrierbridge.RateFilterCriteria,
 	parcels []carrierbridge.ParcelDimensions,
 	_ float64,
 ) ([]carrierbridge.RateQuote, []string) {
@@ -137,27 +212,26 @@ func (s *Server) collectRateQuotes(
 	var liveNotes []string
 
 	// Tier 1: Live contracted carrier REST API rates (DHL Express, FedEx, UPS).
-	if s.deps.RateClient != nil && destCountry != "" && len(parcels) > 0 {
-		origin := s.deps.MasterData.ResolveCompanyOrigin(r.Context(), c.Company)
-		if origin.CountryCode != "" {
-			liveQuotes, notes := s.deps.RateClient.FetchLiveRates(r.Context(), carrierbridge.LiveRateRequest{
-				CompanyCode: strings.TrimSpace(c.Company),
-				Origin: carrierbridge.RateAddress{
-					CountryCode: origin.CountryCode,
-					PostalCode:  origin.PostalCode,
-					CityName:    origin.City,
-				},
-				Destination: carrierbridge.RateAddress{
-					CountryCode: destCountry,
-					PostalCode:  destZip,
-					CityName:    destCity,
-				},
-				Parcels:         parcels,
-				CustomsRequired: customsRequired,
-			})
-			quotes = append(quotes, liveQuotes...)
-			liveNotes = append(liveNotes, notes...)
-		}
+	if s.deps.RateClient != nil && destCountry != "" && len(parcels) > 0 && origin.CountryCode != "" {
+		liveQuotes, notes := s.deps.RateClient.FetchLiveRates(r.Context(), carrierbridge.LiveRateRequest{
+			CompanyCode: strings.TrimSpace(c.Company),
+			Origin: carrierbridge.RateAddress{
+				CountryCode: origin.CountryCode,
+				PostalCode:  origin.PostalCode,
+				CityName:    origin.City,
+			},
+			Destination: carrierbridge.RateAddress{
+				CountryCode: destCountry,
+				PostalCode:  destZip,
+				CityName:    destCity,
+			},
+			Parcels:           parcels,
+			CustomsRequired:   customsRequired,
+			InsuranceValue:    criteria.InsuranceValue,
+			InsuranceCurrency: criteria.InsuranceCurrency,
+		})
+		quotes = append(quotes, liveQuotes...)
+		liveNotes = append(liveNotes, notes...)
 	}
 
 	quotes = append(quotes, s.collectStaticZoneQuotes(r, c, destCountry, destZip)...)
@@ -197,13 +271,17 @@ func (s *Server) collectStaticZoneQuotes(
 			label = "Static Route " + code
 		}
 		out = append(out, carrierbridge.RateQuote{
-			Carrier:       carrier,
-			ForwarderCode: code,
-			ServiceCode:   svc,
-			ServiceName:   label,
-			Source:        carrierbridge.QuoteSourceStaticZone,
-			EstimatedDays: carrierbridge.EstimateTransitWindow(carrier, label, destCountry),
-			Reason:        fmt.Sprintf("Matched static routing rule (%s %s)", destCountry, destZip),
+			Carrier:         carrier,
+			ForwarderCode:   code,
+			ServiceCode:     svc,
+			ServiceName:     label,
+			Source:          carrierbridge.QuoteSourceStaticZone,
+			EstimatedDays:   carrierbridge.EstimateTransitWindow(carrier, label, destCountry),
+			TransitDays:     carrierbridge.EstimateTransitDays(label, destCountry),
+			TimeDefinite:    carrierbridge.DetectTimeDefinite(label),
+			CustomsIncluded: true,
+			TrackingLevel:   carrierbridge.TrackingLevelFull,
+			Reason:          fmt.Sprintf("Matched static routing rule (%s %s)", destCountry, destZip),
 		})
 	}
 	return out
@@ -241,6 +319,10 @@ func (s *Server) collectHistoricalQuotes(r *http.Request, destCountry string) []
 			ServiceName:     serviceLabel,
 			Source:          carrierbridge.QuoteSourceHistorical,
 			EstimatedDays:   carrierbridge.EstimateTransitWindow(carrier, serviceLabel, destCountry),
+			TransitDays:     carrierbridge.EstimateTransitDays(serviceLabel, destCountry),
+			TimeDefinite:    carrierbridge.DetectTimeDefinite(serviceLabel),
+			CustomsIncluded: true,
+			TrackingLevel:   carrierbridge.TrackingLevelFull,
 			HistoricalCount: b.ShipmentCount,
 			Reason:          reason,
 		})
