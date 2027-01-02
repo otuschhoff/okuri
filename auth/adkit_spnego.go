@@ -24,10 +24,36 @@ const (
 	adAccountDisableBit    = 0x0002
 )
 
+// KeytabRotationOptions configures automatic RFC 3244 (kpasswd) principal
+// password & keytab rotation backed by adkit v0.10.1+.
+type KeytabRotationOptions struct {
+	Enabled             bool
+	Principal           string
+	Interval            time.Duration
+	Background          bool
+	Strict              bool
+	PasswordLength      int
+	RetainPreviousKVNOs int
+	DropPreviousKVNOs   bool
+	AdditionalSPNs      []string
+}
+
+// KeytabRotator exposes adkit's managed background & on-demand keytab rotation
+// lifecycle and redacted status diagnostics without leaking secrets.
+type KeytabRotator interface {
+	StartPasswordRotation() error
+	RotatePassword(ctx context.Context) (adkrb.RotationResult, error)
+	RotatePasswordIfDue(ctx context.Context) (adkrb.RotationResult, error)
+	RotationStatus() adkrb.RotationStatus
+	Close(ctx context.Context) error
+}
+
 // ADGroupAuthorizerOptions configures [NewADGroupAuthorizer].
 type ADGroupAuthorizerOptions struct {
 	Domain         string
 	KeytabFile     string
+	Principal      string
+	Rotation       KeytabRotationOptions
 	AdminGroups    []string
 	OperatorGroups []string
 	ViewerGroups   []string
@@ -79,11 +105,7 @@ func NewADGroupAuthorizer(opts ADGroupAuthorizerOptions) (*ADGroupAuthorizer, er
 		ReadProfile: adclient.BulkReadProfile(),
 	}
 	keytab := strings.TrimSpace(opts.KeytabFile)
-	credCfg := adcli.CredentialConfig{
-		Keytab:               keytab,
-		AllowFallback:        keytab == "",
-		InferKeytabPrincipal: true,
-	}
+	credCfg := buildAdcliCredentialConfig(keytab, opts.Principal, opts.Rotation)
 	cli, err := clientCfg.Open(credCfg)
 	if err != nil {
 		return nil, fmt.Errorf("open AD client for SPNEGO RBAC: %w", err)
@@ -95,6 +117,77 @@ func NewADGroupAuthorizer(opts ADGroupAuthorizerOptions) (*ADGroupAuthorizer, er
 		cache:    make(map[string]cachedADAuth),
 		inFlight: make(map[string]*adAuthFlight),
 	}, nil
+}
+
+func buildAdcliCredentialConfig(keytabPath, principal string, rot KeytabRotationOptions) adcli.CredentialConfig {
+	kt := strings.TrimSpace(keytabPath)
+	princ := strings.TrimSpace(principal)
+	if princ == "" {
+		princ = strings.TrimSpace(rot.Principal)
+	}
+	credCfg := adcli.CredentialConfig{
+		Keytab:               kt,
+		Principal:            princ,
+		AllowFallback:        kt == "",
+		InferKeytabPrincipal: princ == "",
+	}
+	if rot.Enabled {
+		credCfg.AutoRotatePassword = true
+		credCfg.PasswordRotationInterval = rot.Interval
+		credCfg.PasswordRotationBackground = rot.Background
+		credCfg.PasswordRotationStrict = rot.Strict
+		credCfg.PasswordRotationLength = rot.PasswordLength
+		credCfg.PasswordRotationRetainKVNOs = rot.RetainPreviousKVNOs
+		credCfg.PasswordRotationDropPreviousKVNOs = rot.DropPreviousKVNOs
+		credCfg.PasswordRotationSPNs = rot.AdditionalSPNs
+	}
+	return credCfg
+}
+
+// StartPasswordRotation starts adkit's managed background keytab rotation loop
+// on the underlying AD client (drained cleanly by [ADGroupAuthorizer.Close]).
+func (a *ADGroupAuthorizer) StartPasswordRotation() error {
+	if a == nil || a.client == nil {
+		return adkrb.ErrPasswordRotationUnsupported
+	}
+	if err := a.client.StartPasswordRotation(); err != nil {
+		return fmt.Errorf("start AD keytab password rotation: %w", err)
+	}
+	return nil
+}
+
+// RotatePassword forces an immediate RFC 3244 kpasswd rotation of the service
+// principal and any configured additional SPNs in the shared keytab.
+func (a *ADGroupAuthorizer) RotatePassword(ctx context.Context) (adkrb.RotationResult, error) {
+	if a == nil || a.client == nil {
+		return adkrb.RotationResult{}, adkrb.ErrPasswordRotationUnsupported
+	}
+	res, err := a.client.RotatePassword(ctx)
+	if err != nil {
+		return adkrb.RotationResult{}, fmt.Errorf("rotate keytab password: %w", err)
+	}
+	return res, nil
+}
+
+// RotatePasswordIfDue checks the keytab age against its rotation interval and
+// rotates only when due.
+func (a *ADGroupAuthorizer) RotatePasswordIfDue(ctx context.Context) (adkrb.RotationResult, error) {
+	if a == nil || a.client == nil {
+		return adkrb.RotationResult{}, adkrb.ErrPasswordRotationUnsupported
+	}
+	res, err := a.client.RotatePasswordIfDue(ctx)
+	if err != nil {
+		return adkrb.RotationResult{}, fmt.Errorf("check/rotate keytab password: %w", err)
+	}
+	return res, nil
+}
+
+// RotationStatus returns detached, non-secret keytab rotation diagnostics.
+func (a *ADGroupAuthorizer) RotationStatus() adkrb.RotationStatus {
+	if a == nil || a.client == nil {
+		return adkrb.RotationStatus{}
+	}
+	return a.client.RotationStatus()
 }
 
 // Authorize resolves principal's enabled AD user object and checks transitive
@@ -266,16 +359,31 @@ type KeytabNegotiateVerifier struct {
 	acceptor *adkrb.Acceptor
 }
 
-// NewKeytabNegotiateVerifier loads and validates keytabPath via adkit.
+// NewKeytabNegotiateVerifier loads and validates keytabPath via adkit with
+// automatic keytab hot-reloading enabled so rotated keytabs take effect without
+// restarting okuri.
 func NewKeytabNegotiateVerifier(keytabPath, servicePrincipal string) (*KeytabNegotiateVerifier, error) {
 	acc, err := adkrb.NewAcceptor(adkrb.AcceptorOptions{
 		Keytab:           keytabPath,
 		ServicePrincipal: servicePrincipal,
+		AutoReload:       true,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("init SPNEGO keytab acceptor: %w", err)
 	}
 	return &KeytabNegotiateVerifier{acceptor: acc}, nil
+}
+
+// Reload immediately refreshes the in-memory SPNEGO service keytab from disk
+// (preserving the previous valid keytab if reload fails).
+func (v *KeytabNegotiateVerifier) Reload() error {
+	if v == nil || v.acceptor == nil {
+		return nil
+	}
+	if err := v.acceptor.Reload(); err != nil {
+		return fmt.Errorf("reload SPNEGO service keytab: %w", err)
+	}
+	return nil
 }
 
 // VerifyNegotiate validates a Kerberos AP-REQ mechToken via adkit's acceptor

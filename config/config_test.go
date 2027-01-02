@@ -341,3 +341,76 @@ auth:
 		t.Fatalf("bad pin err = %v, want ErrInvalidConfig", err)
 	}
 }
+
+func TestConfigKeytabRotationInheritanceAndValidation(t *testing.T) {
+	t.Parallel()
+
+	yamlCfg := `
+storage:
+  mode: mssql
+  mssql:
+    host: db.example.test
+    database: dispatch
+    encrypt: true
+    keytab_path: /var/lib/okuri/keytab/okuri.keytab
+    principal: svc_okuri
+    realm: EXAMPLE.INTERNAL
+auth:
+  spnego:
+    enabled: true
+    domain: example.internal
+    keytab_path: /var/lib/okuri/keytab/okuri.keytab
+    service_principal: HTTP/okuri.example.test
+  keytab_rotation:
+    enabled: true
+    interval: 720h
+    retain_previous_kvnos: 1
+    additional_spns:
+      - "http/okuri.example.test"
+      - "HTTP/alt.example.test"
+`
+	cfg, err := config.ParseYAML([]byte(yamlCfg))
+	if err != nil {
+		t.Fatalf("ParseYAML valid keytab_rotation: %v", err)
+	}
+	eff := cfg.EffectiveKeytabRotation()
+	if !eff.Enabled || eff.KeytabPath != "/var/lib/okuri/keytab/okuri.keytab" || eff.Domain != "example.internal" || eff.Principal != "svc_okuri" {
+		t.Fatalf("unexpected inherited EffectiveKeytabRotation: %+v", eff)
+	}
+	// Duplicate HTTP/okuri.example.test (case-insensitive) must be deduplicated cleanly.
+	if len(eff.AdditionalSPNs) != 2 || eff.AdditionalSPNs[0] != "http/okuri.example.test" || eff.AdditionalSPNs[1] != "HTTP/alt.example.test" {
+		t.Errorf("unexpected AdditionalSPNs: %+v", eff.AdditionalSPNs)
+	}
+
+	// Mutually exclusive retain_previous_kvnos + drop_previous_kvnos rejected.
+	badMutEx := yamlCfg + "    drop_previous_kvnos: true\n"
+	if _, err := config.ParseYAML([]byte(badMutEx)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for mutually exclusive kvno retention flags, got %v", err)
+	}
+
+	// Too-short password_length rejected.
+	badLen := yamlCfg + "    password_length: 8\n"
+	if _, err := config.ParseYAML([]byte(badLen)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig for password_length=8, got %v", err)
+	}
+
+	// Enabled without domain/keytab rejected.
+	missingDomain := `
+storage:
+  mode: sqlite
+  sqlite:
+    path: /tmp/okuri.db
+auth:
+  oidc:
+    enabled: true
+    tenant_id: t1
+    client_id: c1
+    redirect_url: https://okuri.example.test/auth/callback
+  keytab_rotation:
+    enabled: true
+    keytab_path: /var/lib/okuri/keytab/okuri.keytab
+`
+	if _, err := config.ParseYAML([]byte(missingDomain)); !errors.Is(err, config.ErrInvalidConfig) {
+		t.Fatalf("expected ErrInvalidConfig when domain missing, got %v", err)
+	}
+}

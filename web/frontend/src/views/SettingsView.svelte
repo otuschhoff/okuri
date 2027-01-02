@@ -28,6 +28,21 @@
   } from '../lib/dateformat.svelte';
   import StatusBadge from '../lib/components/StatusBadge.svelte';
 
+  interface KeytabRotationStatus {
+    enabled: boolean;
+    configured?: boolean;
+    background?: boolean;
+    principal?: string;
+    realm?: string;
+    current_kvno?: number;
+    interval?: string;
+    key_timestamp?: string;
+    last_rotated_at?: string;
+    next_rotation_at?: string;
+    last_error?: string;
+    additional_spns?: string[];
+  }
+
   interface SettingsResponse {
     read_only: boolean;
     storage_mode: string;
@@ -38,6 +53,7 @@
       native_ready?: boolean;
       legacy_ready?: boolean;
     };
+    keytab_rotation?: KeytabRotationStatus;
     allowed_hosts?: string[];
     allowed_cidrs?: string[];
     dev_mode?: boolean;
@@ -61,6 +77,7 @@
   let carrierModeLabel = $state('Disabled');
   let nativeReady = $state(false);
   let legacyReady = $state(false);
+  let keytabRotation = $state<KeytabRotationStatus | null>(null);
   let allowedHosts = $state<string[]>([]);
   let allowedCIDRs = $state<string[]>([]);
   let devMode = $state(false);
@@ -70,6 +87,7 @@
   let saving = $state(false);
   let savingCarrierMode = $state(false);
   let savingDateFormat = $state(false);
+  let rotatingKeytab = $state(false);
   let statusMsg = $state('');
   let error = $state('');
 
@@ -90,6 +108,7 @@
           : 'Disabled');
     nativeReady = Boolean(resp.carrier_providers?.native_ready);
     legacyReady = Boolean(resp.carrier_providers?.legacy_ready);
+    keytabRotation = resp.keytab_rotation ?? null;
     allowedHosts = resp.allowed_hosts ?? [];
     allowedCIDRs = resp.allowed_cidrs ?? [];
     devMode = Boolean(resp.dev_mode);
@@ -166,6 +185,32 @@
       error = e instanceof Error ? e.message : 'Failed to update global date format';
     } finally {
       savingDateFormat = false;
+    }
+  }
+
+  async function rotateKeytabNow(): Promise<void> {
+    if (!isAdmin || rotatingKeytab || !keytabRotation?.enabled) return;
+    rotatingKeytab = true;
+    error = '';
+    statusMsg = '';
+    try {
+      const resp = await apiRequest<{
+        principal: string;
+        realm?: string;
+        previous_kvno: number;
+        new_kvno: number;
+        kpasswd_server?: string;
+        reload_warning?: string;
+        keytab_rotation?: KeytabRotationStatus;
+      }>('/api/settings/keytab-rotate', { method: 'POST' });
+      if (resp.keytab_rotation) {
+        keytabRotation = resp.keytab_rotation;
+      }
+      statusMsg = `Rotated Kerberos keytab for ${resp.principal}${resp.realm ? `@${resp.realm}` : ''} (KVNO ${resp.previous_kvno} → ${resp.new_kvno}).${resp.reload_warning ? ` Warning: ${resp.reload_warning}` : ''}`;
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Kerberos keytab rotation failed';
+    } finally {
+      rotatingKeytab = false;
     }
   }
 
@@ -451,6 +496,66 @@
       </button>
     </div>
   </section>
+
+  {#if keytabRotation}
+    <section class="okuri-surface rounded-xl p-5 text-xs">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div class="space-y-1">
+          <div class="flex items-center gap-2">
+            <h2 class="text-sm font-bold">Kerberos Keytab &amp; Principal Rotation</h2>
+            <StatusBadge
+              label={keytabRotation.enabled ? 'Auto-Rotation Active' : 'Disabled'}
+              tone={keytabRotation.enabled ? 'ok' : 'neutral'}
+            />
+          </div>
+          <p class="text-xs" style="color: var(--text-muted);">
+            Rotates the service principal password over RFC 3244 (kpasswd) via adkit, updates all configured SPNs atomically, retains the prior KVNO, and hot-reloads the SPNEGO acceptor without restart.
+          </p>
+          {#if keytabRotation.enabled}
+            <div class="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11px]" style="color: var(--text-muted);">
+              {#if keytabRotation.principal}
+                <span>Principal: <strong style="color: var(--text-main);">{keytabRotation.principal}{keytabRotation.realm ? `@${keytabRotation.realm}` : ''}</strong></span>
+              {/if}
+              {#if keytabRotation.current_kvno}
+                <span>KVNO: <strong style="color: var(--text-main);">{keytabRotation.current_kvno}</strong></span>
+              {/if}
+              {#if keytabRotation.interval}
+                <span>Interval: <strong style="color: var(--text-main);">{keytabRotation.interval}</strong></span>
+              {/if}
+              {#if keytabRotation.last_rotated_at}
+                <span>Last rotated: <strong style="color: var(--text-main);">{formatDateTime(keytabRotation.last_rotated_at)}</strong></span>
+              {/if}
+              {#if keytabRotation.next_rotation_at}
+                <span>Next due: <strong style="color: var(--text-main);">{formatDateTime(keytabRotation.next_rotation_at)}</strong></span>
+              {/if}
+            </div>
+            {#if keytabRotation.last_error}
+              <p class="mt-1 text-[11px]" style="color: var(--status-err-fg);">
+                Last rotation error: {keytabRotation.last_error}
+              </p>
+            {/if}
+          {/if}
+          {#if !isAdmin}
+            <p class="text-xs font-medium" style="color: var(--status-warn-fg);">
+              {t('settings.adminOnly')}
+            </p>
+          {/if}
+        </div>
+
+        {#if keytabRotation.enabled}
+          <button
+            type="button"
+            disabled={!isAdmin || rotatingKeytab}
+            onclick={() => void rotateKeytabNow()}
+            class="rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+            style="border-color: var(--border-color); background: var(--bg-card); color: var(--text-main);"
+          >
+            {rotatingKeytab ? 'Rotating…' : 'Rotate Keytab Now'}
+          </button>
+        {/if}
+      </div>
+    </section>
+  {/if}
 
   <section class="okuri-surface rounded-xl p-5 text-xs">
     <h2 class="mb-3 text-sm font-bold">{t('settings.runtimeTitle')}</h2>

@@ -98,11 +98,19 @@ auth:
   spnego:
     enabled: true
     domain: "example.internal"
-    keytab_path: "/etc/okuri/okuri.keytab"
+    keytab_path: "/var/lib/okuri/keytab/okuri.keytab"
     service_principal: "HTTP/okuri.example.internal"
     admin_groups: ["CN=IT-Admins,DC=example,DC=internal"]
     operator_groups: ["CN=Logistics-RW,DC=example,DC=internal"]
     viewer_groups: ["CN=Logistics-RO,DC=example,DC=internal"]
+  keytab_rotation:
+    enabled: true
+    interval: "720h"           # 30 days (RFC 3244 kpasswd via adkit)
+    retain_previous_kvnos: 1   # keep prior KVNO during ticket propagation
+    # Automatically inherits keytab_path, domain, principal (from storage.mssql.principal),
+    # and auth.spnego.service_principal when sharing the same keytab.
+    # Ensure the keytab directory (e.g. /var/lib/okuri/keytab, 0700 okuri:okuri) is writable
+    # by the service user for atomic rename and <keytab>.lock cross-process locking.
 
 logging:
   level: "info"

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	adkrb "github.com/otuschhoff/adkit/kerberos"
+
 	"github.com/otuschhoff/okuri/auth"
 	"github.com/otuschhoff/okuri/config"
 	"github.com/otuschhoff/okuri/db"
@@ -176,5 +178,132 @@ func TestSettingsDateFormat_RBACAndPresets(t *testing.T) {
 
 	if rec := putDateFormat(handler, adminCookie, adminCSRF, "invalid"); rec.Code != http.StatusBadRequest {
 		t.Errorf("invalid date_format status = %d, want 400", rec.Code)
+	}
+}
+
+type stubKeytabRotator struct {
+	status adkrb.RotationStatus
+	result adkrb.RotationResult
+	err    error
+	calls  int
+}
+
+func (s *stubKeytabRotator) StartPasswordRotation() error { return nil }
+
+func (s *stubKeytabRotator) RotatePassword(_ context.Context) (adkrb.RotationResult, error) {
+	s.calls++
+	if s.err != nil {
+		return adkrb.RotationResult{}, s.err
+	}
+	s.status.CurrentKVNO = s.result.NewKVNO
+	s.status.LastRotatedAt = s.result.RotatedAt
+	return s.result, nil
+}
+
+func (s *stubKeytabRotator) RotatePasswordIfDue(ctx context.Context) (adkrb.RotationResult, error) {
+	return s.RotatePassword(ctx)
+}
+
+func (s *stubKeytabRotator) RotationStatus() adkrb.RotationStatus { return s.status }
+
+func (s *stubKeytabRotator) Close(_ context.Context) error { return nil }
+
+func postKeytabRotate(handler http.Handler, cookie *http.Cookie, csrf string) *httptest.ResponseRecorder {
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/settings/keytab-rotate", http.NoBody)
+	if cookie != nil {
+		req.AddCookie(cookie)
+	}
+	if csrf != "" {
+		req.Header.Set("X-CSRF-Token", csrf)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestSettingsKeytabRotate_RBACReadOnlyExemptionAndReload(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	h, err := db.OpenSQLite(ctx, config.SQLiteConfig{Path: filepath.Join(t.TempDir(), "kt-settings.db")})
+	if err != nil {
+		t.Fatalf("OpenSQLite: %v", err)
+	}
+	t.Cleanup(func() { _ = h.Close() })
+	if initErr := store.InitSQLiteSchema(ctx, h); initErr != nil {
+		t.Fatalf("InitSQLiteSchema: %v", initErr)
+	}
+	sessions := auth.NewSessionStore(auth.SessionStoreOptions{
+		IdleTimeout: 30 * time.Minute,
+		MaxLifetime: time.Hour,
+		MaxSessions: 10,
+	})
+	rotator := &stubKeytabRotator{
+		status: adkrb.RotationStatus{
+			Enabled:      true,
+			Background:   true,
+			Interval:     30 * 24 * time.Hour,
+			Principal:    "svc_okuri",
+			Realm:        "EXAMPLE.INTERNAL",
+			CurrentKVNO:  7,
+			KeyTimestamp: time.Date(2026, time.December, 31, 0, 0, 0, 0, time.UTC),
+		},
+		result: adkrb.RotationResult{ //nolint:gosec // test KDC host:port in KPasswdServer is not a credential.
+			Principal:     "svc_okuri",
+			Realm:         "EXAMPLE.INTERNAL",
+			PreviousKVNO:  7,
+			NewKVNO:       8,
+			RotatedAt:     time.Date(2027, time.January, 2, 12, 0, 0, 0, time.UTC),
+			KPasswdServer: "dc01.example.internal:464",
+			Rotated:       true,
+		},
+	}
+	reloaded := false
+	srv := NewServer(Dependencies{
+		Config: config.Config{
+			Server: config.ServerConfig{ReadOnly: true},
+			Auth: config.AuthConfig{
+				KeytabRotation: config.KeytabRotationConfig{
+					Enabled:   true,
+					Principal: "svc_okuri",
+				},
+			},
+		},
+		DB:            h,
+		Sessions:      sessions,
+		KeytabRotator: rotator,
+		ReloadKeytab: func() error {
+			reloaded = true
+			return nil
+		},
+	})
+	handler := srv.Handler()
+
+	// Unauthenticated rejected with 401; viewer & operator rejected with 403.
+	if rec := postKeytabRotate(handler, nil, ""); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated keytab-rotate = %d, want 401", rec.Code)
+	}
+	for _, role := range []auth.Role{auth.RoleViewer, auth.RoleOperator} {
+		c, csrf := makeSessionAuth(t, sessions, role)
+		if rec := postKeytabRotate(handler, c, csrf); rec.Code != http.StatusForbidden {
+			t.Errorf("%s keytab-rotate = %d, want 403", role, rec.Code)
+		}
+	}
+
+	// Admin succeeds even in read-only mode and triggers verifier Reload().
+	adminCookie, adminCSRF := makeSessionAuth(t, sessions, auth.RoleAdmin)
+	rec := postKeytabRotate(handler, adminCookie, adminCSRF)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin POST /api/settings/keytab-rotate = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !reloaded || rotator.calls != 1 {
+		t.Errorf("expected reload=true & calls=1, got reload=%v calls=%d", reloaded, rotator.calls)
+	}
+	var resp struct {
+		Rotated      bool   `json:"rotated"`
+		PreviousKVNO uint32 `json:"previous_kvno"`
+		NewKVNO      uint32 `json:"new_kvno"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil || !resp.Rotated || resp.PreviousKVNO != 7 || resp.NewKVNO != 8 {
+		t.Errorf("unexpected rotation response: %+v err=%v", resp, err)
 	}
 }

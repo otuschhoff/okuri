@@ -13,7 +13,7 @@ function keepDistPlaceholder(): Plugin {
     name: 'okuri-keep-dist-placeholder',
     apply: 'build',
     closeBundle() {
-      writeFileSync(resolve(__dirname, 'dist/.gitkeep'), DIST_PLACEHOLDER);
+      writeFileSync(resolve(import.meta.dirname, 'dist/.gitkeep'), DIST_PLACEHOLDER);
     }
   };
 }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -70,11 +71,11 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		SecureCookie: !cfg.Server.DevMode,
 	})
 
-	oidcHandler, spnegoHandler, dirResolver, closeAuth, err := initAuthHandlers(ctx, cfg, sessions)
+	authRes, err := initAuthHandlers(ctx, cfg, sessions, logger)
 	if err != nil {
 		return err
 	}
-	defer closeAuth()
+	defer authRes.close()
 
 	sched := jobs.NewScheduler(logger, time.Now)
 	if rErr := registerSQLiteJobs(sched, primary, cfg.Storage.SQLite.BackupDir); rErr != nil {
@@ -127,8 +128,8 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		return fmt.Errorf("register tracking sync job: %w", err)
 	}
 	var dirInterface auth.DirectoryResolver
-	if dirResolver != nil {
-		dirInterface = dirResolver
+	if authRes.dirResolver != nil {
+		dirInterface = authRes.dirResolver
 	}
 	initialDirSync, err := registerDirectorySyncJob(sched, v2Store, dirInterface, logger)
 	if err != nil {
@@ -154,8 +155,10 @@ func runServer(ctx context.Context, cfg config.Config, logger *slog.Logger) erro
 		BlobStore:            blobStore,
 		Scheduler:            sched,
 		Sessions:             sessions,
-		OIDC:                 oidcHandler,
-		SPNEGO:               spnegoHandler,
+		OIDC:                 authRes.oidc,
+		SPNEGO:               authRes.spnego,
+		KeytabRotator:        authRes.rotator,
+		ReloadKeytab:         authRes.reloadKeytab,
 		Directory:            dirInterface,
 		SSE:                  sseHub,
 		Audit:                auditLogger,
@@ -283,34 +286,57 @@ func startBackgroundWorkers(
 	}
 }
 
-func initAuthHandlers(
+type authWiring struct {
+	oidc         *auth.OIDCHandler
+	spnego       *auth.SPNEGOHandler
+	dirResolver  *auth.ADGroupAuthorizer
+	rotator      auth.KeytabRotator
+	reloadKeytab func() error
+	close        func()
+}
+
+func buildKeytabRotationOptions(kr config.KeytabRotationConfig) auth.KeytabRotationOptions {
+	return auth.KeytabRotationOptions{
+		Enabled:             kr.Enabled,
+		Principal:           kr.Principal,
+		Interval:            kr.Interval,
+		Background:          true,
+		PasswordLength:      kr.PasswordLength,
+		RetainPreviousKVNOs: kr.RetainPreviousKVNOs,
+		DropPreviousKVNOs:   kr.DropPreviousKVNOs,
+		AdditionalSPNs:      kr.AdditionalSPNs,
+	}
+}
+
+func initOIDCHandler(cfg config.Config, sessions *auth.SessionStore) *auth.OIDCHandler {
+	if !cfg.Auth.OIDC.Enabled {
+		return nil
+	}
+	issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
+	secret := ""
+	if cfg.Auth.OIDC.ClientSecretEnv != "" {
+		secret = os.Getenv(cfg.Auth.OIDC.ClientSecretEnv)
+	}
+	return auth.NewOIDCHandler(auth.OIDCOptions{
+		IssuerURL:      issuer,
+		ClientID:       cfg.Auth.OIDC.ClientID,
+		ClientSecret:   secret,
+		RedirectURL:    cfg.Auth.OIDC.RedirectURL,
+		ViewerGroups:   cfg.Auth.OIDC.ViewerGroups,
+		OperatorGroups: cfg.Auth.OIDC.OperatorGroups,
+		AdminGroups:    cfg.Auth.OIDC.AdminGroups,
+		SecureCookie:   !cfg.Server.DevMode,
+	}, sessions)
+}
+
+func initSPNEGOHandlers(
 	ctx context.Context,
 	cfg config.Config,
 	sessions *auth.SessionStore,
-) (*auth.OIDCHandler, *auth.SPNEGOHandler, *auth.ADGroupAuthorizer, func(), error) {
-	var oidcHandler *auth.OIDCHandler
-	if cfg.Auth.OIDC.Enabled {
-		issuer := fmt.Sprintf("https://login.microsoftonline.com/%s/v2.0", cfg.Auth.OIDC.TenantID)
-		secret := ""
-		if cfg.Auth.OIDC.ClientSecretEnv != "" {
-			secret = os.Getenv(cfg.Auth.OIDC.ClientSecretEnv)
-		}
-		oidcHandler = auth.NewOIDCHandler(auth.OIDCOptions{
-			IssuerURL:      issuer,
-			ClientID:       cfg.Auth.OIDC.ClientID,
-			ClientSecret:   secret,
-			RedirectURL:    cfg.Auth.OIDC.RedirectURL,
-			ViewerGroups:   cfg.Auth.OIDC.ViewerGroups,
-			OperatorGroups: cfg.Auth.OIDC.OperatorGroups,
-			AdminGroups:    cfg.Auth.OIDC.AdminGroups,
-			SecureCookie:   !cfg.Server.DevMode,
-		}, sessions)
-	}
-
-	if !cfg.Auth.SPNEGO.Enabled {
-		return oidcHandler, nil, nil, func() {}, nil
-	}
-
+	kr config.KeytabRotationConfig,
+	rotOpts auth.KeytabRotationOptions,
+	shareRotation bool,
+) (*auth.SPNEGOHandler, *auth.ADGroupAuthorizer, func() error, func(), error) {
 	verifier, err := auth.NewKeytabNegotiateVerifier(cfg.Auth.SPNEGO.KeytabPath, cfg.Auth.SPNEGO.ServicePrincipal)
 	if err != nil {
 		return nil, nil, nil, nil, fmt.Errorf("init spnego verifier: %w", err)
@@ -319,13 +345,18 @@ func initAuthHandlers(
 	if adDomain == "" {
 		adDomain = strings.TrimSpace(cfg.Storage.MSSQL.Realm)
 	}
-	authorizer, err := auth.NewADGroupAuthorizer(auth.ADGroupAuthorizerOptions{
+	authorizerOpts := auth.ADGroupAuthorizerOptions{
 		Domain:         adDomain,
 		KeytabFile:     cfg.Auth.SPNEGO.KeytabPath,
+		Principal:      kr.Principal,
 		AdminGroups:    cfg.Auth.SPNEGO.AdminGroups,
 		OperatorGroups: cfg.Auth.SPNEGO.OperatorGroups,
 		ViewerGroups:   cfg.Auth.SPNEGO.ViewerGroups,
-	})
+	}
+	if shareRotation {
+		authorizerOpts.Rotation = rotOpts
+	}
+	authorizer, err := auth.NewADGroupAuthorizer(authorizerOpts)
 	if err != nil {
 		_ = verifier.Close()
 		return nil, nil, nil, nil, fmt.Errorf("init spnego authorizer: %w", err)
@@ -336,7 +367,77 @@ func initAuthHandlers(
 		_ = authorizer.Close(shutCtx)
 		_ = verifier.Close()
 	}
-	return oidcHandler, auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), authorizer, cleanup, nil
+	return auth.NewSPNEGOHandler(verifier, authorizer, sessions, time.Now), authorizer, verifier.Reload, cleanup, nil
+}
+
+func initAuthHandlers(
+	ctx context.Context,
+	cfg config.Config,
+	sessions *auth.SessionStore,
+	logger *slog.Logger,
+) (authWiring, error) {
+	var cleanups []func()
+	closeAll := func() {
+		for _, fn := range slices.Backward(cleanups) {
+			fn()
+		}
+	}
+
+	res := authWiring{oidc: initOIDCHandler(cfg, sessions)}
+	kr := cfg.EffectiveKeytabRotation()
+	rotOpts := buildKeytabRotationOptions(kr)
+	spnegoSharesRotation := cfg.Auth.SPNEGO.Enabled &&
+		kr.Enabled &&
+		strings.TrimSpace(cfg.Auth.SPNEGO.KeytabPath) == kr.KeytabPath
+
+	if cfg.Auth.SPNEGO.Enabled {
+		spnegoH, authorizer, reloadFn, spnegoClose, err := initSPNEGOHandlers(ctx, cfg, sessions, kr, rotOpts, spnegoSharesRotation)
+		if err != nil {
+			closeAll()
+			return authWiring{}, err
+		}
+		cleanups = append(cleanups, spnegoClose)
+		res.spnego = spnegoH
+		res.dirResolver = authorizer
+		res.reloadKeytab = reloadFn
+		if spnegoSharesRotation {
+			res.rotator = authorizer
+		}
+	}
+
+	if kr.Enabled && res.rotator == nil {
+		standalone, err := auth.NewStandaloneKeytabRotator(kr.Domain, kr.KeytabPath, rotOpts)
+		if err != nil {
+			closeAll()
+			return authWiring{}, fmt.Errorf("init standalone keytab rotator: %w", err)
+		}
+		cleanups = append(cleanups, func() {
+			shutCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), config.DefaultShutdownTimeout)
+			defer cancel()
+			_ = standalone.Close(shutCtx)
+		})
+		res.rotator = standalone
+	}
+
+	if res.rotator != nil {
+		if err := res.rotator.StartPasswordRotation(); err != nil {
+			closeAll()
+			return authWiring{}, fmt.Errorf("start background keytab rotation: %w", err)
+		}
+		if logger != nil {
+			st := res.rotator.RotationStatus()
+			logger.InfoContext(ctx, "adkit automatic principal password/keytab rotation started",
+				"principal", kr.Principal,
+				"domain", kr.Domain,
+				"keytab_path", kr.KeytabPath,
+				"interval", st.Interval.String(),
+				"additional_spns", kr.AdditionalSPNs,
+			)
+		}
+	}
+
+	res.close = closeAll
+	return res, nil
 }
 
 func initV2Database(

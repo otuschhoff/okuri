@@ -73,6 +73,8 @@ type Dependencies struct {
 	Sessions             *auth.SessionStore
 	OIDC                 *auth.OIDCHandler
 	SPNEGO               *auth.SPNEGOHandler
+	KeytabRotator        auth.KeytabRotator
+	ReloadKeytab         func() error
 	Directory            auth.DirectoryResolver
 	SSE                  *SSEHub
 	Audit                *audit.Logger
@@ -343,6 +345,7 @@ func (s *Server) buildHandler() http.Handler {
 	mux.Handle("PUT /api/settings/read-only", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetReadOnly)))
 	mux.Handle("PUT /api/settings/carrier-mode", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetCarrierMode)))
 	mux.Handle("PUT /api/settings/date-format", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleSetDateFormat)))
+	mux.Handle("POST /api/settings/keytab-rotate", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleRotateKeytab)))
 	mux.Handle("GET /api/v2/status", s.guard(auth.RoleViewer, http.HandlerFunc(s.handleV2Status)))
 	mux.Handle("POST /api/v2/project", s.guard(auth.RoleAdmin, http.HandlerFunc(s.handleV2Project)))
 	mux.Handle("GET /api/events", s.guard(auth.RoleViewer, s.deps.SSE))
@@ -441,7 +444,8 @@ func (s *Server) readOnlyMiddleware(next http.Handler) http.Handler {
 			!isMetadataSyncPath(r.URL.Path) &&
 			r.URL.Path != "/api/settings/read-only" &&
 			r.URL.Path != "/api/settings/carrier-mode" &&
-			r.URL.Path != "/api/settings/date-format" {
+			r.URL.Path != "/api/settings/date-format" &&
+			r.URL.Path != "/api/settings/keytab-rotate" {
 			switch r.Method {
 			case http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete:
 				writeJSONError(w, http.StatusServiceUnavailable, domain.ErrReadOnlyMode.Error())
@@ -530,6 +534,103 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, _ *http.Request) {
 			"native_ready": nativeReady,
 			"legacy_ready": legacyReady,
 		},
+		"keytab_rotation": s.keytabRotationSummary(),
+	})
+}
+
+func (s *Server) keytabRotationSummary() map[string]any {
+	kr := s.deps.Config.EffectiveKeytabRotation()
+	out := map[string]any{
+		"enabled":         kr.Enabled && s.deps.KeytabRotator != nil,
+		"configured":      kr.Enabled,
+		"principal":       kr.Principal,
+		"additional_spns": kr.AdditionalSPNs,
+	}
+	if s.deps.KeytabRotator == nil {
+		return out
+	}
+	st := s.deps.KeytabRotator.RotationStatus()
+	out["enabled"] = st.Enabled
+	out["background"] = st.Background
+	if st.Principal != "" {
+		out["principal"] = st.Principal
+	}
+	if st.Realm != "" {
+		out["realm"] = st.Realm
+	}
+	out["current_kvno"] = st.CurrentKVNO
+	if st.Interval > 0 {
+		out["interval"] = st.Interval.String()
+	}
+	if !st.KeyTimestamp.IsZero() {
+		out["key_timestamp"] = st.KeyTimestamp.UTC().Format(time.RFC3339)
+		if st.Interval > 0 {
+			out["next_rotation_at"] = st.KeyTimestamp.Add(st.Interval).UTC().Format(time.RFC3339)
+		}
+	}
+	if !st.LastRotatedAt.IsZero() {
+		out["last_rotated_at"] = st.LastRotatedAt.UTC().Format(time.RFC3339)
+	}
+	if !st.LastAttemptAt.IsZero() {
+		out["last_attempt_at"] = st.LastAttemptAt.UTC().Format(time.RFC3339)
+	}
+	if st.LastError != nil {
+		out["last_error"] = st.LastError.Error()
+	}
+	return out
+}
+
+func (s *Server) handleRotateKeytab(w http.ResponseWriter, r *http.Request) {
+	if s.deps.KeytabRotator == nil {
+		writeJSONError(w, http.StatusServiceUnavailable, "keytab password rotation is not enabled")
+		return
+	}
+	res, err := s.deps.KeytabRotator.RotatePassword(r.Context())
+	if err != nil {
+		if s.deps.Audit != nil {
+			id, _ := auth.IdentityFromContext(r.Context())
+			s.deps.Audit.Record(r.Context(), audit.Event{
+				Actor:      actorFromRequest(r),
+				Role:       id.Role.String(),
+				Action:     "settings.keytab_rotate",
+				Resource:   auditResourceServer,
+				ResourceID: "keytab",
+				Outcome:    audit.OutcomeFailure,
+				Detail:     err.Error(),
+			})
+		}
+		writeJSONError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	reloadErrMsg := ""
+	if s.deps.ReloadKeytab != nil {
+		if rErr := s.deps.ReloadKeytab(); rErr != nil {
+			reloadErrMsg = rErr.Error()
+			s.deps.Logger.WarnContext(r.Context(), "post-rotation SPNEGO acceptor reload failed", "error", reloadErrMsg)
+		}
+	}
+	if s.deps.Audit != nil {
+		id, _ := auth.IdentityFromContext(r.Context())
+		s.deps.Audit.Record(r.Context(), audit.Event{
+			Actor:      actorFromRequest(r),
+			Role:       id.Role.String(),
+			Action:     "settings.keytab_rotate",
+			Resource:   auditResourceServer,
+			ResourceID: "keytab",
+			Outcome:    audit.OutcomeSuccess,
+			Detail:     fmt.Sprintf("rotated principal %s@%s kvno %d -> %d via %s", res.Principal, res.Realm, res.PreviousKVNO, res.NewKVNO, res.KPasswdServer),
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"rotated":         res.Rotated,
+		"principal":       res.Principal,
+		"realm":           res.Realm,
+		"previous_kvno":   res.PreviousKVNO,
+		"new_kvno":        res.NewKVNO,
+		"rotated_at":      res.RotatedAt.UTC().Format(time.RFC3339),
+		"kpasswd_server":  res.KPasswdServer,
+		"reload_warning":  reloadErrMsg,
+		"keytab_rotation": s.keytabRotationSummary(),
 	})
 }
 
