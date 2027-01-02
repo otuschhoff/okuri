@@ -224,3 +224,93 @@ func TestZUGFeRDHeaderTotalReconciliationAndUnitMapping(t *testing.T) {
 		}
 	}
 }
+
+func TestRenderCommercialInvoiceZUGFeRD_FullLegacyLetterheadAndLogistics(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	renderer := reports.NewPDFRenderer(reports.PDFRendererOptions{
+		Now: func() time.Time { return time.Date(2027, time.January, 2, 12, 0, 0, 0, time.UTC) },
+	})
+	qty, _ := domain.ParseDecimal("2")
+	price, _ := domain.ParseDecimal("356.00")
+	pos1, _ := domain.ParseDecimal("1")
+
+	in := reports.ZUGFeRDInvoiceInput{
+		Consignment: domain.Consignment{
+			ID:                 894,
+			Company:            "318",
+			ConsignmentNumber:  894,
+			ConsignmentDate:    time.Date(2026, time.December, 28, 0, 0, 0, 0, time.UTC),
+			DestinationCountry: "FR",
+			CustomerVATNumber:  "FR12345678901",
+		},
+		Document: &reports.ConsignmentDocumentMeta{
+			DocumentType:    "RE",
+			InvoiceNumber:   "1246",
+			DeliveryNoteNo:  "DN-894",
+			CustomerOrderNr: "PO-2026-894",
+			Incoterm:        "FCA",
+			ForwarderName:   "DHL Express",
+			Currency:        "EUR",
+			TotalSum:        "712.00",
+		},
+		Seller: reports.SellerInfo{
+			ID:           "318",
+			Name:         "Example Europe GmbH",
+			Street:       "Main Street 10",
+			Postcode:     "82061",
+			City:         "Example City",
+			CountryCode:  "DE",
+			VATID:        "DE123456789",
+			ContactPhone: "+49-89-000-000",
+			Fax:          "+49-89-000-001",
+			Website:      "example.com",
+			LogoText:     "example",
+			LogoTagline:  "precision engineering",
+			Signatory:    "Logistics Desk",
+			TermsText:    "General terms and conditions apply exclusively.",
+			LegalFooterLines: []string{
+				"Managing Directors: Jane Doe, John Roe; Seat: Example City;",
+				"Commercial Register: HRB 10000, VAT ID No. DE123456789",
+			},
+			IBAN: "DE89370400440532013000",
+			BIC:  "COBADEFFXXX",
+		},
+		Buyer: domain.Address{
+			Name1:   "Example Buyer SAS",
+			Street1: "Rue de Test 5",
+			Zip:     "75001",
+			City:    "Paris",
+		},
+		BuyerCountry:     "FR",
+		ShippingDelivery: "Express",
+		PackingSummary:   "1 Karton",
+		PackingDims:      "41 × 38 × 26 cm",
+		GrossWeight:      "3.30 kg",
+		NetWeight:        "1.05 kg",
+		Lines: []reports.InvoiceLine{{
+			ItemNumber:      pos1,
+			Part:            "PART-01",
+			Description:     "Evaluation Board",
+			Description2:    "Revision C",
+			CommodityCode:   "85437090",
+			CountryOfOrigin: "Germany",
+			Quantity:        qty,
+			QuantityUnit:    "PCS",
+			UnitPrice:       price,
+		}},
+		Profile:        zugferd.ConformanceLevelEN16931,
+		Currency:       "EUR",
+		VATRatePercent: 19.0,
+		PaymentDays:    30,
+	}
+
+	pdfBytes, xmlBytes, _, err := renderer.RenderCommercialInvoiceZUGFeRD(ctx, in)
+	if err != nil {
+		t.Fatalf("RenderCommercialInvoiceZUGFeRD(full letterhead): %v", err)
+	}
+	if !bytes.HasPrefix(pdfBytes, []byte("%PDF-")) || !bytes.Contains(xmlBytes, []byte("CrossIndustryInvoice")) {
+		t.Fatalf("invalid rendered output: pdf=%d xml=%d", len(pdfBytes), len(xmlBytes))
+	}
+}

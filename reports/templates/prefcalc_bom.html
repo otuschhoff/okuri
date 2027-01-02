@@ -35,3 +35,5 @@
 
 <div class="total-line">GRAND TOTAL: {{.Source.TotalValue}}</div>
 {{end}}
+
+{{define "page-number"}}<div class="page-num">Page {{.page.pageNumber}} / {{.page.pageNumberTotal}}</div>{{end}}
